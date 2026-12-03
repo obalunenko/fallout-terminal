@@ -353,3 +353,20 @@ func testPathContains(root, candidate string) bool {
 	return relative == "." || relative != ".." && !filepath.IsAbs(relative) &&
 		!strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
+
+func TestAgentAccessSettingsPathSeparatesProfilesWithoutSideEffects(t *testing.T) {
+	t.Parallel()
+
+	applicationSupport := filepath.Join(t.TempDir(), "Application Support")
+	production, err := AgentAccessSettingsPath(applicationSupport, true)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(applicationSupport, "agent-access.json"), production)
+	development, err := AgentAccessSettingsPath(applicationSupport, false)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(applicationSupport, "agent-access.dev.json"), development)
+	_, err = os.Stat(applicationSupport)
+	require.ErrorIs(t, err, os.ErrNotExist, "resolving the path must not create anything")
+
+	_, err = AgentAccessSettingsPath("relative/application-support", true)
+	require.Error(t, err)
+}

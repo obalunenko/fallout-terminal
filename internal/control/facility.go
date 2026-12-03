@@ -71,6 +71,8 @@ type FacilityDeviceResetRequest struct {
 	DeviceID                 string
 	ExpectedFacilityRevision uint64
 	CorrelationID            string
+	// Actor makes the change; empty means the Overseer.
+	Actor domain.FacilityChangeActor
 }
 
 type facilityPreviewLifecycle interface {
@@ -90,6 +92,8 @@ type FacilityDeviceTransitionRequest struct {
 	TransitionID             string
 	ExpectedFacilityRevision uint64
 	CorrelationID            string
+	// Actor makes the change; empty means the Overseer.
+	Actor domain.FacilityChangeActor
 }
 
 // FacilityDeviceForceRequest sets one device to any of its states, without
@@ -100,6 +104,8 @@ type FacilityDeviceForceRequest struct {
 	StateID                  string
 	ExpectedFacilityRevision uint64
 	CorrelationID            string
+	// Actor makes the change; empty means the Overseer.
+	Actor domain.FacilityChangeActor
 }
 
 // FacilityConditionActiveRequest switches the current position of one fault
@@ -110,6 +116,8 @@ type FacilityConditionActiveRequest struct {
 	Active                   bool
 	ExpectedFacilityRevision uint64
 	CorrelationID            string
+	// Actor makes the change; empty means the Overseer.
+	Actor domain.FacilityChangeActor
 }
 
 // FacilityPlayStore is the Overseer play capability implemented by the
@@ -445,7 +453,7 @@ func (service *Service) ResetFacilityDevice(
 			return applyExpectedFacilityReset(facility, request.DeviceID)
 		},
 		feed: func(previous, resulting *domain.Facility) (domain.FacilityChange, bool) {
-			return facilityResetChange(previous, resulting, request.DeviceID)
+			return facilityResetChange(previous, resulting, request.DeviceID, request.Actor)
 		},
 	})
 }
@@ -479,7 +487,7 @@ func (service *Service) ApplyFacilityDeviceTransition(
 			return applyExpectedFacilityTransition(facility, request.DeviceID, request.TransitionID)
 		},
 		feed: func(previous, resulting *domain.Facility) (domain.FacilityChange, bool) {
-			return facilityTransitionChange(previous, resulting, request.DeviceID, request.TransitionID)
+			return facilityTransitionChange(previous, resulting, request.DeviceID, request.TransitionID, request.Actor)
 		},
 	})
 }
@@ -511,7 +519,7 @@ func (service *Service) ForceFacilityDeviceState(
 			return applyExpectedFacilityForce(facility, request.DeviceID, request.StateID)
 		},
 		feed: func(previous, resulting *domain.Facility) (domain.FacilityChange, bool) {
-			return facilityForcedChange(previous, resulting, request.DeviceID)
+			return facilityForcedChange(previous, resulting, request.DeviceID, request.Actor)
 		},
 	})
 }
@@ -548,7 +556,7 @@ func (service *Service) SetFacilityConditionActive(
 			return applyExpectedFacilityConditionActive(facility, request.ConditionID, request.Active)
 		},
 		feed: func(_, resulting *domain.Facility) (domain.FacilityChange, bool) {
-			return facilityFaultChange(resulting, request.ConditionID)
+			return facilityFaultChange(resulting, request.ConditionID, request.Actor)
 		},
 	})
 }

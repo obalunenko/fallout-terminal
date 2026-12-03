@@ -1,0 +1,78 @@
+{
+  "type": "object",
+  "description": "Аргументы change_character.\n\nРовно одно из: add, update, delete. Ровно одно изменение.",
+  "properties": {
+    "basedOnRosterDigest": {
+      "type": "string",
+      "description": "roster_digest из ревизий, на которые опирается изменение."
+    },
+    "add": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.AddCharacter",
+      "description": "Добавить персонажа."
+    },
+    "update": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.UpdateCharacter",
+      "description": "Изменить персонажа."
+    },
+    "delete": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.DeleteCharacter",
+      "description": "Удалить персонажа."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "fallout.terminal.agent.v1.AddCharacter": {
+      "type": "object",
+      "description": "Добавить персонажа.",
+      "properties": {
+        "displayName": {
+          "type": "string",
+          "description": "Имя персонажа."
+        },
+        "intelligence": {
+          "type": "integer",
+          "description": "Интеллект 1..10."
+        },
+        "hackerPerkAvailable": {
+          "type": "boolean",
+          "description": "true, если у персонажа есть перк хакера."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.DeleteCharacter": {
+      "type": "object",
+      "description": "Удалить персонажа; всегда требует подтверждения.",
+      "properties": {
+        "characterId": {
+          "type": "string",
+          "description": "ID персонажа."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.UpdateCharacter": {
+      "type": "object",
+      "description": "Изменить персонажа.",
+      "properties": {
+        "characterId": {
+          "type": "string",
+          "description": "ID персонажа."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Новое имя персонажа."
+        },
+        "intelligence": {
+          "type": "integer",
+          "description": "Интеллект 1..10."
+        },
+        "hackerPerkAvailable": {
+          "type": "boolean",
+          "description": "true, если у персонажа есть перк хакера."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

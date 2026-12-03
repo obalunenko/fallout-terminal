@@ -1,0 +1,298 @@
+{
+  "type": "object",
+  "description": "Терминал целиком, в форме session JSON.",
+  "properties": {
+    "revisions": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.Revisions",
+      "description": "Ревизии, которые отражает результат."
+    },
+    "terminal": {
+      "$ref": "#/$defs/fallout.terminal.persistence.v1.Terminal",
+      "description": "Терминал со всем деревом меню."
+    },
+    "groupId": {
+      "type": "string",
+      "description": "ID группы терминала; пусто, если терминал вне групп."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "fallout.terminal.agent.v1.Revisions": {
+      "type": "object",
+      "description": "Ревизии состояния, которое отражает результат. 64-битные числа передаются строками JSON.",
+      "properties": {
+        "sessionRevision": {
+          "type": "string",
+          "description": "Ревизия канонической сессии.",
+          "pattern": "^[0-9]+$"
+        },
+        "authoringRevision": {
+          "type": "string",
+          "description": "Ревизия авторского содержимого; передавайте её в based_on_authoring_revision.",
+          "pattern": "^[0-9]+$"
+        },
+        "facilityRevision": {
+          "type": "string",
+          "description": "Ревизия состояния объекта (устройств и неисправностей); передавайте её в based_on_facility_revision.",
+          "pattern": "^[0-9]+$"
+        },
+        "coordinationRevision": {
+          "type": "string",
+          "description": "Ревизия координации игроков и трансляции.",
+          "pattern": "^[0-9]+$"
+        },
+        "broadcastId": {
+          "type": "string",
+          "description": "ID текущей трансляции; пусто, если трансляция не идёт."
+        },
+        "rosterDigest": {
+          "type": "string",
+          "description": "SHA-256 канонического состава персонажей; передавайте его в based_on_roster_digest."
+        },
+        "document": {
+          "type": "string",
+          "description": "Открытый документ: меняется при каждом открытии сессии, даже того же файла или её копии, и никогда — при правке, сохранении или игре; 0, если сессия не открыта. Передавайте его в based_on_document.",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.CommandContent": {
+      "type": "object",
+      "description": "Ровно одно из: stateChange, terminalTransition.",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "stateChange": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.StateChangeConfig"
+        },
+        "terminalTransition": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.TerminalTransitionConfig"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.CommandExecutionState": {
+      "type": "object",
+      "properties": {
+        "completedName": {
+          "type": "string"
+        },
+        "resultText": {
+          "type": "string"
+        },
+        "entryContentChange": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.EntryContentChange"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.ContentNode": {
+      "type": "object",
+      "description": "Ровно одно из: folder, command, entry.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "folder": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FolderContent"
+        },
+        "command": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.CommandContent"
+        },
+        "entry": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.EntryContent"
+        },
+        "facilityNameVariants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityTextVariant"
+          }
+        },
+        "visibleWhen": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityStateEquality"
+        },
+        "availableWhen": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityStateEquality"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.EntryContent": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.EntryContentBlock"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.EntryContentBlock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "initialText": {
+          "type": "string"
+        },
+        "facilityTextVariants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityTextVariant"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.EntryContentChange": {
+      "type": "object",
+      "properties": {
+        "blockId": {
+          "type": "string"
+        },
+        "completedText": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityActionConfig": {
+      "type": "object",
+      "description": "Ровно одно из: transitions, recoveryProgramId.",
+      "properties": {
+        "transitions": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityTransitionList"
+        },
+        "recoveryProgramId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityStateEquality": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "stateId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityTextVariant": {
+      "type": "object",
+      "properties": {
+        "when": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityStateEquality"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityTransitionList": {
+      "type": "object",
+      "properties": {
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityTransitionRequest"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityTransitionRequest": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "transitionId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FolderContent": {
+      "type": "object",
+      "properties": {
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.ContentNode"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.StateChangeConfig": {
+      "type": "object",
+      "properties": {
+        "completedName": {
+          "type": "string"
+        },
+        "confirmationText": {
+          "type": "string"
+        },
+        "entryContentChange": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.EntryContentChange"
+        },
+        "facilityAction": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityActionConfig"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.Terminal": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "hackLevel": {
+          "type": "integer"
+        },
+        "introText": {
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.ContentNode"
+        },
+        "commandStates": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.CommandExecutionState"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.TerminalTransitionConfig": {
+      "type": "object",
+      "properties": {
+        "targetTerminalId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

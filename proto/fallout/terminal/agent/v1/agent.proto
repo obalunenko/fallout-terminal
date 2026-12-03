@@ -1,0 +1,1367 @@
+syntax = "proto3";
+
+// Tool arguments and structured results of the local agent endpoint
+// (feature 043). Leading comments become JSON Schema descriptions that Claude
+// reads, so they are written in Russian.
+package fallout.terminal.agent.v1;
+
+import "fallout/terminal/persistence/v1/session.proto";
+import "fallout/terminal/private/v1/coordination.proto";
+import "fallout/terminal/private/v1/desktop.proto";
+
+option go_package = "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/agent/v1;agentv1";
+
+// ─── Common ──────────────────────────────────────────────────────────────
+
+// Код ошибки, из-за которой вызов ничего не изменил.
+enum AgentErrorCode {
+  // Код не задан.
+  AGENT_ERROR_CODE_UNSPECIFIED = 0;
+  // Аргумент некорректен или вне допустимого диапазона.
+  AGENT_ERROR_CODE_INVALID_ARGUMENT = 1;
+  // Нет терминала, узла, устройства, персонажа или другого объекта с таким ID.
+  AGENT_ERROR_CODE_NOT_FOUND = 2;
+  // Сессия не открыта.
+  AGENT_ERROR_CODE_NO_SESSION = 3;
+  // Трансляция не идёт, а действие возможно только во время трансляции.
+  AGENT_ERROR_CODE_NO_BROADCAST = 4;
+  // Отказ: идёт трансляция, а действие во время неё запрещено.
+  AGENT_ERROR_CODE_BROADCAST_RUNNING = 5;
+  // Состояние изменилось после чтения: ревизия не совпала. Перечитайте и повторите.
+  AGENT_ERROR_CODE_STALE = 6;
+  // Проверка Смотрителя отклонила изменение; причины в issues и facility_issues.
+  AGENT_ERROR_CODE_REJECTED = 7;
+  // Нужно подтверждение ведущего, но клиент не поддерживает ни долгие операции, ни диалоги.
+  AGENT_ERROR_CODE_CONFIRMATION_UNSUPPORTED = 8;
+  // Путь запрещён: нужен абсолютный путь к .json или .md в существующей папке вне приложения и его данных.
+  AGENT_ERROR_CODE_PATH_NOT_ALLOWED = 9;
+  // Player-config нельзя связать с сессией относительным путём (например, другой диск).
+  AGENT_ERROR_CODE_NO_RELATIVE_LINK = 10;
+  // Превышен лимит размера; поле limit называет его.
+  AGENT_ERROR_CODE_LIMIT_EXCEEDED = 11;
+  // Слишком много незавершённых долгих операций; дождитесь их или отмените.
+  AGENT_ERROR_CODE_OPERATION_LIMIT = 12;
+  // Не удалось сохранить файл.
+  AGENT_ERROR_CODE_PERSISTENCE_FAILED = 13;
+  // Player-config не загружен.
+  AGENT_ERROR_CODE_NO_PLAYER_CONFIG = 14;
+  // Внутренняя ошибка приложения.
+  AGENT_ERROR_CODE_INTERNAL = 15;
+}
+
+// Замечание проверки Смотрителя, с той же формулировкой и целью, что в его интерфейсе.
+message ValidationIssue {
+  // Стабильный машинный код правила проверки.
+  string code = 1;
+  // Сообщение по-русски, как его показывает Смотритель.
+  string message = 2;
+  // ID терминала, к которому относится замечание; пусто, если не относится.
+  string terminal_id = 3;
+  // ID узла меню терминала; пусто, если не относится.
+  string node_id = 4;
+  // Вид объекта замечания (например, device, condition); пусто, если не относится.
+  string entity_kind = 5;
+  // ID объекта замечания; пусто, если не относится.
+  string entity_id = 6;
+}
+
+// Ошибка вызова: ничего не применено.
+message AgentError {
+  // Код ошибки.
+  AgentErrorCode code = 1;
+  // Причина по-русски.
+  string message = 2;
+  // Замечания проверки сессии.
+  repeated ValidationIssue issues = 3;
+  // Замечания проверки объекта (устройства, неисправности, программы восстановления).
+  repeated fallout.terminal.private.v1.FacilityIssue facility_issues = 4;
+  // Название превышенного лимита при LIMIT_EXCEEDED.
+  string limit = 5;
+}
+
+// Ревизии состояния, которое отражает результат. 64-битные числа передаются строками JSON.
+message Revisions {
+  // Ревизия канонической сессии.
+  uint64 session_revision = 1;
+  // Ревизия авторского содержимого; передавайте её в based_on_authoring_revision.
+  uint64 authoring_revision = 2;
+  // Ревизия состояния объекта (устройств и неисправностей); передавайте её в based_on_facility_revision.
+  uint64 facility_revision = 3;
+  // Ревизия координации игроков и трансляции.
+  uint64 coordination_revision = 4;
+  // ID текущей трансляции; пусто, если трансляция не идёт.
+  string broadcast_id = 5;
+  // SHA-256 канонического состава персонажей; передавайте его в based_on_roster_digest.
+  string roster_digest = 6;
+  // Открытый документ: меняется при каждом открытии сессии, даже того же файла или её копии, и никогда — при
+  // правке, сохранении или игре; 0, если сессия не открыта. Передавайте его в based_on_document.
+  uint64 document = 7;
+}
+
+// Чем закончилось подтверждение ведущего.
+enum ConfirmationOutcome {
+  // Исход не задан.
+  CONFIRMATION_OUTCOME_UNSPECIFIED = 0;
+  // Подтверждение не требовалось: изменение применено сразу.
+  CONFIRMATION_OUTCOME_NOT_REQUIRED = 1;
+  // Ведущий подтвердил.
+  CONFIRMATION_OUTCOME_CONFIRMED = 2;
+  // Ведущий подтвердил, но состояние успело измениться; ничего не применено.
+  CONFIRMATION_OUTCOME_STALE = 3;
+  // Ведущий отказал.
+  CONFIRMATION_OUTCOME_DECLINED = 4;
+  // Подтверждение истекло без ответа.
+  CONFIRMATION_OUTCOME_EXPIRED = 5;
+  // Подтверждение отозвано: изменилось состояние, от которого зависит действие, запрос отменён, клиент
+  // перестал опрашивать задачу, доступ выключен или ключ заменён. Если изменилось состояние, outcome.error
+  // называет изменение (код STALE), а результат несёт текущее состояние.
+  CONFIRMATION_OUTCOME_WITHDRAWN = 6;
+}
+
+// Исход изменяющего вызова.
+message ActionOutcome {
+  // Исход подтверждения ведущего.
+  ConfirmationOutcome confirmation = 1;
+  // true только если изменение зафиксировано.
+  bool applied = 2;
+  // Каждый эффект отдельной строкой по-русски; их же показало подтверждение.
+  repeated string effects = 3;
+  // Ошибка, если ничего не применено из-за ошибки. При исходе WITHDRAWN из-за изменившегося состояния —
+  // причина с кодом STALE: текущая ревизия и изменившиеся элементы; isError при этом false.
+  AgentError error = 4;
+  // ID для поиска записей журнала приложения об этом вызове.
+  string correlation_id = 5;
+}
+
+// ─── Status and reading ──────────────────────────────────────────────────
+
+// Аргументы get_status: без полей.
+message GetStatusRequest {}
+
+// Состояние приложения.
+message StatusResult {
+  // Версия приложения.
+  string application_version = 1;
+  // Ревизия схемы протокола инструментов.
+  string protocol_revision = 2;
+  // true, если сессия открыта.
+  bool session_open = 3;
+  // Абсолютный путь открытой сессии.
+  string session_path = 4;
+  // Название открытой сессии.
+  string session_name = 5;
+  // Абсолютный путь загруженного player-config.
+  string player_config_path = 6;
+  // Состояние player-config, как его показывает Смотритель.
+  string player_config_status = 7;
+  // true, если идёт трансляция.
+  bool broadcast_running = 8;
+  // ID терминала, который сейчас видят игроки.
+  string active_terminal_id = 9;
+  // Состояние публичного доступа.
+  string public_access_state = 10;
+  // Адреса, по которым игроки открывают терминал.
+  repeated string player_addresses = 11;
+  // Имена доступных сценариев работы (playbooks).
+  repeated string playbooks = 12;
+  // Текущие ревизии.
+  Revisions revisions = 13;
+}
+
+// Аргументы get_session_overview: без полей.
+message GetSessionOverviewRequest {}
+
+// Вид узла меню.
+enum MenuNodeKind {
+  // Вид не задан.
+  MENU_NODE_KIND_UNSPECIFIED = 0;
+  // Папка (folder): содержит другие узлы.
+  MENU_NODE_KIND_FOLDER = 1;
+  // Запись (entry): текст для чтения.
+  MENU_NODE_KIND_ENTRY = 2;
+  // Команда (command): запрос игроков, который решает ведущий.
+  MENU_NODE_KIND_COMMAND = 3;
+}
+
+// Режим команды.
+enum CommandMode {
+  // Режим не задан: узел не команда.
+  COMMAND_MODE_UNSPECIFIED = 0;
+  // Обычная команда: выводит текст, мир не меняется.
+  COMMAND_MODE_ORDINARY = 1;
+  // Команда stateChange: меняет мир один раз и может запускать действие объекта.
+  COMMAND_MODE_STATE_CHANGE = 2;
+  // Команда terminalTransition: переводит игроков на другой терминал.
+  COMMAND_MODE_TERMINAL_TRANSITION = 3;
+}
+
+// Узел меню терминала без текстов: только ID, вид и название.
+message MenuNodeSummary {
+  // ID узла.
+  string id = 1;
+  // ID папки, в которой лежит узел; пусто у корневой папки.
+  string parent_id = 2;
+  // Вид узла.
+  MenuNodeKind kind = 3;
+  // Название узла, как его задал автор.
+  string name = 4;
+  // Режим команды; у папок и записей не задан.
+  CommandMode command_mode = 5;
+  // ID терминала, на который переводит команда в режиме terminalTransition; иначе пусто.
+  string target_terminal_id = 6;
+  // ID блоков записи по порядку; пусто, если узел не запись или запись без блоков.
+  repeated string block_ids = 7;
+}
+
+// Привязка узла меню к объекту: действие команды или правило отображения.
+message FacilityBinding {
+  // Вид привязки, как его называет inspect_dependencies: FACILITY_DEPENDENCY_KIND_COMMAND_ACTION — действие команды, …_NAME_VARIANT — название по состоянию, …_ENTRY_CONTENT_VARIANT — текст блока записи по состоянию, …_VISIBILITY — видимость узла, …_AVAILABILITY — доступность команды.
+  fallout.terminal.private.v1.FacilityDependencyKind kind = 1;
+  // ID терминала узла.
+  string terminal_id = 2;
+  // ID узла меню, у которого задана привязка; меняется через putNode этого узла.
+  string node_id = 3;
+  // ID блока записи у варианта текста; иначе пусто.
+  string block_id = 4;
+  // ID состояния устройства, при котором действует правило отображения; пусто у действия команды.
+  string state_id = 5;
+  // ID перехода устройства, который запускает команда; пусто у правил отображения и у команды с программой.
+  string transition_id = 6;
+}
+
+// Переход устройства без условий и эффектов.
+message DeviceTransitionSummary {
+  // ID перехода; уникален в пределах устройства.
+  string id = 1;
+  // Название перехода.
+  string name = 2;
+  // ID состояния, из которого ведёт переход.
+  string source_state_id = 3;
+  // ID состояния, в которое ведёт переход.
+  string destination_state_id = 4;
+  // true у перехода восстановления: только на него может ссылаться путь восстановления неисправности.
+  bool recovery = 5;
+}
+
+// Диагностическая неисправность без эффектов.
+message ConditionSummary {
+  // ID неисправности.
+  string id = 1;
+  // Название неисправности.
+  string name = 2;
+  // ID устройства неисправности; пусто у неисправности терминала.
+  string device_id = 3;
+  // ID терминала неисправности; пусто у неисправности устройства.
+  string terminal_id = 4;
+  // Пути восстановления в форме session JSON: переход восстановления (transition), программа (recoveryProgramId) или «Смотритель вручную» (privateOverseerAction).
+  repeated fallout.terminal.persistence.v1.DiagnosticRecoveryReference recovery = 5;
+}
+
+// Программа восстановления.
+message RecoveryProgramSummary {
+  // ID программы.
+  string id = 1;
+  // Название программы.
+  string name = 2;
+  // Переходы программы по порядку: ID устройства и ID перехода.
+  repeated fallout.terminal.persistence.v1.FacilityTransitionRequest transitions = 3;
+  // Команды, которые запускают программу.
+  repeated FacilityBinding bindings = 4;
+}
+
+// Персонаж загруженного player-config.
+message CharacterSummary {
+  // ID персонажа; передавайте его в character_id.
+  string id = 1;
+  // Имя персонажа.
+  string display_name = 2;
+}
+
+// Краткие сведения о терминале.
+message TerminalSummary {
+  // ID терминала.
+  string id = 1;
+  // Название терминала.
+  string name = 2;
+  // ID группы терминала; пусто, если терминал вне групп.
+  string group_id = 3;
+  // Уровень сложности взлома.
+  int32 hack_level = 4;
+  // Число папок.
+  uint32 folder_count = 5;
+  // Число записей.
+  uint32 entry_count = 6;
+  // Число команд.
+  uint32 command_count = 7;
+  // Число уже выполненных команд.
+  uint32 executed_command_count = 8;
+  // Дерево меню списком: родитель раньше детей, соседи по порядку, первой идёт корневая папка.
+  repeated MenuNodeSummary nodes = 9;
+}
+
+// Краткие сведения об устройстве объекта.
+message DeviceSummary {
+  // ID устройства.
+  string id = 1;
+  // Название устройства.
+  string name = 2;
+  // Вид устройства.
+  fallout.terminal.persistence.v1.FacilityDeviceKind kind = 3;
+  // ID начального состояния.
+  string initial_state_id = 4;
+  // ID текущего состояния.
+  string current_state_id = 5;
+  // Число состояний.
+  uint32 state_count = 6;
+  // Число переходов.
+  uint32 transition_count = 7;
+  // Число активных неисправностей устройства.
+  uint32 active_fault_count = 8;
+  // Состояния устройства по порядку: ID и название.
+  repeated fallout.terminal.persistence.v1.FacilityDeviceState states = 9;
+  // Переходы устройства по порядку.
+  repeated DeviceTransitionSummary transitions = 10;
+  // Узлы меню, которые ссылаются на устройство: действия команд и правила отображения.
+  repeated FacilityBinding bindings = 11;
+}
+
+// Обзор открытой сессии.
+message SessionOverview {
+  // Ревизии, которые отражает обзор.
+  Revisions revisions = 1;
+  // Название сессии.
+  string name = 2;
+  // Ссылка на player-config, как она записана в сессии.
+  string player_config_reference = 3;
+  // Терминалы по порядку.
+  repeated TerminalSummary terminals = 4;
+  // Группы терминалов.
+  repeated fallout.terminal.persistence.v1.TerminalGroup terminal_groups = 5;
+  // Устройства объекта.
+  repeated DeviceSummary devices = 6;
+  // Число диагностических неисправностей.
+  uint32 condition_count = 7;
+  // Число программ восстановления.
+  uint32 recovery_program_count = 8;
+  // Замечания проверки сессии.
+  repeated ValidationIssue validation = 9;
+  // Диагностические неисправности по порядку.
+  repeated ConditionSummary conditions = 10;
+  // Программы восстановления по порядку.
+  repeated RecoveryProgramSummary recovery_programs = 11;
+  // Персонажи загруженного player-config по порядку; пусто, если он не загружен.
+  repeated CharacterSummary characters = 12;
+}
+
+// Аргументы get_terminal.
+message GetTerminalRequest {
+  // ID терминала.
+  string terminal_id = 1;
+}
+
+// Терминал целиком, в форме session JSON.
+message TerminalDetail {
+  // Ревизии, которые отражает результат.
+  Revisions revisions = 1;
+  // Терминал со всем деревом меню.
+  fallout.terminal.persistence.v1.Terminal terminal = 2;
+  // ID группы терминала; пусто, если терминал вне групп.
+  string group_id = 3;
+}
+
+// Аргументы get_facility: без полей.
+message GetFacilityRequest {}
+
+// Объект целиком: устройства, неисправности и программы восстановления.
+message FacilityDetail {
+  // Ревизии, которые отражает результат.
+  Revisions revisions = 1;
+  // Объект в форме session JSON.
+  fallout.terminal.persistence.v1.Facility facility = 2;
+}
+
+// Аргументы preview_terminal.
+message PreviewTerminalRequest {
+  // ID терминала.
+  string terminal_id = 1;
+  // Ревизия авторского содержимого, на которую опирается запрос.
+  uint64 based_on_authoring_revision = 2;
+  // Ревизия объекта, на которую опирается запрос.
+  uint64 based_on_facility_revision = 3;
+  // Ровно одно из двух или ничего: без варианта возвращается текущий вид.
+  oneof variant {
+    // Показать вид при другом состоянии устройства.
+    fallout.terminal.private.v1.PreviewFacilityDeviceState device_state = 4;
+    // Показать вид при включённой или выключенной неисправности.
+    fallout.terminal.private.v1.PreviewFacilityCondition condition = 5;
+  }
+}
+
+// Что увидят игроки на терминале.
+message PreviewTerminalResult {
+  // Ревизии, которые отражает результат.
+  Revisions revisions = 1;
+  // Текущий вид терминала для игроков.
+  fallout.terminal.private.v1.TerminalPresentation current = 2;
+  // Вид при выбранном варианте и отличия от текущего.
+  fallout.terminal.private.v1.PreviewFacilityResult preview = 3;
+  // Ошибка, если предпросмотр не построен.
+  AgentError error = 4;
+}
+
+// Аргументы inspect_dependencies.
+message InspectDependenciesRequest {
+  // Объект, зависимости которого нужно найти.
+  fallout.terminal.private.v1.FacilityEntityReference target = 1;
+}
+
+// Что ссылается на объект.
+message InspectDependenciesResult {
+  // Ревизии, которые отражает результат.
+  Revisions revisions = 1;
+  // Отчёт о зависимостях.
+  fallout.terminal.private.v1.FacilityDependencyReport report = 2;
+  // Ошибка, если отчёт не построен.
+  AgentError error = 3;
+}
+
+// ─── Game situation, history, waits ──────────────────────────────────────
+
+// Этап взлома активного терминала.
+enum HackingStage {
+  // Этап не задан.
+  HACKING_STAGE_UNSPECIFIED = 0;
+  // Взлом не начат.
+  HACKING_STAGE_NONE = 1;
+  // Взлом идёт.
+  HACKING_STAGE_IN_PROGRESS = 2;
+  // Пароль подобран.
+  HACKING_STAGE_SOLVED = 3;
+  // Терминал заблокирован после неудачных попыток.
+  HACKING_STAGE_LOCKED_OUT = 4;
+}
+
+// Состояние взлома активного терминала. Ответ головоломки никогда не раскрывается.
+message HackingSituation {
+  // Этап взлома.
+  HackingStage stage = 1;
+  // Уровень сложности.
+  int32 level = 2;
+  // Сколько попыток осталось.
+  int32 attempts_left = 3;
+  // Сколько попыток было всего.
+  int32 attempts_max = 4;
+  // Идентификатор текущей попытки взлома; никогда не ответ.
+  string puzzle_id = 5;
+}
+
+// Подключённый игрок.
+message PlayerSituation {
+  // ID логической сессии игрока.
+  string logical_session_id = 1;
+  // ID персонажа игрока; пусто, если персонаж не выбран.
+  string character_id = 2;
+  // Имя персонажа.
+  string character_name = 3;
+  // true, если игрок сейчас подключён.
+  bool connected = 4;
+  // Полное состояние логической сессии.
+  fallout.terminal.private.v1.LogicalSessionState session = 5;
+}
+
+// Что изменит решение по запросу игрока.
+message DecisionEffects {
+  // Что изменит одобрение, по строке на эффект.
+  repeated string on_approve = 1;
+  // Что изменит отказ, по строке на эффект.
+  repeated string on_reject = 2;
+}
+
+// Запрос игрока, который ждёт решения ведущего.
+message PendingDecision {
+  // Ровно один вид запроса.
+  oneof request {
+    // Игрок просит выполнить команду.
+    fallout.terminal.private.v1.PendingCommandExecution command_execution = 1;
+    // Игрок просит перейти на другой терминал.
+    fallout.terminal.private.v1.PendingTerminalNavigation terminal_navigation = 2;
+    // Ожидающая смена активного терминала.
+    fallout.terminal.private.v1.PendingTerminalSwitch terminal_switch = 3;
+  }
+  // Что изменят одобрение и отказ.
+  DecisionEffects effects = 4;
+}
+
+// Текущее состояние устройства.
+message DeviceSituation {
+  // ID устройства.
+  string device_id = 1;
+  // Название устройства.
+  string device_name = 2;
+  // ID текущего состояния.
+  string state_id = 3;
+  // Название текущего состояния.
+  string state_name = 4;
+  // ID активных неисправностей устройства.
+  repeated string active_condition_ids = 5;
+}
+
+// Активные неисправности одного терминала.
+message TerminalFaultSituation {
+  // ID терминала.
+  string terminal_id = 1;
+  // Название терминала.
+  string terminal_name = 2;
+  // ID активных неисправностей терминала.
+  repeated string active_condition_ids = 3;
+}
+
+// Игровая ситуация сейчас.
+message GameSituation {
+  // Ревизии, которые отражает результат.
+  Revisions revisions = 1;
+  // true, если идёт трансляция.
+  bool broadcast_running = 2;
+  // Что нужно, чтобы начать трансляцию, если её нет.
+  string start_hint = 3;
+  // ID терминала, который видят игроки.
+  string active_terminal_id = 4;
+  // Название активного терминала.
+  string active_terminal_name = 5;
+  // ID группы активного терминала.
+  string active_group_id = 6;
+  // Названия пунктов от корня до текущего экрана, как их видят игроки.
+  repeated string menu_path = 7;
+  // ID открытого узла меню.
+  string open_node_id = 8;
+  // Название открытого узла меню, как его видят игроки.
+  string open_node_name = 9;
+  // Состояние взлома.
+  HackingSituation hacking = 10;
+  // Игрок, который сейчас управляет терминалом.
+  PlayerSituation controller = 11;
+  // Остальные игроки.
+  repeated PlayerSituation observers = 12;
+  // Запросы игроков, ждущие решения.
+  repeated PendingDecision pending = 13;
+  // Состояние устройств объекта.
+  repeated DeviceSituation devices = 14;
+  // Последние действия игроков, не больше 50, новые в конце.
+  repeated PlayerAction recent_actions = 15;
+  // Номер последнего действия в истории трансляции.
+  uint64 last_sequence = 16;
+  // Терминалы с активными неисправностями, в порядке сессии.
+  repeated TerminalFaultSituation terminal_faults = 17;
+}
+
+// Аргументы get_situation: без полей.
+message GetSituationRequest {}
+
+// Вид действия игрока.
+enum PlayerActionKind {
+  // Вид не задан.
+  PLAYER_ACTION_KIND_UNSPECIFIED = 0;
+  // Игрок подключился.
+  PLAYER_ACTION_KIND_CONNECTED = 1;
+  // Игрок отключился.
+  PLAYER_ACTION_KIND_DISCONNECTED = 2;
+  // Роль игрока изменилась (управляет или наблюдает).
+  PLAYER_ACTION_KIND_ROLE_CHANGED = 3;
+  // Игрок перешёл по меню.
+  PLAYER_ACTION_KIND_NAVIGATED = 4;
+  // Игрок открыл запись.
+  PLAYER_ACTION_KIND_ENTRY_OPENED = 5;
+  // Игрок попросил выполнить команду.
+  PLAYER_ACTION_KIND_COMMAND_REQUESTED = 6;
+  // По запросу команды принято решение.
+  PLAYER_ACTION_KIND_COMMAND_DECIDED = 7;
+  // Игрок попросил перейти на другой терминал.
+  PLAYER_ACTION_KIND_TERMINAL_NAVIGATION_REQUESTED = 8;
+  // По запросу перехода принято решение.
+  PLAYER_ACTION_KIND_TERMINAL_NAVIGATION_DECIDED = 9;
+  // Игрок начал взлом.
+  PLAYER_ACTION_KIND_HACK_STARTED = 10;
+  // Игрок сделал попытку взлома.
+  PLAYER_ACTION_KIND_HACK_GUESS = 11;
+  // Взлом удался.
+  PLAYER_ACTION_KIND_HACK_SOLVED = 12;
+  // Терминал заблокирован после неудачного взлома.
+  PLAYER_ACTION_KIND_HACK_LOCKED_OUT = 13;
+  // Игрок запросил действие с устройством объекта.
+  PLAYER_ACTION_KIND_FACILITY_REQUEST = 14;
+  // Объект отказал игроку в действии.
+  PLAYER_ACTION_KIND_FACILITY_REFUSED = 15;
+  // Другое действие.
+  PLAYER_ACTION_KIND_OTHER = 16;
+}
+
+// Запись истории действий игроков.
+message PlayerAction {
+  // Номер записи в трансляции, строго растёт.
+  uint64 sequence = 1;
+  // Время в RFC 3339, UTC.
+  string occurred_at = 2;
+  // Вид действия.
+  PlayerActionKind kind = 3;
+  // ID логической сессии игрока.
+  string logical_session_id = 4;
+  // ID персонажа.
+  string character_id = 5;
+  // Имя персонажа.
+  string character_name = 6;
+  // ID терминала.
+  string terminal_id = 7;
+  // Название терминала.
+  string terminal_name = 8;
+  // ID узла меню (команды или записи).
+  string node_id = 9;
+  // Название узла меню.
+  string node_name = 10;
+  // ID запроса игрока, если действие с ним связано.
+  string request_id = 11;
+  // Безопасная категория исхода (accepted, rejected, stale и т. п.).
+  string outcome = 12;
+  // Причина исхода.
+  string reason = 13;
+}
+
+// Аргументы list_player_actions.
+message ListPlayerActionsRequest {
+  // Вернуть записи с номером больше этого; 0 — с начала.
+  uint64 after_sequence = 1;
+  // Размер страницы 1..200, по умолчанию 50.
+  uint32 page_size = 2;
+  // ID трансляции, в которой прочитан after_sequence: broadcast_id прошлой страницы или revisions.broadcast_id ситуации. Обязателен, если after_sequence больше 0: номера в каждой трансляции начинаются с 1, поэтому номер без трансляции отклоняется (INVALID_ARGUMENT). Если эта трансляция закончилась, её история уже очищена: страница пуста, message говорит об этом, а broadcast_id и next_after_sequence ответа указывают на начало идущей трансляции.
+  optional string broadcast_id = 3;
+}
+
+// Страница истории действий игроков.
+message PlayerActionPage {
+  // ID трансляции, к которой относится история.
+  string broadcast_id = 1;
+  // Записи по возрастанию номера.
+  repeated PlayerAction actions = 2;
+  // Передайте в after_sequence вместе с broadcast_id, чтобы получить следующую страницу.
+  uint64 next_after_sequence = 3;
+  // true, если есть ещё записи.
+  bool more = 4;
+  // Задано, если старые записи трансляции удалены (храним не больше 10 000); записи до этого номера недоступны.
+  uint64 truncated_before_sequence = 5;
+  // Задано, если broadcast_id запроса назвал закончившуюся трансляцию: её история очищена, поэтому actions пусто, а broadcast_id и next_after_sequence — начало идущей трансляции.
+  string message = 6;
+}
+
+// Вид игрового события.
+enum GameEventKind {
+  // Вид не задан.
+  GAME_EVENT_KIND_UNSPECIFIED = 0;
+  // Появился запрос игрока, ждущий решения.
+  GAME_EVENT_KIND_DECISION_NEEDED = 1;
+  // Игрок что-то сделал.
+  GAME_EVENT_KIND_PLAYER_ACTION = 2;
+  // Сменился игрок, управляющий терминалом.
+  GAME_EVENT_KIND_CONTROLLER_CHANGED = 3;
+  // Игрок подключился или отключился.
+  GAME_EVENT_KIND_PLAYER_CONNECTION = 4;
+  // Изменилось состояние объекта.
+  GAME_EVENT_KIND_FACILITY_CHANGED = 5;
+  // Трансляция закончилась.
+  GAME_EVENT_KIND_BROADCAST_ENDED = 6;
+}
+
+// Аргументы wait_for_game_event.
+message WaitForGameEventRequest {
+  // Какие события ждать; пусто — любое событие.
+  repeated GameEventKind kinds = 1;
+  // Учитывать только действия с номером больше этого; без значения — только новые. Номер больше 0 передавайте вместе с broadcast_id.
+  optional uint64 after_sequence = 2;
+  // Сколько ждать, 1..3600 секунд, по умолчанию 600.
+  uint32 timeout_seconds = 3;
+  // ID трансляции, в которой прочитан after_sequence: broadcast_id прошлого ожидания или revisions.broadcast_id ситуации. Обязателен, если after_sequence больше 0: номера в каждой трансляции начинаются с 1, поэтому номер без трансляции отклоняется (INVALID_ARGUMENT). Если эта трансляция закончилась, её история уже очищена. Пока о её окончании не сообщило ни одно ожидание или после действий такого ответа оставались другие (more), ожидание сразу вернёт BROADCAST_ENDED без действий, с undelivered_actions: так об окончании сообщается один раз. В остальных случаях, если сейчас идёт другая трансляция или никакая, after_sequence не учитывается: считаются все действия трансляции с первого. Без after_sequence не учитывается.
+  optional string broadcast_id = 4;
+}
+
+// Результат ожидания события.
+message GameEventResult {
+  // true, если событие произошло до истечения времени.
+  bool matched = 1;
+  // Вид произошедшего события.
+  GameEventKind kind = 2;
+  // Новые действия игроков: не больше 200; если more — true, остальные сразу вернёт следующее ожидание с broadcast_id и next_after_sequence. После BROADCAST_ENDED — действия закончившейся трансляции после номера этого ожидания: затем её история очищается.
+  repeated PlayerAction actions = 3;
+  // Игровая ситуация после события.
+  GameSituation situation = 4;
+  // «ничего не произошло», если время истекло; после BROADCAST_ENDED — что история трансляции очищена и сколько её действий не попало в ответы.
+  string message = 5;
+  // ID трансляции, к которой относятся actions и next_after_sequence; после BROADCAST_ENDED — закончившейся. Передайте его в broadcast_id следующего ожидания.
+  string broadcast_id = 6;
+  // Номер последнего действия в actions, а если их нет — номер, после которого считало это ожидание. Передайте его в after_sequence следующего ожидания.
+  uint64 next_after_sequence = 7;
+  // true, если после actions уже есть другие действия этой трансляции: следующее ожидание с broadcast_id и next_after_sequence вернёт их сразу. После BROADCAST_ENDED их уже не прочитать: история очищена, и следующее ожидание с broadcast_id сразу вернёт BROADCAST_ENDED с их числом в undelivered_actions.
+  bool more = 8;
+  // Задано в BROADCAST_ENDED, которое ожидание с broadcast_id закончившейся трансляции вернуло сразу: сколько её действий после последнего номера, полученного в ответах, так и не попало в ответы. Их не прочитать: история закончившейся трансляции очищена и нигде не сохраняется.
+  uint64 undelivered_actions = 9;
+}
+
+// ─── Session check ───────────────────────────────────────────────────────
+
+// Серьёзность находки проверки.
+enum FindingSeverity {
+  // Серьёзность не задана.
+  FINDING_SEVERITY_UNSPECIFIED = 0;
+  // Проблема: её нужно исправить до игры.
+  FINDING_SEVERITY_PROBLEM = 1;
+  // Заметка: стоит посмотреть, но играть можно.
+  FINDING_SEVERITY_NOTE = 2;
+}
+
+// Вид находки проверки сессии.
+enum FindingKind {
+  // Вид не задан.
+  FINDING_KIND_UNSPECIFIED = 0;
+  // Замечание обычной проверки сессии и объекта.
+  FINDING_KIND_VALIDATION = 1;
+  // Неисправность блокирует действие или путь, и ничто её не снимает.
+  FINDING_KIND_UNRECOVERABLE_BLOCK = 2;
+  // Терминал не входит ни в одну группу или входит в несколько.
+  FINDING_KIND_GROUP_MEMBERSHIP = 3;
+  // Player-config не указан или не загрузился.
+  FINDING_KIND_PLAYER_CONFIG_MISSING = 4;
+  // У персонажа пустое имя, интеллект вне 1..10 или повторяющийся ID.
+  FINDING_KIND_CHARACTER_FIELD = 5;
+  // Состояние устройства недостижимо из начального никакими переходами.
+  FINDING_KIND_UNREACHED_STATE = 6;
+  // Переход не запускает ни одна команда, программа восстановления или ссылка восстановления.
+  FINDING_KIND_UNUSED_TRANSITION = 7;
+  // Пустая папка, запись без текста или команда без результата и действия.
+  FINDING_KIND_EMPTY_CONTENT = 8;
+}
+
+// Находка проверки сессии с объектом, к которому она относится.
+message SessionFinding {
+  // Вид находки.
+  FindingKind kind = 1;
+  // Серьёзность.
+  FindingSeverity severity = 2;
+  // Описание по-русски.
+  string message = 3;
+  // ID терминала; пусто, если не относится.
+  string terminal_id = 4;
+  // ID узла меню; пусто, если не относится.
+  string node_id = 5;
+  // ID группы терминалов; пусто, если не относится.
+  string group_id = 6;
+  // ID устройства; пусто, если не относится.
+  string device_id = 7;
+  // ID состояния устройства; пусто, если не относится.
+  string state_id = 8;
+  // ID перехода устройства; пусто, если не относится.
+  string transition_id = 9;
+  // ID неисправности; пусто, если не относится.
+  string condition_id = 10;
+  // ID персонажа; пусто, если не относится.
+  string character_id = 11;
+}
+
+// Аргументы check_session: без полей.
+message CheckSessionRequest {}
+
+// Отчёт проверки сессии; тот же, что показывает «ПРОВЕРИТЬ СЕССИЮ» у Смотрителя.
+message SessionCheckReport {
+  // Ревизии проверенной сессии.
+  Revisions revisions = 1;
+  // Проблемы, которые нужно исправить.
+  repeated SessionFinding problems = 2;
+  // Заметки.
+  repeated SessionFinding notes = 3;
+}
+
+// ─── Authoring ───────────────────────────────────────────────────────────
+
+// Настройки терминала без дерева меню.
+message TerminalSettings {
+  // ID терминала.
+  string id = 1;
+  // Название терминала.
+  string name = 2;
+  // Уровень сложности взлома.
+  int32 hack_level = 3;
+  // Текст приветствия.
+  string intro_text = 4;
+}
+
+// Создать терминал или изменить его настройки; дерево меню не меняется.
+message PutTerminal {
+  // Настройки терминала.
+  TerminalSettings terminal = 1;
+}
+
+// Удалить терминал со всем содержимым.
+message DeleteTerminal {
+  // ID терминала.
+  string terminal_id = 1;
+}
+
+// Создать или заменить узел меню.
+message PutNode {
+  // ID терминала.
+  string terminal_id = 1;
+  // Папка, в которой лежит узел; пусто — корень терминала.
+  string parent_id = 2;
+  // Позиция среди соседей; без значения узел добавляется в конец.
+  optional uint32 index = 3;
+  // Узел в форме session JSON.
+  fallout.terminal.persistence.v1.ContentNode node = 4;
+  // Папка сохраняет своих детей, если это поле не true.
+  bool replace_children = 5;
+}
+
+// Удалить узел меню со всем содержимым.
+message DeleteNode {
+  // ID терминала.
+  string terminal_id = 1;
+  // ID узла.
+  string node_id = 2;
+}
+
+// Создать или заменить устройство объекта.
+message PutDevice {
+  // Устройство в форме session JSON.
+  fallout.terminal.persistence.v1.FacilityDevice device = 1;
+}
+
+// Удалить устройство объекта.
+message DeleteDevice {
+  // ID устройства.
+  string device_id = 1;
+}
+
+// Создать или заменить диагностическую неисправность.
+message PutCondition {
+  // Неисправность в форме session JSON.
+  fallout.terminal.persistence.v1.DiagnosticCondition condition = 1;
+}
+
+// Удалить диагностическую неисправность.
+message DeleteCondition {
+  // ID неисправности.
+  string condition_id = 1;
+}
+
+// Создать или заменить программу восстановления.
+message PutRecoveryProgram {
+  // Программа в форме session JSON.
+  fallout.terminal.persistence.v1.RecoveryProgram program = 1;
+}
+
+// Удалить программу восстановления.
+message DeleteRecoveryProgram {
+  // ID программы.
+  string program_id = 1;
+}
+
+// Одно изменение авторского содержимого.
+message AuthoringChange {
+  // Ровно одно из полей.
+  oneof change {
+    // Создать терминал или изменить его настройки.
+    PutTerminal put_terminal = 1;
+    // Удалить терминал; требует подтверждения.
+    DeleteTerminal delete_terminal = 2;
+    // Создать или заменить узел меню.
+    PutNode put_node = 3;
+    // Удалить узел меню; требует подтверждения.
+    DeleteNode delete_node = 4;
+    // Создать или заменить устройство.
+    PutDevice put_device = 5;
+    // Удалить устройство; требует подтверждения.
+    DeleteDevice delete_device = 6;
+    // Создать или заменить неисправность.
+    PutCondition put_condition = 7;
+    // Удалить неисправность; требует подтверждения.
+    DeleteCondition delete_condition = 8;
+    // Создать или заменить программу восстановления.
+    PutRecoveryProgram put_recovery_program = 9;
+    // Удалить программу восстановления; требует подтверждения.
+    DeleteRecoveryProgram delete_recovery_program = 10;
+  }
+}
+
+// Аргументы apply_authoring_changes.
+message ApplyAuthoringChangesRequest {
+  // Ревизия авторского содержимого, на которую опираются изменения.
+  uint64 based_on_authoring_revision = 1;
+  // Короткая подпись шага для «ОТМЕНИТЬ: CLAUDE: …», до 80 символов.
+  string label = 2;
+  // От 1 до 500 изменений; применяются по порядку как один шаг.
+  repeated AuthoringChange changes = 3;
+}
+
+// Результат apply_authoring_changes.
+message AuthoringChangeResult {
+  // Исход вызова.
+  ActionOutcome outcome = 1;
+  // Ревизии после вызова.
+  Revisions revisions = 2;
+  // Замечания проверки сессии.
+  repeated ValidationIssue validation = 3;
+  // Замечания проверки объекта.
+  repeated fallout.terminal.private.v1.FacilityIssue facility_issues = 4;
+}
+
+// Аргументы replace_terminal_groups.
+message ReplaceTerminalGroupsRequest {
+  // Ревизия сессии, на которую опирается замена.
+  uint64 based_on_session_revision = 1;
+  // Полный новый список групп; заменяет все текущие группы.
+  repeated fallout.terminal.persistence.v1.TerminalGroup terminal_groups = 2;
+  // Документ, на который опирается замена: revisions.document из чтения. Если с тех пор открыт другой
+  // документ, например копия той же сессии, замена отклоняется с кодом STALE до подтверждения. Без значения
+  // замена относится к документу, открытому, когда вызов пришёл.
+  optional uint64 based_on_document = 3;
+}
+
+// Результат replace_terminal_groups.
+message TerminalGroupsResult {
+  // Исход вызова.
+  ActionOutcome outcome = 1;
+  // Ревизии после вызова.
+  Revisions revisions = 2;
+  // Группы терминалов после вызова.
+  repeated fallout.terminal.persistence.v1.TerminalGroup terminal_groups = 3;
+}
+
+// ─── Files and the handout pack ──────────────────────────────────────────
+
+// Аргументы open_session.
+message OpenSessionRequest {
+  // Абсолютный путь к существующему файлу сессии .json.
+  string path = 1;
+  // Ревизия авторского содержимого, на которую опирается вызов; 0, если сессия не открыта.
+  uint64 based_on_authoring_revision = 2;
+}
+
+// Аргументы create_session.
+message CreateSessionRequest {
+  // Абсолютный путь нового файла сессии .json в существующей папке.
+  string path = 1;
+  // Название новой сессии.
+  string name = 2;
+  // Ревизия авторского содержимого, на которую опирается вызов; 0, если сессия не открыта.
+  uint64 based_on_authoring_revision = 3;
+}
+
+// Результат open_session и create_session.
+message SessionFileResult {
+  // Исход вызова.
+  ActionOutcome outcome = 1;
+  // Абсолютный путь открытой сессии.
+  string path = 2;
+  // Ревизии после вызова.
+  Revisions revisions = 3;
+  // Замечания проверки открытой сессии.
+  repeated ValidationIssue validation = 4;
+}
+
+// Аргументы open_player_config.
+message OpenPlayerConfigRequest {
+  // Абсолютный путь к существующему player-config .json.
+  string path = 1;
+  // Ревизия авторского содержимого открытой сессии, на которую опирается вызов.
+  uint64 based_on_authoring_revision = 2;
+}
+
+// Аргументы create_player_config.
+message CreatePlayerConfigRequest {
+  // Абсолютный путь нового player-config .json в существующей папке.
+  string path = 1;
+  // Название нового player-config.
+  string name = 2;
+  // Ревизия авторского содержимого открытой сессии, на которую опирается вызов.
+  uint64 based_on_authoring_revision = 3;
+}
+
+// Результат open_player_config и create_player_config.
+message PlayerConfigFileResult {
+  // Исход вызова.
+  ActionOutcome outcome = 1;
+  // Абсолютный путь player-config.
+  string path = 2;
+  // Ссылка, как она записана в сессии: относительно папки сессии.
+  string reference = 3;
+  // Состав персонажей.
+  repeated fallout.terminal.private.v1.CharacterState roster = 4;
+  // Ревизии после вызова.
+  Revisions revisions = 5;
+}
+
+// Заметка карточки ведущего.
+message RunCardNote {
+  // Заголовок раздела; пустой — заметка идёт без заголовка.
+  string title = 1;
+  // Markdown, вставляется дословно.
+  string markdown = 2;
+}
+
+// Аргументы write_handout_pack. Пакет покрывает открытую сессию по её
+// собственному пути и никогда не пишет копию сессии в другое место. Чтобы
+// собрать пакет по новому пути, сначала создайте или откройте там сессию.
+message WriteHandoutPackRequest {
+  // Абсолютный путь карточки ведущего .md; без значения карточка не пишется, пакет только проверяет сессию.
+  optional string run_card_path = 1;
+  // Пишется дословно перед сгенерированной частью (например, front matter), до 16 КиБ.
+  string run_card_header = 2;
+  // Пишутся дословно после сгенерированной части, всего до 64 КиБ.
+  repeated RunCardNote run_card_notes = 3;
+  // Ревизия авторского содержимого сессии, которую вы подготовили к пакету. Если сессия с тех пор изменилась,
+  // пакет отклоняется с кодом STALE и ничего не пишет. Без значения пакет покрывает сессию, открытую, когда
+  // он пишется.
+  optional uint64 based_on_authoring_revision = 4;
+  // Документ сессии, которую вы подготовили к пакету: revisions.document из чтения. Если с тех пор открыт
+  // другой документ, пакет отклоняется с кодом STALE и ничего не пишет.
+  optional uint64 based_on_document = 5;
+}
+
+// Вид записанного файла.
+enum WrittenFileKind {
+  // Вид не задан.
+  WRITTEN_FILE_KIND_UNSPECIFIED = 0;
+  // Открытая сессия, проверенно сохранённая по своему пути; пакет её не переписывает.
+  WRITTEN_FILE_KIND_SESSION = 1;
+  // Карточка ведущего.
+  WRITTEN_FILE_KIND_RUN_CARD = 2;
+}
+
+// Файл пакета.
+message WrittenFile {
+  // Абсолютный путь файла.
+  string path = 1;
+  // Вид файла.
+  WrittenFileKind kind = 2;
+  // Размер в байтах.
+  uint64 bytes = 3;
+  // true, если файл существовал и перезаписан.
+  bool overwritten = 4;
+}
+
+// Результат write_handout_pack.
+message HandoutPackResult {
+  // Исход вызова.
+  ActionOutcome outcome = 1;
+  // Файлы пакета.
+  repeated WrittenFile files = 2;
+  // Ссылка сессии на player-config, относительно папки сессии.
+  string player_config_reference = 3;
+  // Проблемы проверки сессии.
+  repeated SessionFinding problems = 4;
+  // Ревизии после вызова.
+  Revisions revisions = 5;
+}
+
+// ─── Live play ───────────────────────────────────────────────────────────
+
+// Начать трансляцию; всегда требует подтверждения.
+message StartBroadcast {}
+
+// Закончить трансляцию.
+message StopBroadcast {}
+
+// Что делать с прогрессом игроков на терминале.
+enum ProgressChoice {
+  // Не выбрано: отказ, если прогресс есть.
+  PROGRESS_CHOICE_UNSPECIFIED = 0;
+  // Сохранить прогресс.
+  PROGRESS_CHOICE_PRESERVE = 1;
+  // Сбросить прогресс.
+  PROGRESS_CHOICE_DISCARD = 2;
+}
+
+// Показать игрокам терминал.
+message ActivateTerminal {
+  // ID терминала.
+  string terminal_id = 1;
+  // Что делать с прогрессом на текущем терминале; без значения — отказ, если прогресс есть.
+  ProgressChoice on_existing_progress = 2;
+}
+
+// Убрать терминал с экранов игроков.
+message ClearTerminal {
+  // Что делать с прогрессом на текущем терминале; без значения — отказ, если прогресс есть.
+  ProgressChoice on_existing_progress = 1;
+}
+
+// Решение по запросу игрока.
+enum RequestDecision {
+  // Решение не задано.
+  REQUEST_DECISION_UNSPECIFIED = 0;
+  // Одобрить.
+  REQUEST_DECISION_APPROVE = 1;
+  // Отказать.
+  REQUEST_DECISION_REJECT = 2;
+}
+
+// Решить запрос игрока: выполнение команды или переход на другой терминал.
+message DecidePlayerRequest {
+  // ID ожидающего запроса.
+  string request_id = 1;
+  // Решение.
+  RequestDecision decision = 2;
+}
+
+// Выполнить переход устройства.
+message RunDeviceTransition {
+  // ID устройства.
+  string device_id = 1;
+  // ID перехода.
+  string transition_id = 2;
+  // Ревизия объекта, на которую опирается действие.
+  uint64 based_on_facility_revision = 3;
+  // Документ, на который опирается действие: revisions.document из чтения. Если с тех пор открыт другой
+  // документ, например копия той же сессии, действие отклоняется с кодом STALE до подтверждения. Без значения
+  // действие относится к документу, открытому, когда вызов пришёл.
+  optional uint64 based_on_document = 4;
+}
+
+// Принудительно перевести устройство в состояние.
+message ForceDeviceState {
+  // ID устройства.
+  string device_id = 1;
+  // ID нового состояния.
+  string state_id = 2;
+  // Ревизия объекта, на которую опирается действие.
+  uint64 based_on_facility_revision = 3;
+  // Документ, на который опирается действие: revisions.document из чтения. Если с тех пор открыт другой
+  // документ, например копия той же сессии, действие отклоняется с кодом STALE до подтверждения. Без значения
+  // действие относится к документу, открытому, когда вызов пришёл.
+  optional uint64 based_on_document = 4;
+}
+
+// Включить или выключить неисправность.
+message SetFaultActive {
+  // ID неисправности.
+  string condition_id = 1;
+  // true — включить, false — выключить.
+  bool active = 2;
+  // Ревизия объекта, на которую опирается действие.
+  uint64 based_on_facility_revision = 3;
+  // Документ, на который опирается действие: revisions.document из чтения. Если с тех пор открыт другой
+  // документ, например копия той же сессии, действие отклоняется с кодом STALE до подтверждения. Без значения
+  // действие относится к документу, открытому, когда вызов пришёл.
+  optional uint64 based_on_document = 4;
+}
+
+// Вернуть устройство в начальное состояние; всегда требует подтверждения.
+message ResetDevice {
+  // ID устройства.
+  string device_id = 1;
+  // Ревизия объекта, на которую опирается действие.
+  uint64 based_on_facility_revision = 2;
+  // Документ, на который опирается действие: revisions.document из чтения. Если с тех пор открыт другой
+  // документ, например копия той же сессии, действие отклоняется с кодом STALE до подтверждения. Без значения
+  // действие относится к документу, открытому, когда вызов пришёл.
+  optional uint64 based_on_document = 3;
+}
+
+// Вернуть весь объект в начальное состояние; всегда требует подтверждения.
+message ResetScene {
+  // Ревизия сессии, на которую опирается действие.
+  uint64 based_on_session_revision = 1;
+  // Ревизия объекта, на которую опирается действие.
+  uint64 based_on_facility_revision = 2;
+  // Документ, на который опирается действие: revisions.document из чтения. Если с тех пор открыт другой
+  // документ, например копия той же сессии, действие отклоняется с кодом STALE до подтверждения. Без значения
+  // действие относится к документу, открытому, когда вызов пришёл.
+  optional uint64 based_on_document = 3;
+}
+
+// Сбросить выполненную команду, чтобы её можно было выполнить снова; всегда требует подтверждения.
+message ResetCommandState {
+  // ID терминала.
+  string terminal_id = 1;
+  // ID команды.
+  string command_id = 2;
+}
+
+// Снять блокировку после неудачного взлома; всегда требует подтверждения.
+message ResetFailedHack {
+  // ID терминала.
+  string terminal_id = 1;
+}
+
+// Засчитать текущий взлом как успешный.
+message ForceHackSuccess {}
+
+// Передать управление терминалом игроку.
+message SetController {
+  // ID логической сессии игрока.
+  string logical_session_id = 1;
+}
+
+// Назначить персонажа игроку.
+message AssignCharacter {
+  // ID логической сессии игрока.
+  string logical_session_id = 1;
+  // ID персонажа.
+  string character_id = 2;
+}
+
+// Освободить персонажа игрока.
+message ReleaseCharacter {
+  // ID логической сессии игрока.
+  string logical_session_id = 1;
+}
+
+// Перенести персонажа к другому игроку.
+message MoveCharacter {
+  // ID персонажа.
+  string character_id = 1;
+  // ID логической сессии, которая получит персонажа.
+  string destination_session_id = 2;
+}
+
+// Переименовать игрока без персонажа.
+message RenameLogicalSession {
+  // ID логической сессии игрока.
+  string logical_session_id = 1;
+  // Имя, которое видно, пока персонаж не выбран.
+  string fallback_name = 2;
+}
+
+// Аргументы perform_live_action.
+message PerformLiveActionRequest {
+  // Ровно одно действие.
+  oneof action {
+    // Начать трансляцию.
+    StartBroadcast start_broadcast = 1;
+    // Закончить трансляцию.
+    StopBroadcast stop_broadcast = 2;
+    // Показать игрокам терминал.
+    ActivateTerminal activate_terminal = 3;
+    // Убрать терминал с экранов игроков.
+    ClearTerminal clear_terminal = 4;
+    // Решить запрос игрока.
+    DecidePlayerRequest decide_player_request = 5;
+    // Выполнить переход устройства.
+    RunDeviceTransition run_device_transition = 6;
+    // Принудительно перевести устройство в состояние.
+    ForceDeviceState force_device_state = 7;
+    // Включить или выключить неисправность.
+    SetFaultActive set_fault_active = 8;
+    // Вернуть устройство в начальное состояние.
+    ResetDevice reset_device = 9;
+    // Вернуть весь объект в начальное состояние.
+    ResetScene reset_scene = 10;
+    // Сбросить выполненную команду.
+    ResetCommandState reset_command_state = 11;
+    // Снять блокировку после неудачного взлома.
+    ResetFailedHack reset_failed_hack = 12;
+    // Засчитать текущий взлом как успешный.
+    ForceHackSuccess force_hack_success = 13;
+    // Передать управление терминалом игроку.
+    SetController set_controller = 14;
+    // Назначить персонажа игроку.
+    AssignCharacter assign_character = 15;
+    // Освободить персонажа игрока.
+    ReleaseCharacter release_character = 16;
+    // Перенести персонажа к другому игроку.
+    MoveCharacter move_character = 17;
+    // Переименовать игрока без персонажа.
+    RenameLogicalSession rename_logical_session = 18;
+  }
+}
+
+// Результат perform_live_action.
+message LiveActionResult {
+  // Исход вызова.
+  ActionOutcome outcome = 1;
+  // Ревизии после вызова.
+  Revisions revisions = 2;
+  // Результат действия с объектом, если действие его касалось.
+  fallout.terminal.private.v1.FacilityOperationResult facility_result = 3;
+  // Игровая ситуация после вызова.
+  GameSituation situation = 4;
+}
+
+// ─── Characters ──────────────────────────────────────────────────────────
+
+// Аргументы list_characters: без полей.
+message ListCharactersRequest {}
+
+// Персонажи и игроки.
+message CharacterList {
+  // Абсолютный путь player-config.
+  string player_config_path = 1;
+  // Ревизии, которые отражает результат.
+  Revisions revisions = 2;
+  // Состав персонажей.
+  repeated fallout.terminal.private.v1.CharacterState roster = 3;
+  // Логические сессии игроков.
+  repeated fallout.terminal.private.v1.LogicalSessionState logical_sessions = 4;
+}
+
+// Добавить персонажа.
+message AddCharacter {
+  // Имя персонажа.
+  string display_name = 1;
+  // Интеллект 1..10.
+  int32 intelligence = 2;
+  // true, если у персонажа есть перк хакера.
+  bool hacker_perk_available = 3;
+}
+
+// Изменить персонажа.
+message UpdateCharacter {
+  // ID персонажа.
+  string character_id = 1;
+  // Новое имя персонажа.
+  string display_name = 2;
+  // Интеллект 1..10.
+  int32 intelligence = 3;
+  // true, если у персонажа есть перк хакера.
+  bool hacker_perk_available = 4;
+}
+
+// Удалить персонажа; всегда требует подтверждения.
+message DeleteCharacter {
+  // ID персонажа.
+  string character_id = 1;
+}
+
+// Аргументы change_character.
+message ChangeCharacterRequest {
+  // roster_digest из ревизий, на которые опирается изменение.
+  string based_on_roster_digest = 1;
+  // Ровно одно изменение.
+  oneof change {
+    // Добавить персонажа.
+    AddCharacter add = 2;
+    // Изменить персонажа.
+    UpdateCharacter update = 3;
+    // Удалить персонажа.
+    DeleteCharacter delete = 4;
+  }
+}
+
+// Результат change_character.
+message ChangeCharacterResult {
+  // Исход вызова.
+  ActionOutcome outcome = 1;
+  // Ревизии после вызова.
+  Revisions revisions = 2;
+  // ID добавленного или изменённого персонажа.
+  string character_id = 3;
+  // Состав персонажей после вызова.
+  repeated fallout.terminal.private.v1.CharacterState roster = 4;
+}
+
+// ─── Confirmation description (shared with the Overseer card) ────────────
+
+// Описание запроса, который ждёт подтверждения ведущего.
+message ConfirmationDescription {
+  // Заголовок, например «Claude просит подтвердить».
+  string title = 1;
+  // Каждый эффект отдельной строкой с названиями и состояниями «до → после».
+  repeated string effects = 2;
+  // Срок действия подтверждения в RFC 3339, UTC.
+  string expires_at = 3;
+}

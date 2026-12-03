@@ -12,7 +12,9 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/domain"
@@ -2652,4 +2654,378 @@ func saveForTest(t *testing.T, service *Service, session domain.Session) domain.
 	return service.SaveAuthoring(t.Context(), AuthoringSaveRequest{
 		Candidate: session, ExpectedAuthoringRevision: service.Snapshot().AuthoringRevision, CorrelationID: "test-save",
 	})
+}
+
+// pathFlowCase is one destination given both to a dialog flow and to its
+// path-based counterpart.
+type pathFlowCase struct {
+	name   string
+	target string
+}
+
+// pathFlowServices returns two services over identical file systems: one
+// whose dialog answers target, for the dialog flow, and one for the path
+// flow. Each has "safe" open, so a refusal can be seen to leave it open.
+func pathFlowServices(t *testing.T, target string, seed map[string][]byte) (dialog, path *Service, dialogFS, pathFS *testutil.FakeFileSystem) {
+	t.Helper()
+	safePath := filepath.Join(testCampaignsRoot, "safe.json")
+	build := func(answer string) (*Service, *testutil.FakeFileSystem) {
+		fileSystem := testutil.NewFakeFileSystem()
+		fileSystem.SeedFile(safePath, mustEncodeSession(t, validSession("safe")))
+		for path, data := range seed {
+			fileSystem.SeedFile(path, data)
+		}
+		service := NewService(NewStorage(fileSystem), &testutil.FakeDialog{OpenResult: safePath, SaveResult: answer}, testLocations)
+		t.Cleanup(func() { _ = service.Shutdown(context.WithoutCancel(t.Context())) })
+		opened := service.Open(t.Context())
+		require.True(t, opened.OK, "Open(safe) = %#v", opened)
+		return service, fileSystem
+	}
+	dialog, dialogFS = build(target)
+	path, pathFS = build("")
+	return dialog, path, dialogFS, pathFS
+}
+
+// requireSameSessionOutcome checks that a path flow answered and changed the
+// service and its files exactly as the dialog flow did.
+func requireSameSessionOutcome(
+	t *testing.T, want, got SessionResult, wantService, gotService *Service, wantFS, gotFS *testutil.FakeFileSystem,
+) {
+	t.Helper()
+	assert.Equal(t, want, got, "the path flow answers as the dialog flow")
+	assert.Equal(t, wantService.Snapshot(), gotService.Snapshot(), "the path flow activates as the dialog flow")
+	assert.Equal(t, wantFS.WriteCalls(), gotFS.WriteCalls(), "the path flow writes what the dialog flow writes")
+	for _, path := range wantFS.Paths() {
+		wantData, _ := wantFS.File(path)
+		gotData, ok := gotFS.File(path)
+		assert.True(t, ok, "the path flow lacks %q", path)
+		assert.Equal(t, string(wantData), string(gotData), "file %q", path)
+	}
+	assert.Equal(t, wantFS.Paths(), gotFS.Paths())
+}
+
+func TestCreateAtMatchesTheNewSessionDialogFlow(t *testing.T) {
+	t.Parallel()
+
+	tests := []pathFlowCase{
+		{name: "new file", target: filepath.Join(testCampaignsRoot, "Medbay.json")},
+		{name: "existing file", target: filepath.Join(testCampaignsRoot, "existing.json")},
+		{name: "unclean path", target: testCampaignsRoot + string(filepath.Separator) + "." + string(filepath.Separator) + "tidy.json"},
+		{name: "relative path", target: "relative.json"},
+		{name: "root", target: string(filepath.Separator)},
+		{name: "bundled demo", target: testLocations.BundledDemo},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			seed := map[string][]byte{filepath.Join(testCampaignsRoot, "existing.json"): []byte("old content")}
+			dialog, path, dialogFS, pathFS := pathFlowServices(t, test.target, seed)
+
+			want := dialog.Create(t.Context())
+			got := path.CreateAt(t.Context(), test.target, "")
+
+			requireSameSessionOutcome(t, want, got, dialog, path, dialogFS, pathFS)
+			if !got.OK {
+				assert.Equal(t, "safe", path.Snapshot().Session.Name, "a refused create leaves the open session open")
+			}
+		})
+	}
+}
+
+func TestCreateAtNamesTheSessionAndActivatesItAfterTheWrite(t *testing.T) {
+	t.Parallel()
+
+	fileSystem := testutil.NewFakeFileSystem()
+	target := filepath.Join(testCampaignsRoot, "session-07", "terminal-medbay.json")
+	service := NewService(NewStorage(fileSystem), nil, testLocations)
+	t.Cleanup(func() { _ = service.Shutdown(context.WithoutCancel(t.Context())) })
+
+	created := service.CreateAt(t.Context(), target, "Медотсек")
+
+	require.True(t, created.OK, "CreateAt() = %#v", created)
+	assert.Equal(t, target, created.FilePath)
+	require.NotNil(t, created.Session)
+	assert.Equal(t, "Медотсек", created.Session.Name)
+	assert.Equal(t, uint64(1), created.AuthoringRevision)
+	written, err := domain.DecodeSession(fileSystemFileData(t, fileSystem, target))
+	require.NoError(t, err)
+	assert.Equal(t, *created.Session, written, "the file holds exactly the activated session")
+	assert.Equal(t, mustEncodeSession(t, *created.Session), fileSystemFileData(t, fileSystem, target))
+	snapshot := service.Snapshot()
+	assert.Equal(t, target, snapshot.Path)
+	assert.Equal(t, SaveStateSaved, snapshot.SaveState)
+	assertNoApplicationSupportWrites(t, fileSystem)
+}
+
+func TestCreateAtWriteFailureLeavesTheOpenSessionOpen(t *testing.T) {
+	t.Parallel()
+
+	safePath := filepath.Join(testCampaignsRoot, "safe.json")
+	store := &failingMutationStore{path: safePath, data: mustEncodeSession(t, validSession("safe"))}
+	service := NewService(store, nil, testLocations)
+	t.Cleanup(func() { _ = service.Shutdown(context.WithoutCancel(t.Context())) })
+	require.True(t, service.OpenAt(t.Context(), safePath).OK)
+
+	created := service.CreateAt(t.Context(), filepath.Join(testCampaignsRoot, "unwritable.json"), "")
+
+	assert.Equal(t, SessionResult{Error: "could not write the new session"}, created)
+	assert.Equal(t, safePath, service.Snapshot().Path)
+	assert.Equal(t, "safe", service.Snapshot().Session.Name)
+}
+
+func TestOpenAtMatchesTheOpenSessionDialogFlow(t *testing.T) {
+	t.Parallel()
+
+	valid := filepath.Join(testCampaignsRoot, "chapter.json")
+	version2 := filepath.Join(testCampaignsRoot, "version-2.json")
+	broken := filepath.Join(testCampaignsRoot, "broken.json")
+	contract := filepath.Join(testCampaignsRoot, "contract.json")
+	missing := filepath.Join(testCampaignsRoot, "missing.json")
+	seed := map[string][]byte{
+		valid:                     mustEncodeSession(t, stateChangingSession("chapter")),
+		version2:                  []byte(`{"version":2,"name":"bad","terminals":[]}`),
+		broken:                    []byte(`{"version":1,`),
+		contract:                  []byte(`{"version":1,"name":"","terminals":[]}`),
+		testLocations.BundledDemo: mustEncodeSession(t, validSession("demo")),
+	}
+	tests := []pathFlowCase{
+		{name: "valid session", target: valid},
+		{name: "other version", target: version2},
+		{name: "malformed JSON", target: broken},
+		{name: "contract violation", target: contract},
+		{name: "missing file", target: missing},
+		{name: "relative path", target: "chapter.json"},
+		{name: "bundled demo", target: testLocations.BundledDemo},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			dialog, path, dialogFS, pathFS := pathFlowServices(t, "", seed)
+			dialog.dialog = &testutil.FakeDialog{OpenResult: test.target}
+
+			want := dialog.Open(t.Context())
+			got := path.OpenAt(t.Context(), test.target)
+
+			requireSameSessionOutcome(t, want, got, dialog, path, dialogFS, pathFS)
+			if !got.OK {
+				assert.NotEmpty(t, got.Error)
+				assert.Equal(t, "safe", path.Snapshot().Session.Name, "an invalid file leaves the open session open")
+			}
+		})
+	}
+}
+
+// TestReadAtVerifiesAsOpenAtWithoutActivating covers FR-026 for a file the
+// agent asks to open: ReadAt decodes and verifies it as OpenAt would, with
+// the same refusal for an invalid file, and leaves the open session open
+// and every file unchanged.
+func TestReadAtVerifiesAsOpenAtWithoutActivating(t *testing.T) {
+	t.Parallel()
+
+	valid := filepath.Join(testCampaignsRoot, "chapter.json")
+	seed := map[string][]byte{
+		valid: mustEncodeSession(t, stateChangingSession("chapter")),
+		filepath.Join(testCampaignsRoot, "version-2.json"): []byte(`{"version":2,"name":"bad","terminals":[]}`),
+		filepath.Join(testCampaignsRoot, "broken.json"):    []byte(`{"version":1,`),
+		filepath.Join(testCampaignsRoot, "contract.json"):  []byte(`{"version":1,"name":"","terminals":[]}`),
+		testLocations.BundledDemo:                          mustEncodeSession(t, validSession("demo")),
+	}
+	tests := map[string]string{
+		"valid session":      valid,
+		"other version":      filepath.Join(testCampaignsRoot, "version-2.json"),
+		"malformed JSON":     filepath.Join(testCampaignsRoot, "broken.json"),
+		"contract violation": filepath.Join(testCampaignsRoot, "contract.json"),
+		"missing file":       filepath.Join(testCampaignsRoot, "missing.json"),
+		"relative path":      "chapter.json",
+		"bundled demo":       testLocations.BundledDemo,
+	}
+	for name, target := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			reader, opener, readerFS, _ := pathFlowServices(t, "", seed)
+			before := reader.Snapshot()
+
+			got := reader.ReadAt(t.Context(), target)
+
+			opened := opener.OpenAt(t.Context(), target)
+			assert.Equal(t, opened.OK, got.OK, "ReadAt() = %#v, OpenAt() = %#v", got, opened)
+			assert.Equal(t, opened.Error, got.Error, "an invalid file is refused as OpenAt refuses it")
+			if opened.OK {
+				assert.Equal(t, opened.FilePath, got.FilePath)
+				assert.Equal(t, opened.Session, got.Session, "the session the file would open")
+			}
+			assert.Equal(t, before, reader.Snapshot(), "nothing is activated")
+			assert.Empty(t, readerFS.WriteCalls(), "nothing is written")
+		})
+	}
+
+	t.Run("after shutdown", func(t *testing.T) {
+		t.Parallel()
+		service := NewService(NewStorage(testutil.NewFakeFileSystem()), nil, testLocations)
+		require.NoError(t, service.Shutdown(t.Context()))
+
+		assert.Equal(t, SessionResult{Error: "open session is unavailable"}, service.ReadAt(t.Context(), valid))
+	})
+}
+
+func TestPathFlowsRefuseAfterCancellationAndShutdown(t *testing.T) {
+	t.Parallel()
+
+	target := filepath.Join(testCampaignsRoot, "after.json")
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	service := NewService(NewStorage(testutil.NewFakeFileSystem()), nil, testLocations)
+	t.Cleanup(func() { _ = service.Shutdown(context.WithoutCancel(t.Context())) })
+	assert.Equal(t, SessionResult{Error: "new session is unavailable"}, service.CreateAt(canceled, target, ""))
+	assert.Equal(t, SessionResult{Error: "open session is unavailable"}, service.OpenAt(canceled, target))
+
+	require.NoError(t, service.Shutdown(t.Context()))
+	assert.Equal(t, SessionResult{Error: "new session is unavailable"}, service.CreateAt(t.Context(), target, ""))
+	assert.Equal(t, SessionResult{Error: "open session is unavailable"}, service.OpenAt(t.Context(), target))
+	assertInactive(t, service.Snapshot())
+}
+
+// gatedStore holds every WriteAtomic until its gate opens, so a test can see
+// the save worker with a payload in flight.
+type gatedStore struct {
+	*Storage
+	gate     chan struct{}
+	openOnce sync.Once
+}
+
+func newGatedStore(fileSystem FileSystem) *gatedStore {
+	return &gatedStore{Storage: NewStorage(fileSystem), gate: make(chan struct{})}
+}
+
+func (store *gatedStore) WriteAtomic(path string, data []byte) error {
+	<-store.gate
+	return store.Storage.WriteAtomic(path, data)
+}
+
+func (store *gatedStore) open() {
+	store.openOnce.Do(func() { close(store.gate) })
+}
+
+func TestWaitSavedReturnsOnceThePendingCommandStateSavesAreWritten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fileSystem := testutil.NewFakeFileSystem()
+		target := filepath.Join(testCampaignsRoot, "pending.json")
+		fileSystem.SeedFile(target, mustEncodeSession(t, stateChangingSession("pending")))
+		store := newGatedStore(fileSystem)
+		service := NewService(store, nil, testLocations)
+		t.Cleanup(func() { _ = service.Shutdown(context.WithoutCancel(t.Context())) })
+		t.Cleanup(store.open)
+		require.True(t, service.OpenAt(t.Context(), target).OK)
+		require.NoError(t, service.WaitSaved(t.Context()), "nothing is pending after an open")
+
+		executed := make(chan CommandStateResult, 2)
+		go func() { executed <- service.ExecuteCommandState(t.Context(), "t1", "doors") }()
+		synctest.Wait()
+
+		waited := make(chan error, 1)
+		go func() { waited <- service.WaitSaved(t.Context()) }()
+		synctest.Wait()
+		select {
+		case err := <-waited:
+			t.Fatalf("WaitSaved() = %v while a command-state save is pending", err)
+		default:
+		}
+		before, err := domain.DecodeSession(fileSystemFileData(t, fileSystem, target))
+		require.NoError(t, err)
+		assert.Empty(t, before.Terminals[0].CommandStates, "the pending save is not written yet")
+
+		store.open()
+		synctest.Wait()
+
+		require.NoError(t, <-waited)
+		after, err := domain.DecodeSession(fileSystemFileData(t, fileSystem, target))
+		require.NoError(t, err)
+		assert.Contains(t, after.Terminals[0].CommandStates, "doors", "WaitSaved returned after the save was written")
+		assert.Equal(t, mustEncodeSession(t, *service.Snapshot().Session), fileSystemFileData(t, fileSystem, target))
+		require.True(t, (<-executed).OK)
+	})
+}
+
+func TestWaitSavedReturnsTheContextErrorWhenItEndsFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fileSystem := testutil.NewFakeFileSystem()
+		target := filepath.Join(testCampaignsRoot, "slow.json")
+		fileSystem.SeedFile(target, mustEncodeSession(t, stateChangingSession("slow")))
+		store := newGatedStore(fileSystem)
+		service := NewService(store, nil, testLocations)
+		t.Cleanup(func() { _ = service.Shutdown(context.WithoutCancel(t.Context())) })
+		t.Cleanup(store.open)
+		require.True(t, service.OpenAt(t.Context(), target).OK)
+
+		go service.ExecuteCommandState(t.Context(), "t1", "alarm")
+		synctest.Wait()
+
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		t.Cleanup(cancel)
+		started := time.Now()
+		err := service.WaitSaved(ctx)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, 2*time.Second, time.Since(started), "WaitSaved waits until its context ends")
+
+		canceled, stop := context.WithCancel(t.Context())
+		stop()
+		require.ErrorIs(t, service.WaitSaved(canceled), context.Canceled)
+	})
+}
+
+// TestReinstateUndoesAnOpeningWithoutReusingItsRevisions covers the rollback
+// of an opening whose switch the caller could not complete: the document it
+// replaced is active again exactly as it was, or none when none was, and
+// keeps counting its authoring revisions one by one. No later opening reuses
+// the Activation or the authoring revision of the undone one.
+func TestReinstateUndoesAnOpeningWithoutReusingItsRevisions(t *testing.T) {
+	t.Parallel()
+	first := filepath.Join(testCampaignsRoot, "first.json")
+	second := filepath.Join(testCampaignsRoot, "second.json")
+	fileSystem := testutil.NewFakeFileSystem()
+	fileSystem.SeedFile(first, mustEncodeSession(t, validSession("first")))
+	fileSystem.SeedFile(second, mustEncodeSession(t, validSession("second")))
+	service := NewService(NewStorage(fileSystem), &testutil.FakeDialog{}, testLocations)
+	t.Cleanup(func() { _ = service.Shutdown(context.WithoutCancel(t.Context())) })
+
+	t.Run("no document before", func(t *testing.T) {
+		before := service.Snapshot()
+		opened := service.OpenAt(t.Context(), first)
+		require.True(t, opened.OK, "OpenAt(first) = %#v", opened)
+		require.True(t, service.Reinstate(service.Snapshot().Activation))
+		assert.Equal(t, before, service.Snapshot(), "no document is active again")
+	})
+
+	opened := service.OpenAt(t.Context(), first)
+	require.True(t, opened.OK, "OpenAt(first) = %#v", opened)
+	edited := domain.CloneSession(*service.Snapshot().Session)
+	edited.Name = "first, edited"
+	require.True(t, saveForTest(t, service, edited).OK)
+	before := service.Snapshot()
+
+	replacement := service.OpenAt(t.Context(), second)
+	require.True(t, replacement.OK, "OpenAt(second) = %#v", replacement)
+	undone := service.Snapshot()
+	require.True(t, service.Reinstate(undone.Activation))
+
+	assert.Equal(t, before, service.Snapshot(), "the replaced document is active again as it was")
+	assert.False(t, service.Reinstate(undone.Activation), "an opening is undone once")
+	edited.Name = "first, edited again"
+	saved := saveForTest(t, service, edited)
+	require.True(t, saved.OK, "a save of the reinstated document = %#v", saved)
+	assert.Equal(t, before.AuthoringRevision+1, saved.AuthoringRevision, "the reinstated document counts on by one")
+	reopened := service.OpenAt(t.Context(), second)
+	require.True(t, reopened.OK, "OpenAt(second) = %#v", reopened)
+	later := service.Snapshot()
+	assert.Greater(t, later.Activation, undone.Activation, "no later opening takes the undone Activation")
+	assert.Greater(t, later.AuthoringRevision, saved.AuthoringRevision, "an opening continues the revisions")
+	assert.False(t, service.Reinstate(undone.Activation), "an opening another one followed is not undone")
+
+	third := service.OpenAt(t.Context(), first)
+	require.True(t, third.OK, "OpenAt(first) = %#v", third)
+	require.True(t, service.Reinstate(service.Snapshot().Activation))
+	fourth := service.OpenAt(t.Context(), first)
+	require.True(t, fourth.OK, "OpenAt(first) = %#v", fourth)
+	assert.Greater(t, fourth.AuthoringRevision, third.AuthoringRevision,
+		"an opening after an undone one never reuses its authoring revision")
 }

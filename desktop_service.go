@@ -200,3 +200,122 @@ func (service *desktopService) StartPublicAccess(payload PublicAccessCommandPayl
 func (service *desktopService) StopPublicAccess(payload PublicAccessCommandPayload) PublicAccessCommandResult {
 	return service.core.StopPublicAccess(payload)
 }
+
+func (service *desktopService) GetAgentAccess() AgentAccessSnapshot {
+	return service.core.GetAgentAccess()
+}
+
+func (service *desktopService) EnableAgentAccess(payload AgentAccessCommandPayload) AgentAccessCommandResult {
+	return service.core.EnableAgentAccess(payload)
+}
+
+func (service *desktopService) DisableAgentAccess(payload AgentAccessCommandPayload) AgentAccessCommandResult {
+	return service.core.DisableAgentAccess(payload)
+}
+
+func (service *desktopService) ReplaceAgentAccessKey(payload AgentAccessCommandPayload) AgentAccessCommandResult {
+	return service.core.ReplaceAgentAccessKey(payload)
+}
+
+func (service *desktopService) DecideAgentConfirmation(payload AgentConfirmationDecisionPayload) AgentConfirmationDecisionResult {
+	return service.core.DecideAgentConfirmation(payload)
+}
+
+func (service *desktopService) CheckSession() SessionCheckResult {
+	return service.core.CheckSession()
+}
+
+// AgentAccessSnapshot is the native desktop form of
+// fallout.terminal.agentaccess.v1.AgentAccessSnapshot: the redacted,
+// secret-free agent access status of the «ПОМОЩНИК CLAUDE» panel.
+type AgentAccessSnapshot struct {
+	// State is "off", "waiting", "connected", or "failed".
+	State string `json:"state"`
+	// ErrorCategory says why access is off when State is "failed", for
+	// example "address_in_use" or "secret_store_locked".
+	ErrorCategory string `json:"errorCategory,omitempty"`
+	// Address is the endpoint URL, for example http://127.0.0.1:3691/mcp.
+	Address           string `json:"address"`
+	KeyPresent        bool   `json:"keyPresent"`
+	OpenConnections   uint32 `json:"openConnections"`
+	LastRequestUnixMs *int64 `json:"lastRequestUnixMs,omitempty"`
+	// LastClient is the self-reported client of the last request, for
+	// display only.
+	LastClient           string `json:"lastClient,omitempty"`
+	Revision             uint64 `json:"revision"`
+	WaitingConfirmations uint32 `json:"waitingConfirmations"`
+}
+
+// AgentAccessCommandPayload is the input of EnableAgentAccess,
+// DisableAgentAccess, and ReplaceAgentAccessKey.
+type AgentAccessCommandPayload struct {
+	// ExpectedRevision is the snapshot revision the command is based on.
+	ExpectedRevision uint64 `json:"expectedRevision"`
+}
+
+// AgentAccessCommandResult is the result of an agent access command.
+type AgentAccessCommandResult struct {
+	OK            bool                `json:"ok"`
+	ErrorCategory string              `json:"errorCategory,omitempty"`
+	Snapshot      AgentAccessSnapshot `json:"snapshot"`
+	// ConnectionCommand is the one-time Claude Code command: present only on
+	// first enable and after key replacement. The frontend shows it once and
+	// never stores it.
+	ConnectionCommand string `json:"connectionCommand,omitempty"`
+}
+
+// AgentConfirmationsEvent is the native desktop form of
+// fallout.terminal.agentaccess.v1.AgentConfirmationsEvent: the «Claude просит
+// подтвердить» cards waiting for the GM, oldest first. A newer Revision
+// replaces every older event.
+type AgentConfirmationsEvent struct {
+	Cards    []AgentConfirmationCard `json:"cards"`
+	Revision uint64                  `json:"revision"`
+}
+
+// AgentConfirmationCard is one waiting Overseer-card confirmation.
+type AgentConfirmationCard struct {
+	ConfirmationID string                       `json:"confirmationId"`
+	Description    AgentConfirmationDescription `json:"description"`
+	CreatedUnixMs  int64                        `json:"createdUnixMs"`
+}
+
+// AgentConfirmationDescription is the native form of
+// fallout.terminal.agent.v1.ConfirmationDescription: the title, the headline
+// followed by one line per effect, and the expiry in RFC 3339 UTC.
+type AgentConfirmationDescription struct {
+	Title     string   `json:"title"`
+	Effects   []string `json:"effects"`
+	ExpiresAt string   `json:"expiresAt"`
+}
+
+// AgentConfirmationDecisionPayload is the GM's answer on a card.
+type AgentConfirmationDecisionPayload struct {
+	ConfirmationID string `json:"confirmationId"`
+	// Decision is "confirm" for «Подтвердить» or "decline" for «Отклонить».
+	Decision string `json:"decision"`
+}
+
+// AgentConfirmationDecisionResult reports whether the answer decided the
+// card. OK is false for an unknown or already ended confirmation, whose
+// stored Outcome is then reported when there is one.
+type AgentConfirmationDecisionResult struct {
+	OK bool `json:"ok"`
+	// Outcome is "confirmed", "stale", "declined", "expired", "withdrawn",
+	// or empty.
+	Outcome string `json:"outcome,omitempty"`
+}
+
+// SessionCheckResult is the native desktop form of
+// fallout.terminal.agentaccess.v1.RunSessionCheckResult, the report
+// «ПРОВЕРИТЬ СЕССИЮ» shows: the agent's check_session report of the same
+// check, with problems and notes in report order. OK is false when no
+// session is open, and the other fields are then empty.
+type SessionCheckResult struct {
+	OK bool `json:"ok"`
+	// SessionRevision and AuthoringRevision identify the checked session.
+	SessionRevision   uint64                  `json:"sessionRevision"`
+	AuthoringRevision uint64                  `json:"authoringRevision"`
+	Problems          []domain.SessionFinding `json:"problems"`
+	Notes             []domain.SessionFinding `json:"notes"`
+}

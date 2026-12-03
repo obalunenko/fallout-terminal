@@ -128,6 +128,7 @@ func TestNodeRuntimePolicyIsAlignedAcrossActiveSurfaces(t *testing.T) {
 		"frontend/client/package.json",
 		"frontend/overseer/package.json",
 		"tests/browser/package.json",
+		"tests/agent-conformance/package.json",
 	} {
 		manifest := readAcceptanceDocument(t, filepath.Join(root, filepath.FromSlash(relativePath)))
 		assert.Contains(t, manifest, `"node": ">=26.13.0"`, relativePath)

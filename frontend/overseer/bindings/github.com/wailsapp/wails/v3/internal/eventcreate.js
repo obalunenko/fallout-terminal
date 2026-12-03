@@ -15,23 +15,27 @@ import * as domain$0 from "../../../../obalunenko/Fallout-Terminal/v2/internal/d
 
 function configure() {
     Object.freeze(Object.assign($Create.Events, {
-        "application-update-status": $$createType0,
-        "coordination-state": $$createType2,
-        "hack-state": $$createType4,
-        "public-access-status": $$createType5,
-        "server-info": $$createType6,
-        "session-state": $$createType7,
+        "agent-access-status": $$createType0,
+        "agent-confirmations": $$createType1,
+        "application-update-status": $$createType2,
+        "coordination-state": $$createType4,
+        "hack-state": $$createType6,
+        "public-access-status": $$createType7,
+        "server-info": $$createType8,
+        "session-state": $$createType9,
     }));
 }
 
 // Private type creation functions
-const $$createType0 = main$0.ApplicationUpdateSnapshot.createFrom;
-const $$createType1 = domain$0.MasterCoordinationState.createFrom;
-const $$createType2 = $Create.Nullable($$createType1);
-const $$createType3 = domain$0.PublicHackState.createFrom;
+const $$createType0 = main$0.AgentAccessSnapshot.createFrom;
+const $$createType1 = main$0.AgentConfirmationsEvent.createFrom;
+const $$createType2 = main$0.ApplicationUpdateSnapshot.createFrom;
+const $$createType3 = domain$0.MasterCoordinationState.createFrom;
 const $$createType4 = $Create.Nullable($$createType3);
-const $$createType5 = main$0.PublicAccessSnapshot.createFrom;
-const $$createType6 = domain$0.ServerInfo.createFrom;
-const $$createType7 = main$0.SessionStateEvent.createFrom;
+const $$createType5 = domain$0.PublicHackState.createFrom;
+const $$createType6 = $Create.Nullable($$createType5);
+const $$createType7 = main$0.PublicAccessSnapshot.createFrom;
+const $$createType8 = domain$0.ServerInfo.createFrom;
+const $$createType9 = main$0.SessionStateEvent.createFrom;
 
 configure();

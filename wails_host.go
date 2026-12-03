@@ -48,6 +48,8 @@ func init() {
 	application.RegisterEvent[SessionStateEvent](sessionStateEvent)
 	application.RegisterEvent[PublicAccessSnapshot](publicAccessStatusEvent)
 	application.RegisterEvent[ApplicationUpdateSnapshot](applicationUpdateStatusEvent)
+	application.RegisterEvent[AgentAccessSnapshot](agentAccessStatusEvent)
+	application.RegisterEvent[AgentConfirmationsEvent](agentConfirmationsEvent)
 }
 
 func newWailsApplication(

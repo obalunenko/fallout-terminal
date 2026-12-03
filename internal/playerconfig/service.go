@@ -68,11 +68,27 @@ func (service *Service) Create(ctx context.Context) Result {
 	if target == "" {
 		return Result{Canceled: true}
 	}
-	target, err = absoluteFilePath(target)
+	return service.create(target, "")
+}
+
+// CreateAt is Create for an explicit path instead of a dialog choice. An
+// empty name names the config after its file, as Create does.
+func (service *Service) CreateAt(ctx context.Context, path, name string) Result {
+	if err := contextError(ctx); err != nil {
+		return failure("new player config was canceled")
+	}
+	return service.create(path, name)
+}
+
+func (service *Service) create(target, name string) Result {
+	target, err := absoluteFilePath(target)
 	if err != nil {
 		return failure(err.Error())
 	}
-	config := domain.PlayerConfig{Version: 1, Name: nameFromPath(target), Roster: []domain.CharacterRosterEntry{}}
+	if strings.TrimSpace(name) == "" {
+		name = nameFromPath(target)
+	}
+	config := domain.PlayerConfig{Version: 1, Name: name, Roster: []domain.CharacterRosterEntry{}}
 	if err := verifyPlayerConfigContract(config); err != nil {
 		return failure("could not verify the new player config contract")
 	}
@@ -98,7 +114,19 @@ func (service *Service) Open(ctx context.Context) Result {
 	if target == "" {
 		return Result{Canceled: true}
 	}
-	target, err = absoluteFilePath(target)
+	return service.open(target)
+}
+
+// OpenAt is Open for an explicit path instead of a dialog choice.
+func (service *Service) OpenAt(ctx context.Context, path string) Result {
+	if err := contextError(ctx); err != nil {
+		return failure("open player config was canceled")
+	}
+	return service.open(path)
+}
+
+func (service *Service) open(target string) Result {
+	target, err := absoluteFilePath(target)
 	if err != nil {
 		return failure(err.Error())
 	}

@@ -1,6 +1,7 @@
 package playerconfig
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -292,4 +293,130 @@ func (fileSystem *renameFailingPlayerConfigFileSystem) Rename(oldPath, newPath s
 func expectedContentDigest(data []byte) string {
 	digest := sha256.Sum256(data)
 	return hex.EncodeToString(digest[:])
+}
+
+func TestCreateAtMatchesTheNewPlayerConfigDialogFlow(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	tests := []struct {
+		name   string
+		target string
+	}{
+		{name: "new file", target: filepath.Join(root, "characters", "players.json")},
+		{name: "existing file", target: filepath.Join(root, "existing.json")},
+		{name: "unclean path", target: root + string(filepath.Separator) + "." + string(filepath.Separator) + "tidy.json"},
+		{name: "relative path", target: "players.json"},
+		{name: "root", target: string(filepath.Separator)},
+		{name: "NUL byte", target: filepath.Join(root, "bad\x00.json")},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			build := func(answer string) (*Service, *testutil.FakeFileSystem) {
+				fileSystem := testutil.NewFakeFileSystem()
+				fileSystem.SeedFile(filepath.Join(root, "existing.json"), []byte("old roster"))
+				return NewService(NewStorage(fileSystem), &testutil.FakeDialog{SaveResult: answer}, root), fileSystem
+			}
+			dialog, dialogFS := build(test.target)
+			path, pathFS := build("")
+
+			want := dialog.Create(t.Context())
+			got := path.CreateAt(t.Context(), test.target, "")
+
+			require.Equal(t, want, got, "the path flow answers as the dialog flow")
+			require.Equal(t, dialogFS.WriteCalls(), pathFS.WriteCalls(), "the path flow writes what the dialog flow writes")
+			require.Equal(t, dialogFS.Paths(), pathFS.Paths())
+			for _, stored := range dialogFS.Paths() {
+				wantData, _ := dialogFS.File(stored)
+				gotData, _ := pathFS.File(stored)
+				require.Equal(t, string(wantData), string(gotData), "file %q", stored)
+			}
+		})
+	}
+}
+
+func TestCreateAtNamesTheEmptyPlayerConfig(t *testing.T) {
+	t.Parallel()
+
+	fileSystem := testutil.NewFakeFileSystem()
+	root := t.TempDir()
+	target := filepath.Join(root, "characters", "players.json")
+	service := NewService(NewStorage(fileSystem), nil, root)
+
+	created := service.CreateAt(t.Context(), target, "Группа 1")
+
+	require.True(t, created.OK, "CreateAt() = %#v", created)
+	require.Equal(t, target, created.FilePath)
+	require.Equal(t, &domain.PlayerConfig{Version: 1, Name: "Группа 1", Roster: []domain.CharacterRosterEntry{}}, created.Config)
+	stored, ok := fileSystem.File(target)
+	require.True(t, ok)
+	require.Equal(t, expectedContentDigest(stored), created.ContentDigest)
+	decoded, err := domain.DecodePlayerConfig(stored)
+	require.NoError(t, err)
+	require.Equal(t, *created.Config, decoded)
+}
+
+func TestOpenAtMatchesTheOpenPlayerConfigDialogFlow(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	valid := filepath.Join(root, "players.json")
+	invalid := filepath.Join(root, "invalid.json")
+	unknown := filepath.Join(root, "unknown.json")
+	seed := map[string][]byte{
+		valid:   []byte("{\n  \"version\": 1,\n  \"name\": \"Players\",\n  \"roster\": [\n    {\n      \"id\": \"mara\",\n      \"name\": \"Mara\",\n      \"intelligence\": 8,\n      \"hackerPerkAvailable\": true\n    }\n  ]\n}\n"),
+		invalid: []byte(`{"version":1,"name":"Players","roster":[{"id":"","name":"Mara"}]}`),
+		unknown: []byte(`{"version":1,"name":"Players","roster":[],"futureCapability":true}`),
+	}
+	tests := []struct {
+		name   string
+		target string
+	}{
+		{name: "valid file", target: valid},
+		{name: "invalid roster", target: invalid},
+		{name: "unknown field", target: unknown},
+		{name: "missing file", target: filepath.Join(root, "missing.json")},
+		{name: "relative path", target: "players.json"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			build := func(answer string) (*Service, *testutil.FakeFileSystem) {
+				fileSystem := testutil.NewFakeFileSystem()
+				for path, data := range seed {
+					fileSystem.SeedFile(path, data)
+				}
+				return NewService(NewStorage(fileSystem), &testutil.FakeDialog{OpenResult: answer}, root), fileSystem
+			}
+			dialog, _ := build(test.target)
+			path, pathFS := build("")
+
+			want := dialog.Open(t.Context())
+			got := path.OpenAt(t.Context(), test.target)
+
+			require.Equal(t, want, got, "the path flow answers as the dialog flow")
+			require.Empty(t, pathFS.WriteCalls(), "opening never writes")
+			if test.target == valid {
+				require.True(t, got.OK, "OpenAt() = %#v", got)
+			} else {
+				require.False(t, got.OK)
+				require.NotEmpty(t, got.Error)
+			}
+		})
+	}
+}
+
+func TestPlayerConfigPathFlowsRefuseACanceledContext(t *testing.T) {
+	t.Parallel()
+
+	fileSystem := testutil.NewFakeFileSystem()
+	root := t.TempDir()
+	service := NewService(NewStorage(fileSystem), nil, root)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.Equal(t, Result{Error: "new player config was canceled"}, service.CreateAt(canceled, filepath.Join(root, "p.json"), ""))
+	require.Equal(t, Result{Error: "open player config was canceled"}, service.OpenAt(canceled, filepath.Join(root, "p.json")))
+	require.Empty(t, fileSystem.WriteCalls())
 }

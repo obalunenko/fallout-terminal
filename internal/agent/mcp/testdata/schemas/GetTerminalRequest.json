@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "description": "Аргументы get_terminal.",
+  "properties": {
+    "terminalId": {
+      "type": "string",
+      "description": "ID терминала."
+    }
+  },
+  "additionalProperties": false
+}

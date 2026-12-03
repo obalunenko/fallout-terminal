@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "name": "Убежище 81 — архив до функции 043",
+  "playerConfig": "vault81-players.json",
+  "campaignNotes": {
+    "author": "ведущий",
+    "tags": ["архив", "до-043"]
+  },
+  "terminals": [
+    {
+      "id": "t81_gate",
+      "name": "Терминал проходной",
+      "hackLevel": 1,
+      "introText": "ROBCO TERMLINK // УБЕЖИЩЕ 81",
+      "legacyTheme": "amber",
+      "root": {
+        "id": "root",
+        "type": "folder",
+        "name": "ROOT",
+        "children": [
+          {
+            "id": "n81_log",
+            "type": "entry",
+            "name": "ЖУРНАЛ ДЕЖУРНОГО",
+            "description": "Смена приняла пост в 06:00.",
+            "legacyColor": "green"
+          },
+          {
+            "id": "n81_open",
+            "type": "command",
+            "name": "Открыть проходную",
+            "text": "ПРОХОДНАЯ ОТКРЫТА",
+            "stateChange": {
+              "completedName": "Проходная открыта",
+              "confirmationText": "Открыть проходную?",
+              "facilityAction": {
+                "transitions": {
+                  "transitions": [
+                    { "deviceId": "gate81", "transitionId": "open" }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "t81_lab",
+      "name": "Терминал лаборатории",
+      "hackLevel": 2,
+      "introText": "ЛАБОРАТОРИЯ 81-Б",
+      "root": {
+        "id": "root",
+        "type": "folder",
+        "name": "ROOT",
+        "children": [
+          {
+            "id": "n81_samples",
+            "type": "entry",
+            "name": "ОБРАЗЦЫ",
+            "description": "Образец 81-Б хранится в холодильнике.",
+            "legacyColor": "red"
+          }
+        ]
+      }
+    }
+  ],
+  "terminalGroups": [
+    { "id": "vault-81-gate", "name": "Проходная", "terminalIds": ["t81_gate"] },
+    { "id": "vault-81-lab", "name": "Лаборатория", "terminalIds": ["t81_lab"] }
+  ],
+  "facility": {
+    "revision": 3,
+    "devices": [
+      {
+        "id": "gate81",
+        "name": "Проходная Убежища 81",
+        "kind": "door",
+        "initialStateId": "closed",
+        "currentStateId": "closed",
+        "states": [
+          { "id": "closed", "name": "Закрыта" },
+          { "id": "opened", "name": "Открыта" }
+        ],
+        "transitions": [
+          { "id": "open", "name": "Открыть", "sourceStateId": "closed", "destinationStateId": "opened" },
+          { "id": "close", "name": "Закрыть", "sourceStateId": "opened", "destinationStateId": "closed" }
+        ],
+        "maintenanceLog": ["2077-10-23: смазка петель"]
+      }
+    ],
+    "conditions": [],
+    "recoveryPrograms": []
+  }
+}

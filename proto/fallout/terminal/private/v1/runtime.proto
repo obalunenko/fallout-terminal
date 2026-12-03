@@ -45,7 +45,38 @@ message CoordinationStateEvent {
   CoordinationState coordination_state = 1;
 }
 
+// Attributes an authoring save to its actor so the Overseer can record it as
+// one undo step.
+message AuthoringChangeAttribution {
+  // Who saved the authoring change.
+  FacilityChangeActor actor = 1;
+  // Short step label, shown as «CLAUDE: <label>» in the Overseer undo history.
+  string label = 2;
+  // The authoring revision the save was based on.
+  uint64 previous_authoring_revision = 3;
+  // The authoring revision the save produced.
+  uint64 authoring_revision = 4;
+}
+
+// Announces a document change that no Overseer command waits for: Claude
+// opened or created a session, or linked a player configuration to the open
+// one. The Overseer installs the event's session as it installs the result of
+// its own command.
+message SessionDocumentChange {
+  // True when the event's session replaced the open one.
+  bool opened = 1;
+  // The opened session's file; empty unless opened.
+  string file_path = 2;
+  // The session's authoring revision after the change.
+  uint64 authoring_revision = 3;
+}
+
 message SessionStateEvent {
   uint64 revision = 1;
   fallout.terminal.persistence.v1.Session session = 2;
+  // Present only for agent authoring saves; absent for Overseer saves and live changes.
+  optional AuthoringChangeAttribution authoring_change = 3;
+  // Present only for a session or player configuration Claude opened or
+  // created; absent for saves and live changes.
+  optional SessionDocumentChange document_change = 4;
 }

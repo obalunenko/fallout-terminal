@@ -6,12 +6,17 @@ import (
 	"go/parser"
 	"go/token"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/obalunenko/Fallout-Terminal/v2/internal/agent"
 	controlservice "github.com/obalunenko/Fallout-Terminal/v2/internal/control"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/domain"
+	agentv1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/agent/v1"
+	agentaccessv1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/agentaccess/v1"
 	configv1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/config/v1"
 	persistencev1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/persistence/v1"
 	playerv1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/player/v1"
@@ -19,6 +24,7 @@ import (
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/live"
 	sessionservice "github.com/obalunenko/Fallout-Terminal/v2/internal/session"
 	updateservice "github.com/obalunenko/Fallout-Terminal/v2/internal/update"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -332,10 +338,18 @@ func TestPrivateFacilityPlayDescriptorsAreTypedAndAdditive(t *testing.T) {
 		"scene_reset":         8,
 		"player_command":      9,
 		"player_refusal":      10,
+		"actor":               12,
 	})
 	change := coordination.Messages().ByName("FacilityChange")
 	assertAdditiveDescriptorField(t, change, "sequence", 1, protoreflect.Uint64Kind, false, false)
 	assertAdditiveDescriptorField(t, change, "occurred_at_unix_ms", 3, protoreflect.Int64Kind, false, false)
+	assertAdditiveDescriptorField(t, change, "actor", 12, protoreflect.EnumKind, false, false)
+	require.Equal(t, protoreflect.FullName("fallout.terminal.private.v1.FacilityChangeActor"), change.Fields().ByName("actor").Enum().FullName())
+	assertDescriptorEnum(t, coordination, "FacilityChangeActor", []string{
+		"FACILITY_CHANGE_ACTOR_UNSPECIFIED",
+		"FACILITY_CHANGE_ACTOR_OVERSEER",
+		"FACILITY_CHANGE_ACTOR_AGENT",
+	})
 	variants := change.Oneofs().ByName("change")
 	require.NotNil(t, variants, "FacilityChange must keep its variants in one oneof")
 	variantNames := make([]string, 0, variants.Fields().Len())
@@ -410,6 +424,7 @@ func TestPrivateFacilityPlayDescriptorsAreTypedAndAdditive(t *testing.T) {
 		require.Nil(t, public.Messages().ByName(name), "%s must stay private", name)
 	}
 	require.Nil(t, public.Enums().ByName("FacilityChangeRefusalReason"))
+	require.Nil(t, public.Enums().ByName("FacilityChangeActor"))
 }
 
 func TestPrivateFacilityAuthoringAndDependencyDescriptorsAreTyped(t *testing.T) {
@@ -609,10 +624,10 @@ func TestCoordinationStateRoundTripKeepsEveryFacilityChangeVariantAndReason(t *t
 
 	const at = int64(1793390820000)
 	changes := []domain.FacilityChange{
-		{Sequence: 40, DeviceID: "vault-door-main", OccurredAtUnixMs: at, Transition: &domain.FacilityChangeTransition{
+		{Sequence: 40, DeviceID: "vault-door-main", OccurredAtUnixMs: at, Actor: domain.FacilityChangeActorAgent, Transition: &domain.FacilityChangeTransition{
 			TransitionID: "open", FromStateID: "sealed", ToStateID: "open",
 		}},
-		{Sequence: 39, DeviceID: "reactor-main", OccurredAtUnixMs: at - 1, Forced: &domain.FacilityChangeForced{
+		{Sequence: 39, DeviceID: "reactor-main", OccurredAtUnixMs: at - 1, Actor: domain.FacilityChangeActorOverseer, Forced: &domain.FacilityChangeForced{
 			FromStateID: "standby", ToStateID: "critical-overheat",
 		}},
 		{Sequence: 38, DeviceID: "vault-door-main", OccurredAtUnixMs: at - 2, Fault: &domain.FacilityChangeFault{
@@ -696,6 +711,10 @@ func TestCoordinationStateRoundTripKeepsEveryFacilityChangeVariantAndReason(t *t
 	for index, want := range wantVariants {
 		require.IsType(t, want, semantic.GetFacilityChanges()[index].GetChange(), "entry %d variant", index)
 	}
+	require.Equal(t, privatev1.FacilityChangeActor_FACILITY_CHANGE_ACTOR_AGENT, semantic.GetFacilityChanges()[0].GetActor())
+	require.Equal(t, privatev1.FacilityChangeActor_FACILITY_CHANGE_ACTOR_OVERSEER, semantic.GetFacilityChanges()[1].GetActor())
+	require.Equal(t, privatev1.FacilityChangeActor_FACILITY_CHANGE_ACTOR_UNSPECIFIED, semantic.GetFacilityChanges()[2].GetActor(),
+		"an entry without an actor stays unspecified")
 	require.Empty(t, cmp.Diff(&privatev1.FacilityChange{
 		Sequence: 32, DeviceId: "vault-door-main", OccurredAtUnixMs: at - 8,
 		Change: &privatev1.FacilityChange_PlayerCommand{PlayerCommand: &privatev1.FacilityChangePlayerCommand{
@@ -1400,7 +1419,8 @@ func TestPrivateDescriptorFieldsAndEnumsHaveExplicitAdapterCoverage(t *testing.T
 		{&privatev1.ClientCountEvent{}, []string{"client_count"}},
 		{&privatev1.HackStateEvent{}, []string{"hack_state"}},
 		{&privatev1.CoordinationStateEvent{}, []string{"coordination_state"}},
-		{&privatev1.SessionStateEvent{}, []string{"revision", "session"}},
+		{&privatev1.SessionStateEvent{}, []string{"revision", "session", "authoring_change", "document_change"}},
+		{&privatev1.SessionDocumentChange{}, []string{"opened", "file_path", "authoring_revision"}},
 		{&privatev1.CharacterState{}, []string{"character_id", "display_name", "logical_session_id", "intelligence", "hacker_perk_available"}},
 		{&privatev1.LogicalSessionState{}, []string{"logical_session_id", "fallback_name", "connected", "active_streams", "character_id", "role"}},
 		{&privatev1.BroadcastState{}, []string{"broadcast_id", "active_controller_session_id", "active_terminal_id", "revision"}},
@@ -1413,7 +1433,7 @@ func TestPrivateDescriptorFieldsAndEnumsHaveExplicitAdapterCoverage(t *testing.T
 		{&privatev1.ApplyFacilityDeviceTransitionRequest{}, []string{"device_id", "transition_id", "expected_facility_revision", "correlation_id"}},
 		{&privatev1.ForceFacilityDeviceStateRequest{}, []string{"device_id", "state_id", "expected_facility_revision", "correlation_id"}},
 		{&privatev1.SetFacilityConditionActiveRequest{}, []string{"condition_id", "active", "expected_facility_revision", "correlation_id"}},
-		{&privatev1.FacilityChange{}, []string{"sequence", "device_id", "occurred_at_unix_ms", "transition", "forced", "fault", "reset", "scene_reset", "player_command", "player_refusal"}},
+		{&privatev1.FacilityChange{}, []string{"sequence", "device_id", "occurred_at_unix_ms", "transition", "forced", "fault", "reset", "scene_reset", "player_command", "player_refusal", "actor"}},
 		{&privatev1.FacilityChangeTransition{}, []string{"transition_id", "from_state_id", "to_state_id"}},
 		{&privatev1.FacilityChangeForced{}, []string{"from_state_id", "to_state_id"}},
 		{&privatev1.FacilityChangeFault{}, []string{"condition_id", "active"}},
@@ -1713,6 +1733,40 @@ func TestCommandStateResetPrivateAdaptersPreserveStableIDsDocumentAndRevision(t 
 	require.Equal(t, event, routeSessionStateEvent(event))
 }
 
+func TestSessionStateEventRoutesTheAuthoringAttribution(t *testing.T) {
+	t.Parallel()
+	session := commandStateResetSessionFixture()
+	attributed := SessionStateEvent{Revision: 42, Session: &session, AuthoringChange: &AuthoringChangeAttribution{
+		Actor: domain.FacilityChangeActorAgent, Label: "Медотсек", PreviousAuthoringRevision: 6, AuthoringRevision: 7,
+	}}
+	require.Equal(t, attributed, routeSessionStateEvent(attributed))
+
+	overseer := attributed
+	overseer.AuthoringChange = &AuthoringChangeAttribution{Actor: domain.FacilityChangeActorOverseer, Label: "Правка"}
+	require.Equal(t, overseer, routeSessionStateEvent(overseer))
+
+	unknown := attributed
+	unknown.AuthoringChange = &AuthoringChangeAttribution{Actor: "robot", Label: "Шаг"}
+	routed := routeSessionStateEvent(unknown)
+	require.Equal(t, domain.FacilityChangeActorOverseer, routed.AuthoringChange.Actor, "an unspecified actor reads as the Overseer")
+
+	plain := SessionStateEvent{Revision: 43, Session: &session}
+	require.Nil(t, routeSessionStateEvent(plain).AuthoringChange, "an event without attribution stays without")
+	require.Nil(t, routeSessionStateEvent(plain).DocumentChange, "an event without a document change stays without")
+}
+
+func TestSessionStateEventRoutesTheDocumentChange(t *testing.T) {
+	t.Parallel()
+	session := commandStateResetSessionFixture()
+	opened := SessionStateEvent{Session: &session, DocumentChange: &SessionDocumentChange{
+		Opened: true, FilePath: "/Campaigns/other.json", AuthoringRevision: 9,
+	}}
+	require.Equal(t, opened, routeSessionStateEvent(opened))
+
+	linked := SessionStateEvent{Revision: 3, Session: &session, DocumentChange: &SessionDocumentChange{AuthoringRevision: 10}}
+	require.Equal(t, linked, routeSessionStateEvent(linked))
+}
+
 func TestRuntimeStatusDescriptorRemainsFeature005Compatible(t *testing.T) {
 	t.Parallel()
 
@@ -1777,13 +1831,15 @@ func TestDesktopServiceInventoryAndNativeEventsAreExactlyAllowlisted(t *testing.
 		"RequestTerminalActivation", "RequestTerminalClear", "ResolveTerminalSwitch", "ResolveCommandExecution", "ResolveTerminalNavigation", "ForceHackSuccess", "ResetFailedHack", "ResetCommandState",
 		"AddCharacter", "UpdateCharacter", "DeleteCharacter", "RenameLogicalSession", "AssignCharacter", "ReleaseCharacter", "MoveCharacter", "SetActiveController",
 		"StartBroadcast", "EndBroadcast", "OpenURL", "OpenLogLocation", "GetPublicAccess", "CopyPublicAccessCredentials", "SavePublicAccessSettings", "GeneratePlayerPassword", "StartPublicAccess", "StopPublicAccess",
+		"GetAgentAccess", "EnableAgentAccess", "DisableAgentAccess", "ReplaceAgentAccessKey", "DecideAgentConfirmation",
+		"CheckSession",
 	}
 	serviceType := reflect.TypeFor[*desktopService]()
 	actualMethods := make([]string, 0, serviceType.NumMethod())
 	for method := range serviceType.Methods() {
 		actualMethods = append(actualMethods, method.Name)
 	}
-	require.Len(t, actualMethods, 46)
+	require.Len(t, actualMethods, 52)
 	require.ElementsMatch(t, requiredMethods, actualMethods)
 
 	for _, forbidden := range []string{
@@ -1795,7 +1851,7 @@ func TestDesktopServiceInventoryAndNativeEventsAreExactlyAllowlisted(t *testing.
 		require.NotContains(t, actualMethods, forbidden)
 	}
 
-	require.Equal(t, []string{"server-info", "client-count", "hack-state", "coordination-state", "session-state", "public-access-status", "application-update-status"}, []string{serverInfoEvent, clientCountEvent, hackStateEvent, coordinationStateEvent, sessionStateEvent, publicAccessStatusEvent, applicationUpdateStatusEvent})
+	require.Equal(t, []string{"server-info", "client-count", "hack-state", "coordination-state", "session-state", "public-access-status", "application-update-status", "agent-access-status", "agent-confirmations"}, []string{serverInfoEvent, clientCountEvent, hackStateEvent, coordinationStateEvent, sessionStateEvent, publicAccessStatusEvent, applicationUpdateStatusEvent, agentAccessStatusEvent, agentConfirmationsEvent})
 }
 
 func TestDesktopServiceMethodsAreTransparentCoreForwards(t *testing.T) {
@@ -1827,7 +1883,7 @@ func TestDesktopServiceMethodsAreTransparentCoreForwards(t *testing.T) {
 		forwarded[method.Name.Name] = selector.Sel.Name
 	}
 
-	require.Len(t, forwarded, 46)
+	require.Len(t, forwarded, 52)
 	for exposed, core := range forwarded {
 		require.Equal(t, exposed, core, "%s must not translate into an authored capability", exposed)
 	}
@@ -1851,6 +1907,7 @@ func TestDetachedDesktopResultShapesPreserveCancellationErrorsAndStatusFields(t 
 		{"terminal switch", TerminalSwitchCommandResult{Error: "safe"}, []string{"ok", "error", "state"}},
 		{"session state", SessionStateResult{Error: "safe", Revision: 7}, []string{"ok", "error", "revision"}},
 		{"terminal group replacement", TerminalGroupReplacementResult{Error: "safe", SessionRevision: 7}, []string{"ok", "error", "sessionRevision", "coordinationState"}},
+		{"session check", SessionCheckResult{}, []string{"ok", "sessionRevision", "authoringRevision", "problems", "notes"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -1921,4 +1978,178 @@ func TestTerminalGroupReplacementRequestPreservesMultiLinkLegacyCandidates(t *te
 			require.Equal(t, "t-krel-service", payload.TerminalGroups[0].TerminalIDs[0])
 		})
 	}
+}
+
+func TestAgentAccessAdaptersRoundTripEveryStateAndCategory(t *testing.T) {
+	t.Parallel()
+
+	states := map[agentaccessv1.AgentAccessState]string{
+		agentaccessv1.AgentAccessState_AGENT_ACCESS_STATE_UNSPECIFIED: "off",
+		agentAccessOff:       "off",
+		agentAccessWaiting:   "waiting",
+		agentAccessConnected: "connected",
+		agentAccessFailed:    "failed",
+	}
+	require.Len(t, states, len(agentaccessv1.AgentAccessState_name))
+	for state, want := range states {
+		assert.Equal(t, want, routeAgentAccessSnapshot(agentAccessStatus{State: state}).State)
+	}
+	categories := map[agentaccessv1.AgentAccessErrorCategory]string{
+		agentAccessNoError:          "",
+		agentAccessAddressInUse:     "address_in_use",
+		agentAccessStoreLocked:      "secret_store_locked",
+		agentAccessStoreDenied:      "secret_store_denied",
+		agentAccessStoreUnavailable: "secret_store_unavailable",
+		agentAccessConflict:         "conflict",
+		agentAccessInternal:         "internal",
+		agentAccessKeyMissing:       "key_missing",
+	}
+	require.Len(t, categories, len(agentaccessv1.AgentAccessErrorCategory_name))
+	for category, want := range categories {
+		assert.Equal(t, want, routeAgentAccessSnapshot(agentAccessStatus{State: agentAccessFailed, ErrorCategory: category}).ErrorCategory)
+		assert.Equal(t, want, routeAgentAccessCommandResult(agentAccessResult{ErrorCategory: category}).ErrorCategory)
+	}
+
+	last := time.UnixMilli(1_790_000_000_456)
+	status := agentAccessStatus{
+		State: agentAccessConnected, Endpoint: "http://127.0.0.1:3691/mcp", KeyPresent: true, OpenConnections: 3,
+		LastRequest: last, LastClient: "claude-code 2.1.400", Revision: 21, WaitingConfirmations: 2,
+	}
+	want := &agentaccessv1.AgentAccessSnapshot{
+		State: agentAccessConnected, Address: "http://127.0.0.1:3691/mcp", KeyPresent: true, OpenConnections: 3,
+		LastRequestUnixMs: new(last.UnixMilli()), LastClient: new("claude-code 2.1.400"), Revision: 21, WaitingConfirmations: 2,
+	}
+	require.Empty(t, cmp.Diff(want, agentAccessSnapshotToPrivate(status), protocmp.Transform()))
+	empty := routeAgentAccessSnapshot(agentAccessStatus{State: agentAccessWaiting})
+	assert.Nil(t, empty.LastRequestUnixMs, "no request yet means no last-request time")
+	assert.Empty(t, empty.LastClient)
+	assert.Equal(t, uint64(7), routeAgentAccessCommandRequest(AgentAccessCommandPayload{ExpectedRevision: 7}))
+}
+
+// The connection command crosses the bridge only in a command result; the
+// snapshot, and so every agent-access-status event, has no field for it.
+func TestAgentAccessConnectionCommandIsOnlyInTheCommandResult(t *testing.T) {
+	t.Parallel()
+
+	command := "claude mcp add --transport http --scope user fallout-terminal http://127.0.0.1:3691/mcp --header \"Authorization: Bearer ftk_" + strings.Repeat("Q", 43) + "\""
+	result := routeAgentAccessCommandResult(agentAccessResult{OK: true, Status: agentAccessStatus{State: agentAccessWaiting}, ConnectionCommand: command})
+	assert.Equal(t, command, result.ConnectionCommand)
+	raw, err := json.Marshal(result.Snapshot)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "ftk_")
+	snapshotFields := (&agentaccessv1.AgentAccessSnapshot{}).ProtoReflect().Descriptor().Fields()
+	for i := range snapshotFields.Len() {
+		name := string(snapshotFields.Get(i).Name())
+		assert.NotContains(t, name, "command")
+		assert.NotContains(t, name, "key_value")
+	}
+	for field := range reflect.TypeFor[AgentAccessSnapshot]().Fields() {
+		assert.NotContains(t, strings.ToLower(field.Name), "command")
+	}
+	noCommand := routeAgentAccessCommandResult(agentAccessResult{OK: true})
+	raw, err = json.Marshal(noCommand)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "connectionCommand", "an absent command is omitted")
+}
+
+// TestSessionCheckResultRoutesThroughTheBridgeProto covers
+// contracts/desktop-bridge.md § CheckSession: the report crosses Wails as the
+// native result routed through fallout.terminal.agentaccess.v1, carrying the
+// agent's report of the same check.
+func TestSessionCheckResultRoutesThroughTheBridgeProto(t *testing.T) {
+	t.Parallel()
+
+	result := SessionCheckResult{
+		OK: true, SessionRevision: 12, AuthoringRevision: 5,
+		Problems: []domain.SessionFinding{
+			{
+				Kind: domain.FindingKindUnrecoverableBlock, Severity: domain.FindingSeverityProblem,
+				Message:    "Неисправность «Пульт заблокирован» блокирует игроков, но путь восстановления не задан — тупик.",
+				TerminalID: "t_demo1", ConditionID: "console-locked",
+			},
+			{
+				Kind: domain.FindingKindCharacterField, Severity: domain.FindingSeverityProblem,
+				Message: "У персонажа пустое имя.", CharacterID: "c-spock",
+			},
+		},
+		Notes: []domain.SessionFinding{{
+			Kind: domain.FindingKindUnusedTransition, Severity: domain.FindingSeverityNote,
+			Message: "Переход «Закрыть» запускают только кнопки Смотрителя.", DeviceID: "door", TransitionID: "close",
+		}},
+	}
+	semantic := sessionCheckResultToPrivate(result)
+
+	require.True(t, semantic.GetOk())
+	require.Empty(t, cmp.Diff(agent.SessionCheck{
+		OK: true, SessionRevision: 12, AuthoringRevision: 5, Problems: result.Problems, Notes: result.Notes,
+	}.Report(), semantic.GetReport(), protocmp.Transform()), "the desktop report is the agent's report of the same check")
+	require.Equal(t, result, routeSessionCheckResult(result))
+	require.Equal(t, SessionCheckResult{}, routeSessionCheckResult(SessionCheckResult{}), "no session reports nothing")
+	require.Nil(t, sessionCheckResultToPrivate(SessionCheckResult{}).GetReport())
+	fields := (&agentaccessv1.RunSessionCheckResult{}).ProtoReflect().Descriptor().Fields()
+	require.Equal(t, 2, fields.Len())
+	require.NotNil(t, fields.ByName("ok"))
+	require.NotNil(t, fields.ByName("report"))
+}
+
+// TestAgentConfirmationContractsRouteThroughTheBridgeProtos covers
+// contracts/desktop-bridge.md: the cards, the GM's decision, and its result
+// cross Wails as native structs routed through
+// fallout.terminal.agentaccess.v1.
+func TestAgentConfirmationContractsRouteThroughTheBridgeProtos(t *testing.T) {
+	t.Parallel()
+
+	created := time.Date(2026, time.November, 30, 21, 32, 0, 0, time.UTC)
+	description := &agentv1.ConfirmationDescription{
+		Title:     "Claude просит подтвердить",
+		Effects:   []string{"Одобрить запрос «Открыть гермодверь»", "Гермодверь Убежища 76: Заперта → Открыта"},
+		ExpiresAt: "2026-11-30T21:42:00Z",
+	}
+	event := routeAgentConfirmationsEvent([]agent.Card{{ConfirmationID: "c_door", Description: description, CreatedAt: created}}, 7)
+
+	require.Equal(t, AgentConfirmationsEvent{Revision: 7, Cards: []AgentConfirmationCard{{
+		ConfirmationID: "c_door",
+		Description: AgentConfirmationDescription{
+			Title: "Claude просит подтвердить", Effects: slices.Clone(description.GetEffects()), ExpiresAt: "2026-11-30T21:42:00Z",
+		},
+		CreatedUnixMs: created.UnixMilli(),
+	}}}, event)
+	event.Cards[0].Description.Effects[0] = "mutated"
+	require.Equal(t, "Одобрить запрос «Открыть гермодверь»", description.GetEffects()[0], "the event is detached")
+	empty, err := json.Marshal(routeAgentConfirmationsEvent(nil, 8))
+	require.NoError(t, err)
+	require.JSONEq(t, `{"cards":[],"revision":8}`, string(empty), "no cards is an empty list")
+
+	for _, test := range []struct {
+		payload  AgentConfirmationDecisionPayload
+		id       string
+		decision agent.Decision
+		valid    bool
+	}{
+		{payload: AgentConfirmationDecisionPayload{ConfirmationID: "c_door", Decision: "confirm"}, id: "c_door", decision: agent.DecisionConfirm, valid: true},
+		{payload: AgentConfirmationDecisionPayload{ConfirmationID: "c_door", Decision: "decline"}, id: "c_door", decision: agent.DecisionDecline, valid: true},
+		{payload: AgentConfirmationDecisionPayload{ConfirmationID: "c_door", Decision: "approve"}},
+		{payload: AgentConfirmationDecisionPayload{ConfirmationID: "c_door"}},
+		{payload: AgentConfirmationDecisionPayload{ConfirmationID: " ", Decision: "confirm"}},
+	} {
+		id, decision, valid := routeDecideAgentConfirmationRequest(test.payload)
+		require.Equal(t, test.valid, valid, "%#v", test.payload)
+		if valid {
+			require.Equal(t, test.id, id)
+			require.Equal(t, test.decision, decision)
+		}
+	}
+
+	for outcome, name := range map[agentv1.ConfirmationOutcome]string{
+		agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_UNSPECIFIED: "",
+		agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED:   "confirmed",
+		agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_STALE:       "stale",
+		agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_DECLINED:    "declined",
+		agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_EXPIRED:     "expired",
+		agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_WITHDRAWN:   "withdrawn",
+	} {
+		require.Equal(t, AgentConfirmationDecisionResult{OK: true, Outcome: name}, routeDecideAgentConfirmationResult(outcome, true))
+	}
+	require.Equal(t, AgentConfirmationDecisionResult{Outcome: "withdrawn"},
+		routeDecideAgentConfirmationResult(agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_WITHDRAWN, false))
 }

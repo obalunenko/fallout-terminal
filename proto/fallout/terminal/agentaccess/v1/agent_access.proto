@@ -1,0 +1,148 @@
+syntax = "proto3";
+
+// Private Overseer desktop-bridge contracts for local agent access: the
+// «ПОМОЩНИК CLAUDE» panel, the «Claude просит подтвердить» cards, and the
+// «ПРОВЕРИТЬ СЕССИЮ» check. They live in their own package because they reuse
+// fallout.terminal.agent.v1 messages, and fallout.terminal.agent.v1 already
+// imports fallout.terminal.private.v1; placing them in private.v1 would form a
+// package import cycle.
+package fallout.terminal.agentaccess.v1;
+
+import "fallout/terminal/agent/v1/agent.proto";
+
+option go_package = "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/agentaccess/v1;agentaccessv1";
+
+// State of the local agent endpoint as the Overseer panel shows it.
+enum AgentAccessState {
+  // Unknown state.
+  AGENT_ACCESS_STATE_UNSPECIFIED = 0;
+  // Access is off.
+  AGENT_ACCESS_STATE_OFF = 1;
+  // Access is on and no client stream is open: «Ожидает подключения».
+  AGENT_ACCESS_STATE_WAITING = 2;
+  // At least one client stream is open: «Подключено: N».
+  AGENT_ACCESS_STATE_CONNECTED = 3;
+  // Access is off because of error_category.
+  AGENT_ACCESS_STATE_FAILED = 4;
+}
+
+// Safe failure category of an agent access command or state.
+enum AgentAccessErrorCategory {
+  // No error.
+  AGENT_ACCESS_ERROR_CATEGORY_UNSPECIFIED = 0;
+  // The listen address is already in use.
+  AGENT_ACCESS_ERROR_CATEGORY_ADDRESS_IN_USE = 1;
+  // The OS secure store is locked.
+  AGENT_ACCESS_ERROR_CATEGORY_SECRET_STORE_LOCKED = 2;
+  // The OS secure store denied access.
+  AGENT_ACCESS_ERROR_CATEGORY_SECRET_STORE_DENIED = 3;
+  // The OS secure store is unavailable.
+  AGENT_ACCESS_ERROR_CATEGORY_SECRET_STORE_UNAVAILABLE = 4;
+  // The command's expected_revision is stale.
+  AGENT_ACCESS_ERROR_CATEGORY_CONFLICT = 5;
+  // Any other failure.
+  AGENT_ACCESS_ERROR_CATEGORY_INTERNAL = 6;
+  // Access was left on, but its key is missing from the OS secure store.
+  AGENT_ACCESS_ERROR_CATEGORY_KEY_MISSING = 7;
+}
+
+// GetAgentAccessRequest reads the agent access status. It has no fields.
+message GetAgentAccessRequest {}
+
+// Redacted, secret-free agent access status.
+message AgentAccessSnapshot {
+  // Current state.
+  AgentAccessState state = 1;
+  // Why access is off when state is FAILED.
+  AgentAccessErrorCategory error_category = 2;
+  // Endpoint URL, for example http://127.0.0.1:3691/mcp.
+  string address = 3;
+  // Whether an access key is stored in the OS secure store.
+  bool key_present = 4;
+  // Number of open client streams.
+  uint32 open_connections = 5;
+  // Time of the last authenticated request, in Unix milliseconds.
+  optional int64 last_request_unix_ms = 6;
+  // Self-reported clientInfo name and version of the last client; display only.
+  optional string last_client = 7;
+  // Advances on each state, connection-count, or confirmation-count change.
+  uint64 revision = 8;
+  // Number of confirmations waiting for the Overseer.
+  uint32 waiting_confirmations = 9;
+}
+
+// Enables, disables, or replaces the key of agent access.
+message AgentAccessCommandRequest {
+  // The preferences revision the command is based on.
+  uint64 expected_revision = 1;
+}
+
+// Result of an agent access command.
+message AgentAccessCommandResult {
+  // Whether the command was applied.
+  bool ok = 1;
+  // Why the command failed.
+  AgentAccessErrorCategory error_category = 2;
+  // Status after the command.
+  AgentAccessSnapshot snapshot = 3;
+  // The one secret-bearing field: present exactly once, on first enable and
+  // after key replacement. Never emitted in an event, stored, or logged.
+  optional string connection_command = 4;
+}
+
+// One «Claude просит подтвердить» card.
+message AgentConfirmationCard {
+  // Confirmation ID.
+  string confirmation_id = 1;
+  // Title, effect lines, and expiry, as the agent confirmation shows them.
+  fallout.terminal.agent.v1.ConfirmationDescription description = 2;
+  // Creation time in Unix milliseconds.
+  int64 created_unix_ms = 3;
+}
+
+// Payload of the agent-confirmations event.
+message AgentConfirmationsEvent {
+  // Waiting confirmations on the Overseer-card path only.
+  repeated AgentConfirmationCard cards = 1;
+  // Advances on every change of the card list.
+  uint64 revision = 2;
+}
+
+// The Overseer's decision on an agent confirmation.
+enum AgentConfirmationDecision {
+  // No decision.
+  AGENT_CONFIRMATION_DECISION_UNSPECIFIED = 0;
+  // Confirm the request.
+  AGENT_CONFIRMATION_DECISION_CONFIRM = 1;
+  // Decline the request.
+  AGENT_CONFIRMATION_DECISION_DECLINE = 2;
+}
+
+// Resolves an Overseer-card confirmation.
+message DecideAgentConfirmationRequest {
+  // Confirmation ID.
+  string confirmation_id = 1;
+  // Decision.
+  AgentConfirmationDecision decision = 2;
+}
+
+// Result of an Overseer-card decision.
+message DecideAgentConfirmationResult {
+  // False for an unknown or already ended confirmation.
+  bool ok = 1;
+  // The confirmation outcome, or the existing one when ok is false.
+  fallout.terminal.agent.v1.ConfirmationOutcome outcome = 2;
+}
+
+// Runs the «ПРОВЕРИТЬ СЕССИЮ» check. Named Run… so it does not collide with
+// fallout.terminal.agent.v1.CheckSessionRequest in adapters that import both
+// packages.
+message RunSessionCheckRequest {}
+
+// Result of the «ПРОВЕРИТЬ СЕССИЮ» check.
+message RunSessionCheckResult {
+  // False when no session is open.
+  bool ok = 1;
+  // The same report as the agent's check_session.
+  fallout.terminal.agent.v1.SessionCheckReport report = 2;
+}

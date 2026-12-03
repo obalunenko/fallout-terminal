@@ -1,0 +1,776 @@
+{
+  "type": "object",
+  "description": "Что увидят игроки на терминале.",
+  "properties": {
+    "revisions": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.Revisions",
+      "description": "Ревизии, которые отражает результат."
+    },
+    "current": {
+      "$ref": "#/$defs/fallout.terminal.private.v1.TerminalPresentation",
+      "description": "Текущий вид терминала для игроков."
+    },
+    "preview": {
+      "$ref": "#/$defs/fallout.terminal.private.v1.PreviewFacilityResult",
+      "description": "Вид при выбранном варианте и отличия от текущего."
+    },
+    "error": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.AgentError",
+      "description": "Ошибка, если предпросмотр не построен."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "fallout.terminal.agent.v1.AgentError": {
+      "type": "object",
+      "description": "Ошибка вызова: ничего не применено.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.AgentErrorCode",
+          "description": "Код ошибки."
+        },
+        "message": {
+          "type": "string",
+          "description": "Причина по-русски."
+        },
+        "issues": {
+          "type": "array",
+          "description": "Замечания проверки сессии.",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.agent.v1.ValidationIssue"
+          }
+        },
+        "facilityIssues": {
+          "type": "array",
+          "description": "Замечания проверки объекта (устройства, неисправности, программы восстановления).",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.private.v1.FacilityIssue"
+          }
+        },
+        "limit": {
+          "type": "string",
+          "description": "Название превышенного лимита при LIMIT_EXCEEDED."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.AgentErrorCode": {
+      "type": "string",
+      "description": "Код ошибки, из-за которой вызов ничего не изменил.\n\nAGENT_ERROR_CODE_INVALID_ARGUMENT — Аргумент некорректен или вне допустимого диапазона.\nAGENT_ERROR_CODE_NOT_FOUND — Нет терминала, узла, устройства, персонажа или другого объекта с таким ID.\nAGENT_ERROR_CODE_NO_SESSION — Сессия не открыта.\nAGENT_ERROR_CODE_NO_BROADCAST — Трансляция не идёт, а действие возможно только во время трансляции.\nAGENT_ERROR_CODE_BROADCAST_RUNNING — Отказ: идёт трансляция, а действие во время неё запрещено.\nAGENT_ERROR_CODE_STALE — Состояние изменилось после чтения: ревизия не совпала. Перечитайте и повторите.\nAGENT_ERROR_CODE_REJECTED — Проверка Смотрителя отклонила изменение; причины в issues и facility_issues.\nAGENT_ERROR_CODE_CONFIRMATION_UNSUPPORTED — Нужно подтверждение ведущего, но клиент не поддерживает ни долгие операции, ни диалоги.\nAGENT_ERROR_CODE_PATH_NOT_ALLOWED — Путь запрещён: нужен абсолютный путь к .json или .md в существующей папке вне приложения и его данных.\nAGENT_ERROR_CODE_NO_RELATIVE_LINK — Player-config нельзя связать с сессией относительным путём (например, другой диск).\nAGENT_ERROR_CODE_LIMIT_EXCEEDED — Превышен лимит размера; поле limit называет его.\nAGENT_ERROR_CODE_OPERATION_LIMIT — Слишком много незавершённых долгих операций; дождитесь их или отмените.\nAGENT_ERROR_CODE_PERSISTENCE_FAILED — Не удалось сохранить файл.\nAGENT_ERROR_CODE_NO_PLAYER_CONFIG — Player-config не загружен.\nAGENT_ERROR_CODE_INTERNAL — Внутренняя ошибка приложения.",
+      "enum": [
+        "AGENT_ERROR_CODE_INVALID_ARGUMENT",
+        "AGENT_ERROR_CODE_NOT_FOUND",
+        "AGENT_ERROR_CODE_NO_SESSION",
+        "AGENT_ERROR_CODE_NO_BROADCAST",
+        "AGENT_ERROR_CODE_BROADCAST_RUNNING",
+        "AGENT_ERROR_CODE_STALE",
+        "AGENT_ERROR_CODE_REJECTED",
+        "AGENT_ERROR_CODE_CONFIRMATION_UNSUPPORTED",
+        "AGENT_ERROR_CODE_PATH_NOT_ALLOWED",
+        "AGENT_ERROR_CODE_NO_RELATIVE_LINK",
+        "AGENT_ERROR_CODE_LIMIT_EXCEEDED",
+        "AGENT_ERROR_CODE_OPERATION_LIMIT",
+        "AGENT_ERROR_CODE_PERSISTENCE_FAILED",
+        "AGENT_ERROR_CODE_NO_PLAYER_CONFIG",
+        "AGENT_ERROR_CODE_INTERNAL"
+      ]
+    },
+    "fallout.terminal.agent.v1.Revisions": {
+      "type": "object",
+      "description": "Ревизии состояния, которое отражает результат. 64-битные числа передаются строками JSON.",
+      "properties": {
+        "sessionRevision": {
+          "type": "string",
+          "description": "Ревизия канонической сессии.",
+          "pattern": "^[0-9]+$"
+        },
+        "authoringRevision": {
+          "type": "string",
+          "description": "Ревизия авторского содержимого; передавайте её в based_on_authoring_revision.",
+          "pattern": "^[0-9]+$"
+        },
+        "facilityRevision": {
+          "type": "string",
+          "description": "Ревизия состояния объекта (устройств и неисправностей); передавайте её в based_on_facility_revision.",
+          "pattern": "^[0-9]+$"
+        },
+        "coordinationRevision": {
+          "type": "string",
+          "description": "Ревизия координации игроков и трансляции.",
+          "pattern": "^[0-9]+$"
+        },
+        "broadcastId": {
+          "type": "string",
+          "description": "ID текущей трансляции; пусто, если трансляция не идёт."
+        },
+        "rosterDigest": {
+          "type": "string",
+          "description": "SHA-256 канонического состава персонажей; передавайте его в based_on_roster_digest."
+        },
+        "document": {
+          "type": "string",
+          "description": "Открытый документ: меняется при каждом открытии сессии, даже того же файла или её копии, и никогда — при правке, сохранении или игре; 0, если сессия не открыта. Передавайте его в based_on_document.",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.ValidationIssue": {
+      "type": "object",
+      "description": "Замечание проверки Смотрителя, с той же формулировкой и целью, что в его интерфейсе.",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Стабильный машинный код правила проверки."
+        },
+        "message": {
+          "type": "string",
+          "description": "Сообщение по-русски, как его показывает Смотритель."
+        },
+        "terminalId": {
+          "type": "string",
+          "description": "ID терминала, к которому относится замечание; пусто, если не относится."
+        },
+        "nodeId": {
+          "type": "string",
+          "description": "ID узла меню терминала; пусто, если не относится."
+        },
+        "entityKind": {
+          "type": "string",
+          "description": "Вид объекта замечания (например, device, condition); пусто, если не относится."
+        },
+        "entityId": {
+          "type": "string",
+          "description": "ID объекта замечания; пусто, если не относится."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityStateEquality": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "stateId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.CommandExecutionPhase": {
+      "type": "string",
+      "enum": [
+        "COMMAND_EXECUTION_PHASE_PENDING",
+        "COMMAND_EXECUTION_PHASE_REJECTED"
+      ]
+    },
+    "fallout.terminal.player.v1.CommandExecutionPresentation": {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.CommandExecutionPhase"
+        },
+        "commandNodeId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.ContentCommand": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "available": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.ContentEntry": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.ContentFolder": {
+      "type": "object",
+      "properties": {
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.player.v1.ContentNode"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.ContentNode": {
+      "type": "object",
+      "description": "Ровно одно из: folder, command, entry.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "folder": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.ContentFolder"
+        },
+        "command": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.ContentCommand"
+        },
+        "entry": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.ContentEntry"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.ControllerTerminalPresentation": {
+      "type": "object",
+      "description": "Ровно одно из: none, menu, page, hacking.",
+      "properties": {
+        "contextKey": {
+          "type": "string"
+        },
+        "none": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.NoControllerTerminalPresentation"
+        },
+        "menu": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.MenuSelection"
+        },
+        "page": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.InformationPagePosition"
+        },
+        "hacking": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.HackingPreview"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.HackingPreview": {
+      "type": "object",
+      "description": "Ровно одно из: targetId, patternId.",
+      "properties": {
+        "targetId": {
+          "type": "string"
+        },
+        "patternId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.InformationPagePosition": {
+      "type": "object",
+      "properties": {
+        "pageIndex": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.LiveTerminal": {
+      "type": "object",
+      "properties": {
+        "terminalId": {
+          "type": "string"
+        },
+        "terminalName": {
+          "type": "string"
+        },
+        "tree": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.ContentNode"
+        },
+        "hackLevel": {
+          "type": "integer"
+        },
+        "introText": {
+          "type": "string"
+        },
+        "navigation": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.NavigationState"
+        },
+        "hacking": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.PublicHackState"
+        },
+        "commandExecution": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.CommandExecutionPresentation"
+        },
+        "terminalNavigation": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.TerminalNavigationPresentation"
+        },
+        "controllerPresentation": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.ControllerTerminalPresentation"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.player.v1.TerminalPresentationEffect"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.MenuSelection": {
+      "type": "object",
+      "properties": {
+        "targetId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.NavigationMode": {
+      "type": "string",
+      "enum": [
+        "NAVIGATION_MODE_LIST",
+        "NAVIGATION_MODE_ENTRY"
+      ]
+    },
+    "fallout.terminal.player.v1.NavigationState": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "mode": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.NavigationMode"
+        },
+        "viewEntryId": {
+          "type": "string"
+        },
+        "commandNodeId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.NoControllerTerminalPresentation": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.PendingTerminalNavigationPresentation": {
+      "type": "object",
+      "properties": {
+        "direction": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.TerminalNavigationDirection"
+        },
+        "targetTerminalId": {
+          "type": "string"
+        },
+        "targetTerminalName": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.PublicHackColumn": {
+      "type": "object",
+      "properties": {
+        "addresses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "text": {
+          "type": "string"
+        },
+        "words": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.player.v1.PublicHackWord"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.PublicHackPattern": {
+      "type": "object",
+      "properties": {
+        "patternId": {
+          "type": "string"
+        },
+        "row": {
+          "type": "integer"
+        },
+        "start": {
+          "type": "integer"
+        },
+        "end": {
+          "type": "integer"
+        },
+        "used": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.PublicHackState": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "integer"
+        },
+        "wordLength": {
+          "type": "integer"
+        },
+        "attemptsMax": {
+          "type": "integer"
+        },
+        "attemptsLeft": {
+          "type": "integer"
+        },
+        "solved": {
+          "type": "boolean"
+        },
+        "failed": {
+          "type": "boolean"
+        },
+        "log": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.player.v1.PublicHackColumn"
+          }
+        },
+        "patterns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.player.v1.PublicHackPattern"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.PublicHackWord": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "start": {
+          "type": "integer"
+        },
+        "length": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.TerminalNavigationDirection": {
+      "type": "string",
+      "enum": [
+        "TERMINAL_NAVIGATION_DIRECTION_FORWARD",
+        "TERMINAL_NAVIGATION_DIRECTION_RETURN"
+      ]
+    },
+    "fallout.terminal.player.v1.TerminalNavigationPresentation": {
+      "type": "object",
+      "properties": {
+        "routeDepth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "returnTarget": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.TerminalReturnTarget"
+        },
+        "pending": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.PendingTerminalNavigationPresentation"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.player.v1.TerminalPresentationEffect": {
+      "type": "string",
+      "enum": [
+        "TERMINAL_PRESENTATION_EFFECT_DISPLAY_UNSTABLE"
+      ]
+    },
+    "fallout.terminal.player.v1.TerminalReturnTarget": {
+      "type": "object",
+      "properties": {
+        "terminalId": {
+          "type": "string"
+        },
+        "terminalName": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.private.v1.BlockPresentation": {
+      "type": "object",
+      "properties": {
+        "blockId": {
+          "type": "string"
+        },
+        "playerText": {
+          "type": "string"
+        },
+        "textRules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.private.v1.PresentationRule"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.private.v1.CommandExecutedCondition": {
+      "type": "object",
+      "properties": {
+        "terminalId": {
+          "type": "string"
+        },
+        "commandId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.private.v1.DiagnosticActiveCondition": {
+      "type": "object",
+      "properties": {
+        "conditionId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.private.v1.FacilityFailureCode": {
+      "type": "string",
+      "enum": [
+        "FACILITY_FAILURE_CODE_REJECTED",
+        "FACILITY_FAILURE_CODE_MISSING_REFERENCE",
+        "FACILITY_FAILURE_CODE_INVALID_TRANSITION",
+        "FACILITY_FAILURE_CODE_PRECONDITION_FAILED",
+        "FACILITY_FAILURE_CODE_STALE_REVISION",
+        "FACILITY_FAILURE_CODE_CONFLICT",
+        "FACILITY_FAILURE_CODE_DUPLICATE",
+        "FACILITY_FAILURE_CODE_INVALID_CONFIGURATION",
+        "FACILITY_FAILURE_CODE_PERSISTENCE_FAILED",
+        "FACILITY_FAILURE_CODE_RUNTIME_CONTEXT_ENDED"
+      ]
+    },
+    "fallout.terminal.private.v1.FacilityIssue": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/fallout.terminal.private.v1.FacilityFailureCode"
+        },
+        "entityKind": {
+          "type": "string"
+        },
+        "entityId": {
+          "type": "string"
+        },
+        "referenceKind": {
+          "type": "string"
+        },
+        "referenceId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.private.v1.NodePresentation": {
+      "type": "object",
+      "properties": {
+        "nodeId": {
+          "type": "string"
+        },
+        "playerName": {
+          "type": "string"
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "nameRules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.private.v1.PresentationRule"
+          }
+        },
+        "visibilityRules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.private.v1.PresentationRule"
+          }
+        },
+        "availabilityRules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.private.v1.PresentationRule"
+          }
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.private.v1.BlockPresentation"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.private.v1.PresentationRule": {
+      "type": "object",
+      "description": "Ровно одно из: deviceState, commandExecuted, diagnosticActive.\n\nРовно одно из: text, effect.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/fallout.terminal.private.v1.PresentationRuleKind"
+        },
+        "precedence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deviceState": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityStateEquality"
+        },
+        "commandExecuted": {
+          "$ref": "#/$defs/fallout.terminal.private.v1.CommandExecutedCondition"
+        },
+        "diagnosticActive": {
+          "$ref": "#/$defs/fallout.terminal.private.v1.DiagnosticActiveCondition"
+        },
+        "text": {
+          "type": "string"
+        },
+        "effect": {
+          "$ref": "#/$defs/fallout.terminal.private.v1.PresentationRuleEffect"
+        },
+        "conditionHolds": {
+          "type": "boolean"
+        },
+        "playersSee": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.private.v1.PresentationRuleEffect": {
+      "type": "string",
+      "enum": [
+        "PRESENTATION_RULE_EFFECT_VISIBLE",
+        "PRESENTATION_RULE_EFFECT_AVAILABLE",
+        "PRESENTATION_RULE_EFFECT_UNAVAILABLE"
+      ]
+    },
+    "fallout.terminal.private.v1.PresentationRuleKind": {
+      "type": "string",
+      "enum": [
+        "PRESENTATION_RULE_KIND_AUTHORED_NAME",
+        "PRESENTATION_RULE_KIND_NAME_AFTER_EXECUTION",
+        "PRESENTATION_RULE_KIND_STATE_NAME",
+        "PRESENTATION_RULE_KIND_STATE_VISIBILITY",
+        "PRESENTATION_RULE_KIND_DIAGNOSTIC_FORCED_VISIBILITY",
+        "PRESENTATION_RULE_KIND_STATE_AVAILABILITY",
+        "PRESENTATION_RULE_KIND_DIAGNOSTIC_CAPABILITY_BLOCK",
+        "PRESENTATION_RULE_KIND_INITIAL_TEXT",
+        "PRESENTATION_RULE_KIND_TEXT_AFTER_EXECUTION",
+        "PRESENTATION_RULE_KIND_STATE_TEXT",
+        "PRESENTATION_RULE_KIND_DIAGNOSTIC_SUBSTITUTION"
+      ]
+    },
+    "fallout.terminal.private.v1.PreviewDifference": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/fallout.terminal.private.v1.PreviewDifferenceKind"
+        },
+        "nodeId": {
+          "type": "string"
+        },
+        "blockId": {
+          "type": "string"
+        },
+        "before": {
+          "type": "string"
+        },
+        "after": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.private.v1.PreviewDifferenceKind": {
+      "type": "string",
+      "enum": [
+        "PREVIEW_DIFFERENCE_KIND_NAME_CHANGED",
+        "PREVIEW_DIFFERENCE_KIND_TEXT_CHANGED",
+        "PREVIEW_DIFFERENCE_KIND_APPEARS",
+        "PREVIEW_DIFFERENCE_KIND_DISAPPEARS",
+        "PREVIEW_DIFFERENCE_KIND_BECOMES_AVAILABLE",
+        "PREVIEW_DIFFERENCE_KIND_BECOMES_UNAVAILABLE"
+      ]
+    },
+    "fallout.terminal.private.v1.PreviewFacilityResult": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "failure": {
+          "$ref": "#/$defs/fallout.terminal.private.v1.FacilityFailureCode"
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.private.v1.FacilityIssue"
+          }
+        },
+        "facilityRevision": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        },
+        "terminal": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.LiveTerminal"
+        },
+        "current": {
+          "$ref": "#/$defs/fallout.terminal.player.v1.LiveTerminal"
+        },
+        "differences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.private.v1.PreviewDifference"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.private.v1.TerminalPresentation": {
+      "type": "object",
+      "properties": {
+        "terminalId": {
+          "type": "string"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.private.v1.NodePresentation"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

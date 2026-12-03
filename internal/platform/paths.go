@@ -79,6 +79,20 @@ func PublicAccessSettingsPath(applicationSupportDirectory string) (string, error
 	return filepath.Join(directory, publicAccessFilename), nil
 }
 
+// AgentAccessSettingsPath resolves the version-1, non-secret agent access
+// preference file. Development profiles use agent-access.dev.json, matching
+// their separate credential service. It has no filesystem side effects.
+func AgentAccessSettingsPath(applicationSupportDirectory string, production bool) (string, error) {
+	directory, err := cleanAbsolutePath("application support directory", applicationSupportDirectory)
+	if err != nil {
+		return "", err
+	}
+	if production {
+		return filepath.Join(directory, "agent-access.json"), nil
+	}
+	return filepath.Join(directory, "agent-access.dev.json"), nil
+}
+
 // ApplicationUpdateRecoveryPath resolves the private non-user recovery
 // journal. It has no filesystem side effects and remains separate from session
 // documents and bundled application resources.

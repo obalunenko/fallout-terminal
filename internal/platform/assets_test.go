@@ -18,6 +18,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/domain"
+	_ "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/agent/v1"
+	_ "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/agentaccess/v1"
 	_ "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/config/v1"
 	_ "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/persistence/v1"
 	playerv1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/player/v1"
@@ -191,6 +193,9 @@ func TestGeneratedProtobufIdentityChangesOnlyGoPackageForV2(t *testing.T) {
 		}
 	}
 	contractFiles := map[string]contractFile{
+		"fallout/terminal/agent/v1/agent.proto":               contract("agent", "agentv1", ""),
+		"fallout/terminal/agentaccess/v1/agent_access.proto":  contract("agentaccess", "agentaccessv1", ""),
+		"fallout/terminal/config/v1/agent_access.proto":       contract("config", "configv1", ""),
 		"fallout/terminal/config/v1/config.proto":             contract("config", "configv1", ""),
 		"fallout/terminal/config/v1/public_access.proto":      contract("config", "configv1", ""),
 		"fallout/terminal/persistence/v1/player_config.proto": contract("persistence", "persistencev1", ""),
@@ -266,7 +271,7 @@ func TestGeneratedProtobufIdentityChangesOnlyGoPackageForV2(t *testing.T) {
 			"browser descriptor %s diverged from the Go descriptor", contract.browserFile)
 	}
 
-	const stableDescriptorShape = "a76dc4a91b8c1b11c82bb5ae53bf4fdb600f70ca92dda525c4b4e8a0f64dbec1"
+	const stableDescriptorShape = "45023ff50125341975161253f4312427b3ce7b3ef331444752ed2f5a2524617f"
 	require.Equal(t, stableDescriptorShape, hex.EncodeToString(descriptorHash.Sum(nil)),
 		"protobuf packages, fields, services, or RPC directions changed")
 	sort.Strings(wantBrowserFiles)
@@ -588,8 +593,8 @@ func TestWailsMigrationRuntimeStatusContractIsFrozen(t *testing.T) {
 
 	root := assetRepositoryRoot(t)
 	wantDigests := map[string]string{
-		"proto/fallout/terminal/private/v1/runtime.proto": "6d137c97b08cfe2992bacb1b0f080192fc5051af3c54128920991bedd29f0e54",
-		"proto/schema-revision.txt":                       "80ab384c9ebe390ff8e82d004001f43b553f716542bad396c4f8db18f641e7dd",
+		"proto/fallout/terminal/private/v1/runtime.proto": "d3d6bf4bee7f9baf796bb9469ab1db947d4cc097a4c56d99ab0294e1ecad01d3",
+		"proto/schema-revision.txt":                       "6736597a6ebf1eb126103c2e73914eba5a6999d9c2386840a35f0837f619199d",
 		"proto/compatibility-baseline.binpb":              "19fbe68d7ced356cd90342b6b3ba6a44e230b2eb1adf06cbf701c017d7555922",
 	}
 	for relative, want := range wantDigests {
@@ -2745,7 +2750,7 @@ func TestPlayerSessionsControlCrossCuttingAssetContract(t *testing.T) {
 	}
 
 	for _, fragment := range []string{
-		`nameInput.value = character.name || ''`,
+		`nameInput.value = shown.name;`,
 		`row.querySelector('.session-primary-name').textContent = assigned`,
 		`row.querySelector('.session-character-name').textContent = assigned`,
 		`row.querySelector('.session-fallback-label').textContent = `,

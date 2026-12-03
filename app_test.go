@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -889,6 +890,7 @@ func TestAppFacilityResetsAcceptCanonicalNewerRevisionAndPublishOnce(t *testing.
 				t.Helper()
 				require.Equal(t, []controlservice.FacilityDeviceResetRequest{{
 					DeviceID: "security-door", ExpectedFacilityRevision: 7, CorrelationID: "reset-device-7",
+					Actor: domain.FacilityChangeActorOverseer,
 				}}, coordination.deviceResetRequests)
 			},
 		},
@@ -1041,6 +1043,105 @@ func TestAppFacilityPlayChangesPublishTheCanonicalSessionThenCoordinationOnce(t 
 
 			result.Session.Facility.Devices[0].Name = "mutated result"
 			require.Equal(t, "Security door", canonical.Facility.Devices[0].Name, "the result must be detached")
+		})
+	}
+}
+
+// TestAppFacilityPlayHelpersPassTheirActor covers FR-058 and research R12:
+// the helpers behind the four play methods hand their actor to the
+// coordinator with an otherwise identical request, so an agent change differs
+// from the Overseer's only in its attribution.
+func TestAppFacilityPlayHelpersPassTheirActor(t *testing.T) {
+	t.Parallel()
+
+	const agent = domain.FacilityChangeActorAgent
+	tests := []struct {
+		name         string
+		overseer     appFacilityPlayCall
+		agent        func(*App) domain.FacilityOperationResult
+		agentRequest any
+		devices      []string
+		conditions   []string
+	}{
+		{
+			name:     "card transition",
+			overseer: appFacilityPlayTransition("security-door", "open", 7, "actor-transition"),
+			agent: func(app *App) domain.FacilityOperationResult {
+				return app.applyFacilityDeviceTransition(t.Context(), FacilityDeviceTransitionPayload{
+					DeviceID: "security-door", TransitionID: "open", ExpectedFacilityRevision: 7, CorrelationID: "actor-transition",
+				}, agent, anyDocument)
+			},
+			agentRequest: controlservice.FacilityDeviceTransitionRequest{
+				DeviceID: "security-door", TransitionID: "open", ExpectedFacilityRevision: 7,
+				CorrelationID: "actor-transition", Actor: agent,
+			},
+			devices: []string{"security-door"},
+		},
+		{
+			name:     "forced change",
+			overseer: appFacilityPlayForce("security-door", "open", 7, "actor-force"),
+			agent: func(app *App) domain.FacilityOperationResult {
+				return app.forceFacilityDeviceState(t.Context(), FacilityDeviceForcePayload{
+					DeviceID: "security-door", StateID: "open", ExpectedFacilityRevision: 7, CorrelationID: "actor-force",
+				}, agent, anyDocument)
+			},
+			agentRequest: controlservice.FacilityDeviceForceRequest{
+				DeviceID: "security-door", StateID: "open", ExpectedFacilityRevision: 7,
+				CorrelationID: "actor-force", Actor: agent,
+			},
+			devices: []string{"security-door"},
+		},
+		{
+			name:     "fault switch",
+			overseer: appFacilityPlayFault("door-offline", true, 7, "actor-fault"),
+			agent: func(app *App) domain.FacilityOperationResult {
+				return app.setFacilityConditionActive(t.Context(), FacilityConditionActivePayload{
+					ConditionID: "door-offline", Active: true, ExpectedFacilityRevision: 7, CorrelationID: "actor-fault",
+				}, agent, anyDocument)
+			},
+			agentRequest: controlservice.FacilityConditionActiveRequest{
+				ConditionID: "door-offline", Active: true, ExpectedFacilityRevision: 7,
+				CorrelationID: "actor-fault", Actor: agent,
+			},
+			conditions: []string{"door-offline"},
+		},
+		{
+			name:     "device reset",
+			overseer: appFacilityPlayReset("security-door", 7, "actor-reset"),
+			agent: func(app *App) domain.FacilityOperationResult {
+				return app.resetFacilityDevice(t.Context(), FacilityDeviceResetPayload{
+					DeviceID: "security-door", ExpectedFacilityRevision: 7, CorrelationID: "actor-reset",
+				}, agent, anyDocument)
+			},
+			agentRequest: controlservice.FacilityDeviceResetRequest{
+				DeviceID: "security-door", ExpectedFacilityRevision: 7, CorrelationID: "actor-reset", Actor: agent,
+			},
+			devices: []string{"security-door"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			canonical := appFacilityPlaySession(8)
+			operation := &domain.FacilityOperationResult{
+				OK: true, Changed: true, CorrelationID: test.overseer.correlationID,
+				SessionRevision: 19, PreviousFacilityRevision: 7, ResultingFacilityRevision: 8,
+				AffectedDeviceIDs: test.devices, AffectedConditionIDs: test.conditions, Session: &canonical,
+			}
+			overseerApp, overseerCoordination, _, overseerCalls := newFacilityPlayAppForTest(t, operation, nil)
+			agentApp, agentCoordination, _, agentCalls := newFacilityPlayAppForTest(t, operation, nil)
+
+			overseerResult := test.overseer.invoke(overseerApp)
+			agentResult := test.agent(agentApp)
+
+			require.True(t, agentResult.OK, "agent play change = %#v", agentResult)
+			require.Empty(t, cmp.Diff(overseerResult, agentResult, cmpopts.EquateEmpty()),
+				"the agent gets the Overseer's result")
+			require.Equal(t, overseerCalls.Calls(), agentCalls.Calls(), "the same calls and events, in the same order")
+			require.Equal(t, []any{test.overseer.request}, overseerCoordination.requests,
+				"the Overseer's play method keeps the Overseer actor")
+			require.Equal(t, []any{test.agentRequest}, agentCoordination.requests,
+				"the helper sends the same request with its own actor")
 		})
 	}
 }
@@ -1529,6 +1630,7 @@ func appFacilityPlayTransition(deviceID, transitionID string, revision uint64, c
 		request: controlservice.FacilityDeviceTransitionRequest{
 			DeviceID: deviceID, TransitionID: transitionID,
 			ExpectedFacilityRevision: revision, CorrelationID: correlationID,
+			Actor: domain.FacilityChangeActorOverseer,
 		},
 		invoke: func(app *App) domain.FacilityOperationResult {
 			return app.ApplyFacilityDeviceTransition(FacilityDeviceTransitionPayload{
@@ -1545,6 +1647,7 @@ func appFacilityPlayForce(deviceID, stateID string, revision uint64, correlation
 		request: controlservice.FacilityDeviceForceRequest{
 			DeviceID: deviceID, StateID: stateID,
 			ExpectedFacilityRevision: revision, CorrelationID: correlationID,
+			Actor: domain.FacilityChangeActorOverseer,
 		},
 		invoke: func(app *App) domain.FacilityOperationResult {
 			return app.ForceFacilityDeviceState(FacilityDeviceForcePayload{
@@ -1561,6 +1664,7 @@ func appFacilityPlayFault(conditionID string, active bool, revision uint64, corr
 		request: controlservice.FacilityConditionActiveRequest{
 			ConditionID: conditionID, Active: active,
 			ExpectedFacilityRevision: revision, CorrelationID: correlationID,
+			Actor: domain.FacilityChangeActorOverseer,
 		},
 		invoke: func(app *App) domain.FacilityOperationResult {
 			return app.SetFacilityConditionActive(FacilityConditionActivePayload{
@@ -1576,6 +1680,7 @@ func appFacilityPlayReset(deviceID string, revision uint64, correlationID string
 		coordinatorCall: "coordinator:reset-facility-device", correlationID: correlationID,
 		request: controlservice.FacilityDeviceResetRequest{
 			DeviceID: deviceID, ExpectedFacilityRevision: revision, CorrelationID: correlationID,
+			Actor: domain.FacilityChangeActorOverseer,
 		},
 		invoke: func(app *App) domain.FacilityOperationResult {
 			return app.ResetFacilityDevice(FacilityDeviceResetPayload{
@@ -3001,6 +3106,115 @@ func testTerminalGroupReplacementRepairsMultiLinkLegacyDocumentThroughProduction
 	assert.True(t, adminToEmergency)
 }
 
+// Claude's terminal-group replacement attributes its session-state event to
+// Claude, as Claude's authoring save does, so the Overseer installs the new
+// groups and adopts the authoring revision the replacement advanced instead
+// of keeping its old groups at the new session revision (FR-020). The
+// Overseer's own replacement publishes no attribution. Both results report
+// the advanced authoring revision.
+func TestTerminalGroupReplacementByClaudeIsAttributedToClaude(t *testing.T) {
+	t.Parallel()
+	fixture := newAgentOverseerFixture(t)
+	before := fixture.overseer.Snapshot()
+	groups := domain.EnsureTerminalGroups(*before.Session).TerminalGroups
+	groups[0].Name = "Пульт Смотрителя"
+
+	replaced, err := fixture.overseer.ReplaceTerminalGroups(t.Context(), groups, before.Document, before.SessionRevision, before.CoordinationRevision())
+
+	require.NoError(t, err)
+	require.True(t, replaced.OK, "ReplaceTerminalGroups() = %#v", replaced)
+	afterClaude := fixture.overseer.Snapshot()
+	require.Equal(t, before.AuthoringRevision+1, afterClaude.AuthoringRevision)
+	published := sessionStateEventsOf(t, fixture.events)
+	require.NotEmpty(t, published)
+	claudeEvent := published[len(published)-1]
+	require.Equal(t, afterClaude.SessionRevision, claudeEvent.Revision)
+	require.Equal(t, groups, claudeEvent.Session.TerminalGroups)
+	require.Equal(t, &AuthoringChangeAttribution{
+		Actor: domain.FacilityChangeActorAgent, Label: "Группы терминалов",
+		PreviousAuthoringRevision: before.AuthoringRevision, AuthoringRevision: afterClaude.AuthoringRevision,
+	}, claudeEvent.AuthoringChange)
+
+	groups[0].Name = "Пульт"
+	result := fixture.app.ReplaceTerminalGroups(TerminalGroupReplacementPayload{
+		TerminalGroups: groups, ExpectedSessionRevision: afterClaude.SessionRevision,
+		ExpectedCoordinationRevision: fixture.overseer.Snapshot().CoordinationRevision(),
+	})
+
+	require.True(t, result.OK, "ReplaceTerminalGroups() = %#v", result)
+	afterOverseer := fixture.overseer.Snapshot()
+	require.Equal(t, afterClaude.AuthoringRevision+1, afterOverseer.AuthoringRevision)
+	require.Equal(t, afterOverseer.AuthoringRevision, result.AuthoringRevision,
+		"the result must report the authoring revision the replacement advanced")
+	published = sessionStateEventsOf(t, fixture.events)
+	overseerEvent := published[len(published)-1]
+	require.Equal(t, afterOverseer.SessionRevision, overseerEvent.Revision)
+	require.Nil(t, overseerEvent.AuthoringChange, "the Overseer's replacement carries no attribution")
+}
+
+// TestTerminalGroupReplacementRefusalsReportTheAuthoringRevision covers
+// FR-018 on the real App: every refused terminal-group replacement reports
+// the current authoring revision with the canonical session, so the
+// Overseer can tell whether the session it is handed carries a step it has
+// not installed yet.
+func TestTerminalGroupReplacementRefusalsReportTheAuthoringRevision(t *testing.T) {
+	t.Parallel()
+	fixture := newAgentOverseerFixture(t)
+	// A Claude step first, so the authoring revision is not the opening one.
+	before := fixture.overseer.Snapshot()
+	renamed := domain.EnsureTerminalGroups(*before.Session).TerminalGroups
+	renamed[0].Name = "Пульт Смотрителя"
+	replaced, err := fixture.overseer.ReplaceTerminalGroups(t.Context(), renamed, before.Document, before.SessionRevision, before.CoordinationRevision())
+	require.NoError(t, err)
+	require.True(t, replaced.OK, "ReplaceTerminalGroups() = %#v", replaced)
+	current := fixture.overseer.Snapshot()
+	require.Positive(t, current.AuthoringRevision)
+	groups := domain.EnsureTerminalGroups(*current.Session).TerminalGroups
+	// n_cmd_state_change_1 leads from t_demo1 to t_demo2, so splitting
+	// their group invalidates it.
+	split := append([]domain.TerminalGroup{
+		{ID: groups[0].ID, Name: groups[0].Name, TerminalIDs: []string{"t_demo1"}},
+		{ID: "split-console", Name: "Аварийный доступ", TerminalIDs: []string{"t_demo2"}},
+	}, groups[1:]...)
+	tests := map[string]struct {
+		payload  TerminalGroupReplacementPayload
+		document uint64
+	}{
+		"stale session revision": {payload: TerminalGroupReplacementPayload{
+			TerminalGroups: groups, ExpectedSessionRevision: current.SessionRevision - 1,
+			ExpectedCoordinationRevision: current.CoordinationRevision(),
+		}},
+		"stale coordination revision": {payload: TerminalGroupReplacementPayload{
+			TerminalGroups: groups, ExpectedSessionRevision: current.SessionRevision,
+			ExpectedCoordinationRevision: current.CoordinationRevision() - 1,
+		}},
+		"a transition left between groups": {payload: TerminalGroupReplacementPayload{
+			TerminalGroups: split, ExpectedSessionRevision: current.SessionRevision,
+			ExpectedCoordinationRevision: current.CoordinationRevision(),
+		}},
+		"another document": {
+			payload: TerminalGroupReplacementPayload{
+				TerminalGroups: groups, ExpectedSessionRevision: current.SessionRevision,
+				ExpectedCoordinationRevision: current.CoordinationRevision(),
+			},
+			document: current.Document + 1,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			result := fixture.app.replaceTerminalGroups(t.Context(), tt.payload, domain.FacilityChangeActorOverseer, "", tt.document)
+
+			require.False(t, result.OK, "the replacement is refused")
+			assert.NotEmpty(t, result.Error)
+			assert.Equal(t, current.AuthoringRevision, result.AuthoringRevision,
+				"a refusal reports the current authoring revision")
+			require.NotNil(t, result.Session)
+			assert.Equal(t, current.SessionRevision, result.SessionRevision)
+		})
+	}
+	assert.Equal(t, current.AuthoringRevision, fixture.overseer.Snapshot().AuthoringRevision, "nothing was replaced")
+}
+
 func TestTerminalGroupReplacementStaleFailureReturnsLatestProjectionsWithoutPublishing(t *testing.T) {
 	recorder := &callRecorder{}
 	canonicalSession := terminalGroupApplicationSession([]domain.TerminalGroup{
@@ -3916,6 +4130,121 @@ func (observer *mutatingCoordinationObserver) observeCoordinationState(state *do
 		state.PendingCommandExecution.CommandName = "mutated observer"
 	}
 	observer.states = append(observer.states, state)
+}
+
+func TestAgentStateObserverFollowsEachAcceptedPublicationInOrder(t *testing.T) {
+	t.Parallel()
+	recorder := &callRecorder{}
+	observer := &recordingAgentStateObserver{recorder: recorder}
+	app := NewAppWithDependencies(t.Context(), AppDependencies{
+		Events:               &recordingEventSink{recorder: recorder},
+		CoordinationObserver: &mutatingCoordinationObserver{recorder: recorder},
+		AgentStateObserver:   observer,
+	})
+	observer.app = app
+
+	publishAgentStateScript(app)
+
+	want := []string{
+		"event:session-state", "agent:session=3,coordination=none",
+		"event:coordination-state", "observer:coordination-state", "agent:session=3,coordination=5",
+		"event:coordination-state", "agent:session=3,coordination=6",
+		"event:session-state", "agent:session=4,coordination=6",
+	}
+	require.Equal(t, want, recorder.Calls(),
+		"the observer must follow each accepted publication, after its frontend event, outside App locks, and never a rejected one")
+}
+
+func TestAgentStateObserverAbsenceLeavesPublicationUnchanged(t *testing.T) {
+	t.Parallel()
+	observed := &callRecorder{}
+	observer := &recordingAgentStateObserver{recorder: observed}
+	withObserver := NewAppWithDependencies(t.Context(), AppDependencies{
+		Events: &recordingEventSink{recorder: observed}, AgentStateObserver: observer,
+	})
+	observer.app = withObserver
+	unobserved := &callRecorder{}
+	withoutObserver := NewAppWithDependencies(t.Context(), AppDependencies{
+		Events: &recordingEventSink{recorder: unobserved},
+	})
+
+	publishAgentStateScript(withObserver)
+	publishAgentStateScript(withoutObserver)
+
+	events := slices.DeleteFunc(observed.Calls(), func(call string) bool { return strings.HasPrefix(call, "agent:") })
+	require.Equal(t, events, unobserved.Calls(), "an absent observer must not change what is published")
+	require.Equal(t, withObserver.GetRuntimeStatus(), withoutObserver.GetRuntimeStatus())
+}
+
+// TestAgentStateObserverFollowsHackStageChanges covers FR-037: a player's
+// hacking move publishes no coordination state, so the hack projection tells
+// the agent when the puzzle's stage changes, and only then. A guess that only
+// spends an attempt, and every other repeat of the stage, is not delivered.
+func TestAgentStateObserverFollowsHackStageChanges(t *testing.T) {
+	t.Parallel()
+	recorder := &callRecorder{}
+	observer := &recordingAgentStateObserver{recorder: recorder}
+	app := NewAppWithDependencies(t.Context(), AppDependencies{AgentStateObserver: observer})
+	observer.app = app
+	running := func(attemptsLeft int) *domain.PublicHackState {
+		return &domain.PublicHackState{Level: 1, AttemptsMax: 4, AttemptsLeft: attemptsLeft}
+	}
+
+	steps := []struct {
+		name   string
+		state  *domain.PublicHackState
+		notify bool
+	}{
+		{name: "a puzzle starts", state: running(4), notify: true},
+		{name: "a guess spends an attempt", state: running(3)},
+		{name: "a menu move repeats the puzzle", state: running(3)},
+		{name: "the players lock it out", state: &domain.PublicHackState{Level: 1, AttemptsMax: 4, Failed: true}, notify: true},
+		{name: "the lock-out repeats", state: &domain.PublicHackState{Level: 1, AttemptsMax: 4, Failed: true}},
+		{name: "a new puzzle", state: running(4), notify: true},
+		{name: "the players solve it", state: &domain.PublicHackState{Level: 1, AttemptsMax: 4, AttemptsLeft: 2, Solved: true}, notify: true},
+		{name: "the terminal has no puzzle", notify: true},
+	}
+	for _, step := range steps {
+		before := len(recorder.Calls())
+		app.updateHackState(step.state)
+		notified := len(recorder.Calls()) > before
+		require.Equal(t, step.notify, notified, step.name)
+	}
+}
+
+// publishAgentStateScript publishes accepted and rejected session and
+// coordination states in a fixed order.
+func publishAgentStateScript(app *App) {
+	session := domain.Session{Version: 1, Name: "Agent state", Terminals: []domain.Terminal{}}
+	app.publishSessionState(SessionStateEvent{Revision: 3, Session: &session})
+	app.publishCoordinationState(&domain.MasterCoordinationState{Revision: 5})
+	app.publishCoordinationState(&domain.MasterCoordinationState{Revision: 4})
+	app.publishSessionState(SessionStateEvent{Revision: 3, Session: &session})
+	app.publishCoordinationStateIfNewer(&domain.MasterCoordinationState{Revision: 6})
+	app.publishCoordinationStateIfNewer(&domain.MasterCoordinationState{Revision: 6})
+	app.publishSessionState(SessionStateEvent{Revision: 4, Session: &session})
+}
+
+// recordingAgentStateObserver records, for each observation, the session and
+// coordination revisions the App had accepted. It records
+// "agent:under-app-lock" instead when the App still holds its state lock.
+type recordingAgentStateObserver struct {
+	recorder *callRecorder
+	app      *App
+}
+
+func (observer *recordingAgentStateObserver) observeAgentState() {
+	if !observer.app.mu.TryLock() {
+		observer.recorder.Add("agent:under-app-lock")
+		return
+	}
+	session := observer.app.publishedSessionRevision
+	coordination := "none"
+	if observer.app.coordinationState != nil {
+		coordination = fmt.Sprint(observer.app.coordinationState.Revision)
+	}
+	observer.app.mu.Unlock()
+	observer.recorder.Add(fmt.Sprintf("agent:session=%d,coordination=%s", session, coordination))
 }
 
 func assertDisconnectedControllerSnapshot(t *testing.T, state *domain.MasterCoordinationState, sessionID domain.LogicalSessionID, characterID domain.CharacterID) {
@@ -4899,6 +5228,8 @@ func (service *recordingFacilityLifecycleSessions) CopyDemo(context.Context) ses
 	return service.activate("session:copy-demo")
 }
 
+func (*recordingFacilityLifecycleSessions) Reinstate(uint64) bool { return false }
+
 func (service *recordingFacilityLifecycleSessions) Save(
 	context.Context,
 	domain.Session,
@@ -5016,6 +5347,8 @@ func (service *loggingSessionCommands) Open(context.Context) sessionservice.Sess
 func (service *loggingSessionCommands) CopyDemo(context.Context) sessionservice.SessionResult {
 	return service.copyResult
 }
+
+func (*loggingSessionCommands) Reinstate(uint64) bool { return false }
 
 func (service *loggingSessionCommands) Save(context.Context, domain.Session, uint64) sessionservice.SaveResult {
 	return service.saveResult
@@ -6501,6 +6834,96 @@ func TestSaveAuthoringPublishesASessionWithoutFacility(t *testing.T) {
 	require.Len(t, events.Records(), 2)
 }
 
+// sessionStateEventsOf returns the session-state events a sink received.
+func sessionStateEventsOf(t *testing.T, events *recordingEventSink) []SessionStateEvent {
+	t.Helper()
+	var published []SessionStateEvent
+	for _, record := range events.Records() {
+		if record.Name != sessionStateEvent {
+			continue
+		}
+		event, ok := record.Payload.(SessionStateEvent)
+		require.True(t, ok, "session-state payload %T", record.Payload)
+		published = append(published, event)
+	}
+	return published
+}
+
+func TestSaveAuthoringFromTheOverseerPublishesNoAttribution(t *testing.T) {
+	draft := facilityApprovalSessionForAppTest(7, "locked")
+	draft.Terminals[0].Name = "Security MK II"
+	canonical := domain.CloneSession(draft)
+	app, _, events, _ := newAuthoringAppForTest(t, &domain.FacilityOperationResult{
+		OK: true, Changed: true, CorrelationID: "authoring-3", SessionRevision: 18,
+		PreviousFacilityRevision: 7, ResultingFacilityRevision: 7, AuthoringRevision: 3, Session: &canonical,
+	}, &domain.MasterCoordinationState{Revision: 42, FacilityRevision: new(uint64(7))})
+
+	result := app.SaveAuthoring(AuthoringSavePayload{Session: &draft, ExpectedAuthoringRevision: 2, CorrelationID: "authoring-3"})
+
+	require.True(t, result.OK, "SaveAuthoring() = %#v", result)
+	published := sessionStateEventsOf(t, events)
+	require.Len(t, published, 1)
+	require.Nil(t, published[0].AuthoringChange, "an Overseer save carries no attribution")
+	encoded, err := json.Marshal(published[0])
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "authoringChange", "the Overseer's event JSON is unchanged")
+}
+
+// An agent save is the Overseer's save: the same coordinator request, result,
+// events in the same order, and save state. Only its session-state event
+// names Claude as the actor, with the step label and both revisions.
+func TestAgentAuthoringSaveIsTheOverseerSaveWithAnAttributedEvent(t *testing.T) {
+	draft := facilityApprovalSessionForAppTest(7, "locked")
+	draft.Terminals[0].Name = "Security MK II"
+	canonical := domain.CloneSession(draft)
+	saved := func() *domain.FacilityOperationResult {
+		session := domain.CloneSession(canonical)
+		return &domain.FacilityOperationResult{
+			OK: true, Changed: true, CorrelationID: "authoring-3", SessionRevision: 18,
+			PreviousFacilityRevision: 7, ResultingFacilityRevision: 7, AuthoringRevision: 3, Session: &session,
+		}
+	}
+	state := &domain.MasterCoordinationState{Revision: 42, FacilityRevision: new(uint64(7))}
+	overseerApp, overseerCoordination, overseerEvents, overseerRecorder := newAuthoringAppForTest(t, saved(), state)
+	agentApp, agentCoordination, agentEvents, agentRecorder := newAuthoringAppForTest(t, saved(), state)
+	payload := func() AuthoringSavePayload {
+		session := domain.CloneSession(draft)
+		return AuthoringSavePayload{Session: &session, ExpectedAuthoringRevision: 2, CorrelationID: "authoring-3"}
+	}
+
+	overseerResult := overseerApp.SaveAuthoring(payload())
+	agentResult := agentApp.saveAuthoring(t.Context(), payload(), domain.FacilityChangeActorAgent, "Медотсек")
+
+	require.Equal(t, overseerResult, agentResult)
+	require.Equal(t, overseerCoordination.saves, agentCoordination.saves)
+	require.Equal(t, overseerRecorder.Calls(), agentRecorder.Calls())
+	require.Equal(t, overseerApp.GetRuntimeStatus().SaveState, agentApp.GetRuntimeStatus().SaveState)
+	overseerPublished, agentPublished := sessionStateEventsOf(t, overseerEvents), sessionStateEventsOf(t, agentEvents)
+	require.Len(t, agentPublished, 1)
+	require.Equal(t, &AuthoringChangeAttribution{
+		Actor: domain.FacilityChangeActorAgent, Label: "Медотсек", PreviousAuthoringRevision: 2, AuthoringRevision: 3,
+	}, agentPublished[0].AuthoringChange)
+	agentPublished[0].AuthoringChange = nil
+	require.Equal(t, overseerPublished, agentPublished, "apart from the attribution the events are identical")
+}
+
+func TestRefusedAgentAuthoringSavePublishesNothing(t *testing.T) {
+	draft := facilityApprovalSessionForAppTest(7, "locked")
+	canonical := facilityApprovalSessionForAppTest(7, "open")
+	app, _, events, _ := newAuthoringAppForTest(t, &domain.FacilityOperationResult{
+		CorrelationID: "authoring-stale", Failure: domain.FacilityFailureStaleRevision, SessionRevision: 18,
+		PreviousFacilityRevision: 7, ResultingFacilityRevision: 7, AuthoringRevision: 4, Session: &canonical,
+	}, &domain.MasterCoordinationState{Revision: 41, FacilityRevision: new(uint64(7))})
+
+	result := app.saveAuthoring(t.Context(), AuthoringSavePayload{
+		Session: &draft, ExpectedAuthoringRevision: 2, CorrelationID: "authoring-stale",
+	}, domain.FacilityChangeActorAgent, "Шаг")
+
+	require.False(t, result.OK)
+	require.Equal(t, domain.FacilityFailureStaleRevision, result.Failure)
+	require.Empty(t, events.Records())
+}
+
 func TestResetScenePublishesOnceAndRejectsABlankCorrelation(t *testing.T) {
 	canonical := facilityApprovalSessionForAppTest(8, "locked")
 	app, coordination, events, recorder := newAuthoringAppForTest(t, &domain.FacilityOperationResult{
@@ -6518,11 +6941,33 @@ func TestResetScenePublishesOnceAndRejectsABlankCorrelation(t *testing.T) {
 	require.Len(t, events.Records(), 2)
 	require.Equal(t, []controlservice.SceneResetRequest{{
 		ExpectedSessionRevision: 18, ExpectedFacilityRevision: 7, CorrelationID: "scene-1",
+		Actor: domain.FacilityChangeActorOverseer,
 	}}, coordination.sceneRequests)
 
 	blank := app.ResetScene(SceneResetPayload{ExpectedSessionRevision: 18, CorrelationID: " "})
 	require.Equal(t, domain.FacilityFailureInvalidConfiguration, blank.Failure)
 	require.Len(t, coordination.sceneRequests, 1, "a blank correlation must never reach the coordinator")
+}
+
+// TestResetSceneHelperPassesItsActor covers FR-058 for scene resets: the
+// helper behind ResetScene hands its actor to the coordinator, which records
+// it on every feed entry.
+func TestResetSceneHelperPassesItsActor(t *testing.T) {
+	canonical := facilityApprovalSessionForAppTest(8, "locked")
+	app, coordination, _, _ := newAuthoringAppForTest(t, &domain.FacilityOperationResult{
+		OK: true, Changed: true, CorrelationID: "scene-agent", SessionRevision: 19,
+		PreviousFacilityRevision: 7, ResultingFacilityRevision: 8, AuthoringRevision: 3, Session: &canonical,
+	}, &domain.MasterCoordinationState{Revision: 42, FacilityRevision: new(uint64(8))})
+
+	result := app.resetScene(t.Context(), SceneResetPayload{
+		ExpectedSessionRevision: 18, ExpectedFacilityRevision: 7, CorrelationID: "scene-agent",
+	}, domain.FacilityChangeActorAgent, anyDocument)
+
+	require.True(t, result.OK, "resetScene() = %#v", result)
+	require.Equal(t, []controlservice.SceneResetRequest{{
+		ExpectedSessionRevision: 18, ExpectedFacilityRevision: 7, CorrelationID: "scene-agent",
+		Actor: domain.FacilityChangeActorAgent,
+	}}, coordination.sceneRequests)
 }
 
 // openAuthoringSessionForAppTest opens one real session service over a fake
@@ -6608,4 +7053,1128 @@ func TestSessionCommandStateStoreForwardsAuthoringSaveAndSceneReset(t *testing.T
 	require.True(t, reset.Changed)
 	require.Equal(t, "locked", reset.Session.Facility.Devices[0].CurrentStateID)
 	require.Equal(t, uint64(2), reset.AuthoringRevision, "a scene reset never advances the authoring revision")
+}
+
+func TestAppCheckSessionWithoutAnOpenSession(t *testing.T) {
+	t.Parallel()
+
+	t.Run("no session service", func(t *testing.T) {
+		t.Parallel()
+
+		app := NewAppWithDependencies(t.Context(), AppDependencies{})
+
+		require.Equal(t, SessionCheckResult{}, app.CheckSession())
+	})
+
+	t.Run("nothing opened", func(t *testing.T) {
+		t.Parallel()
+
+		sessions := sessionservice.NewService(
+			sessionservice.NewStorage(testutil.NewFakeFileSystem()),
+			&testutil.FakeDialog{},
+			sessionservice.Locations{DocumentsDefault: "/Campaigns"},
+		)
+		t.Cleanup(func() { shutdownSessionsForAppTest(t, sessions) })
+		app := NewAppWithDependencies(t.Context(), AppDependencies{Sessions: sessions})
+
+		require.Equal(t, SessionCheckResult{}, app.CheckSession())
+	})
+}
+
+func TestAppCheckSessionReportsNoProblemsForTheDemo(t *testing.T) {
+	t.Parallel()
+
+	app, sessions := openCheckedSessionForAppTest(t, demoSessionForAppTest(t), true)
+	active := sessions.Snapshot()
+	rawPlayers, err := os.ReadFile("sessions/demo-players.json")
+	require.NoError(t, err)
+	players, err := domain.DecodePlayerConfig(rawPlayers)
+	require.NoError(t, err)
+
+	result := app.CheckSession()
+
+	require.True(t, result.OK, "CheckSession() = %#v", result)
+	require.Equal(t, active.SavedRevision, result.SessionRevision)
+	require.Equal(t, active.AuthoringRevision, result.AuthoringRevision)
+	require.Empty(t, result.Problems, "the demo must have no problems (SC-010)")
+	for _, note := range result.Notes {
+		require.Equal(t, domain.FindingSeverityNote, note.Severity)
+	}
+	want := domain.CheckSession(*active.Session, &players, true)
+	require.Empty(t, cmp.Diff(want, slices.Concat(result.Problems, result.Notes), cmpopts.EquateEmpty()),
+		"CheckSession() must check the canonical session and loaded roster (-want +got)")
+}
+
+func TestAppCheckSessionReportsASeededProblem(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		seed        func(*domain.Session)
+		loadPlayers bool
+		want        domain.SessionFinding
+	}{
+		{
+			name: "blocking condition without recovery",
+			seed: func(session *domain.Session) {
+				session.Facility.Conditions = append(session.Facility.Conditions, domain.DiagnosticCondition{
+					ID: "console-locked", Name: "Пульт заблокирован",
+					Category: domain.DiagnosticConditionCategoryAuthorizationCorrupted,
+					Terminal: &domain.DiagnosticTerminalScope{TerminalID: "t_demo1"},
+					Effects: []domain.DiagnosticEffect{{
+						CapabilityBlock: &domain.CapabilityBlockEffect{Capability: domain.FacilityCapabilityExecuteCommand},
+					}},
+				})
+			},
+			loadPlayers: true,
+			want: domain.SessionFinding{
+				Kind: domain.FindingKindUnrecoverableBlock, Severity: domain.FindingSeverityProblem,
+				TerminalID: "t_demo1", ConditionID: "console-locked",
+			},
+		},
+		{
+			name:        "player config not loaded",
+			loadPlayers: false,
+			want: domain.SessionFinding{
+				Kind: domain.FindingKindPlayerConfigMissing, Severity: domain.FindingSeverityProblem,
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			session := demoSessionForAppTest(t)
+			if test.seed != nil {
+				test.seed(&session)
+			}
+			app, _ := openCheckedSessionForAppTest(t, session, test.loadPlayers)
+
+			result := app.CheckSession()
+
+			require.True(t, result.OK, "CheckSession() = %#v", result)
+			require.Empty(t, cmp.Diff([]domain.SessionFinding{test.want}, result.Problems,
+				cmpopts.IgnoreFields(domain.SessionFinding{}, "Message")), "CheckSession() problems (-want +got)")
+			require.NotEmpty(t, result.Problems[0].Message)
+		})
+	}
+}
+
+// The Overseer's session and player-configuration commands hold
+// coordinationCommandMu while their native file dialog is open. A session
+// check, the agent's get_session_overview and check_session among its
+// callers, answers meanwhile with the current report instead of waiting for
+// the GM to close the dialog (research R10, plan: Performance Goals).
+func TestAppCheckSessionAnswersWhileAFileDialogIsOpen(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		command func(*App) bool
+	}{
+		{name: "open session", command: func(app *App) bool { return app.OpenSession().Canceled }},
+		{name: "new session", command: func(app *App) bool { return app.NewSession().Canceled }},
+		{name: "open player config", command: func(app *App) bool { return app.OpenPlayerConfig().Canceled }},
+		{name: "new player config", command: func(app *App) bool { return app.NewPlayerConfig().Canceled }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			dialog := newHeldDialogForAppTest()
+			app, _ := newDialogCheckAppForTest(t, dialog, dialog, nil)
+			// Registered last, so the dialog closes before the services
+			// shut down.
+			t.Cleanup(dialog.close)
+			want := app.CheckSession()
+			require.True(t, want.OK, "CheckSession() = %#v", want)
+
+			canceled := make(chan bool, 1)
+			go func() { canceled <- test.command(app) }()
+			dialog.awaitOpen(t)
+
+			require.Equal(t, want, checkSessionWithinForAppTest(t, app),
+				"the check must report the open session while the dialog is open")
+			dialog.close()
+			require.True(t, <-canceled, "the closed dialog cancels the command")
+		})
+	}
+}
+
+// The Overseer's «Предпросмотр» and the agent's preview_terminal and
+// inspect_dependencies read through App.DescribePresentation,
+// App.PreviewFacility, and App.InspectFacilityDependencies. Like the session
+// check, they answer while an Overseer file dialog holds
+// coordinationCommandMu, with the answer they give without it (plan:
+// Performance Goals, T139).
+func TestAppFacilityReadsAnswerWhileAFileDialogIsOpen(t *testing.T) {
+	t.Parallel()
+	dialog := newHeldDialogForAppTest()
+	app, sessions := newDialogCheckAppForTest(t, dialog, dialog, nil)
+	// Registered last, so the dialog closes before the services shut down.
+	t.Cleanup(dialog.close)
+	active := sessions.Snapshot()
+	facilityRevision := active.Session.Facility.Revision
+	reads := []struct {
+		name string
+		read func() any
+	}{
+		{name: "DescribePresentation", read: func() any {
+			return app.DescribePresentation(PresentationPayload{ExpectedAuthoringRevision: active.AuthoringRevision})
+		}},
+		{name: "PreviewFacility", read: func() any {
+			return app.PreviewFacility(FacilityPreviewPayload{
+				ExpectedFacilityRevision: facilityRevision, ExpectedAuthoringRevision: active.AuthoringRevision,
+				TerminalID: "t_demo1", DeviceState: &domain.FacilityDeviceStatePreview{DeviceID: "vault-door-main", StateID: "open"},
+			})
+		}},
+		{name: "InspectFacilityDependencies", read: func() any {
+			return app.InspectFacilityDependencies(FacilityDependencyInspectionPayload{
+				Target:                  &domain.FacilityEntityReference{Kind: domain.FacilityEntityKindDevice, EntityID: "vault-door-main"},
+				ExpectedSessionRevision: active.SavedRevision, ExpectedFacilityRevision: facilityRevision,
+			})
+		}},
+	}
+	want := make([]any, len(reads))
+	for index, read := range reads {
+		want[index] = read.read()
+	}
+	require.True(t, want[0].(PresentationResult).OK, "DescribePresentation() = %#v", want[0])
+	require.True(t, want[2].(FacilityDependencyInspectionResult).OK, "InspectFacilityDependencies() = %#v", want[2])
+
+	canceled := make(chan bool, 1)
+	go func() { canceled <- app.OpenSession().Canceled }()
+	dialog.awaitOpen(t)
+
+	for index, read := range reads {
+		answered := make(chan any, 1)
+		go func() { answered <- read.read() }()
+		var got any
+		select {
+		case got = <-answered:
+		case <-time.After(5 * time.Second):
+		}
+		require.NotNil(t, got, "%s waited for the command holding the file dialog", read.name)
+		require.Empty(t, cmp.Diff(want[index], got, cmpopts.EquateEmpty()),
+			"%s must read the open session while the dialog is open (-want +got)", read.name)
+	}
+	dialog.close()
+	require.True(t, <-canceled, "the closed dialog cancels the command")
+}
+
+// A session check never pairs a session with the player configuration of
+// another: when a session command has opened its session but not yet
+// cleared the coordinator's player configuration, the check waits for the
+// command to end, which takes no dialog any more.
+func TestAppCheckSessionWaitsForACommandBetweenItsSessionAndCoordinatorSteps(t *testing.T) {
+	t.Parallel()
+	coordination := &heldPlayerConfigClearForAppTest{
+		clearing: make(chan struct{}, 1), release: make(chan struct{}),
+	}
+	app, sessions := newDialogCheckAppForTest(t,
+		&testutil.FakeDialog{OpenResult: dialogCheckSecondSessionPath}, &testutil.FakeDialog{}, coordination)
+	release := sync.OnceFunc(func() { close(coordination.release) })
+	t.Cleanup(release)
+	coordination.held.Store(true)
+
+	opened := make(chan sessionservice.SessionResult, 1)
+	go func() { opened <- app.OpenSession() }()
+	cleared := false
+	select {
+	case <-coordination.clearing:
+		cleared = true
+	case <-time.After(5 * time.Second):
+	}
+	require.True(t, cleared, "OpenSession() never cleared the player configuration")
+	checked := make(chan SessionCheckResult, 1)
+	go func() { checked <- app.CheckSession() }()
+	var early *SessionCheckResult
+	select {
+	case got := <-checked:
+		early = &got
+	case <-time.After(50 * time.Millisecond):
+	}
+	require.Nil(t, early, "CheckSession() answered before the command cleared the old player configuration")
+	release()
+
+	require.True(t, (<-opened).OK)
+	active := sessions.Snapshot()
+	require.Equal(t, dialogCheckSecondSessionPath, active.Path)
+	got := <-checked
+	require.True(t, got.OK, "CheckSession() = %#v", got)
+	require.Equal(t, active.SavedRevision, got.SessionRevision)
+	require.Equal(t, active.AuthoringRevision, got.AuthoringRevision)
+	require.Empty(t, cmp.Diff(domain.CheckSession(*active.Session, nil, false), slices.Concat(got.Problems, got.Notes),
+		cmpopts.EquateEmpty()), "the check must read the new session without the old roster (-want +got)")
+}
+
+// heldFacilityPreviewForAppTest is the coordinator whose next PreviewFacility,
+// once previewHeld is set, and every ReplaceFacility, once replaceHeld is
+// set, report that they started and wait for their release. The held
+// preview also reports when its read is done.
+type heldFacilityPreviewForAppTest struct {
+	*controlservice.Service
+	previewHeld    atomic.Bool
+	previewing     chan struct{}
+	releasePreview chan struct{}
+	previewed      chan struct{}
+	replaceHeld    atomic.Bool
+	replacing      chan struct{}
+	releaseReplace chan struct{}
+}
+
+func newHeldFacilityPreviewForAppTest(coordinator *controlservice.Service) *heldFacilityPreviewForAppTest {
+	return &heldFacilityPreviewForAppTest{
+		Service:    coordinator,
+		previewing: make(chan struct{}, 1), releasePreview: make(chan struct{}), previewed: make(chan struct{}, 1),
+		replacing: make(chan struct{}, 1), releaseReplace: make(chan struct{}),
+	}
+}
+
+func (coordination *heldFacilityPreviewForAppTest) PreviewFacility(
+	ctx context.Context, preview domain.FacilityPreview,
+) controlservice.FacilityPreviewResult {
+	if !coordination.previewHeld.CompareAndSwap(true, false) {
+		return coordination.Service.PreviewFacility(ctx, preview)
+	}
+	coordination.previewing <- struct{}{}
+	<-coordination.releasePreview
+	result := coordination.Service.PreviewFacility(ctx, preview)
+	coordination.previewed <- struct{}{}
+	return result
+}
+
+func (coordination *heldFacilityPreviewForAppTest) ReplaceFacility(facility *domain.Facility) (*domain.MasterCoordinationState, error) {
+	if coordination.replaceHeld.Load() {
+		coordination.replacing <- struct{}{}
+		<-coordination.releaseReplace
+	}
+	return coordination.Service.ReplaceFacility(facility)
+}
+
+// awaitSignalForAppTest waits a few seconds for signal and fails the test
+// when it does not arrive.
+func awaitSignalForAppTest(t *testing.T, signal <-chan struct{}, what string) {
+	t.Helper()
+	arrived := false
+	select {
+	case <-signal:
+		arrived = true
+	case <-time.After(5 * time.Second):
+	}
+	require.True(t, arrived, "%s never happened", what)
+}
+
+// TestAppPreviewFacilityWaitsForACommandBetweenItsSessionAndCoordinatorSteps
+// covers the read App.PreviewFacility makes while a session command opens a
+// copy of the session: the copy shares the facility revision, and the
+// command opens the copy before it installs the copy's facility. A preview
+// whose session step read the first session and whose coordinator step ran
+// in between must not pair the copy's terminal with the first session's
+// facility: it waits for the command and refuses the expected authoring
+// revision of the first session as stale.
+func TestAppPreviewFacilityWaitsForACommandBetweenItsSessionAndCoordinatorSteps(t *testing.T) {
+	t.Parallel()
+	rawSession, err := os.ReadFile("sessions/demo.json")
+	require.NoError(t, err)
+	fileSystem := testutil.NewFakeFileSystem()
+	fileSystem.SeedFile(dialogCheckSessionPath, rawSession)
+	fileSystem.SeedFile(dialogCheckSecondSessionPath, rawSession)
+	sessions := sessionservice.NewService(
+		sessionservice.NewStorage(fileSystem), &testutil.FakeDialog{}, sessionservice.Locations{DocumentsDefault: "/Campaigns"},
+	)
+	t.Cleanup(func() { shutdownSessionsForAppTest(t, sessions) })
+	configs := playerconfigservice.NewService(playerconfigservice.NewStorage(fileSystem), &testutil.FakeDialog{}, "/Campaigns")
+	live := liveservice.New(nil, nil)
+	store := &sessionCommandStateStore{service: sessions}
+	coordinator := controlservice.New(controlservice.Config{
+		Runtime: live, Terminals: live, TrustedHack: live, RosterStore: configs,
+		CommandStateStore: store, FacilityStore: store, AuthoringStore: store, TerminalGroupStore: store,
+		TerminalCatalog: sessions,
+	})
+	t.Cleanup(coordinator.Shutdown)
+	coordination := newHeldFacilityPreviewForAppTest(coordinator)
+	app := NewAppWithDependencies(t.Context(), AppDependencies{
+		Sessions: sessions, PlayerConfigs: configs, Coordination: coordination,
+	})
+	opened := app.OpenSessionAt(dialogCheckSessionPath, 0)
+	require.True(t, opened.OK, "OpenSessionAt() = %#v", opened)
+	first := sessions.Snapshot()
+	payload := FacilityPreviewPayload{
+		ExpectedFacilityRevision: first.Session.Facility.Revision, ExpectedAuthoringRevision: first.AuthoringRevision,
+		TerminalID:  "t_demo1",
+		DeviceState: &domain.FacilityDeviceStatePreview{DeviceID: "vault-door-main", StateID: "open"},
+	}
+	releasePreview := sync.OnceFunc(func() { close(coordination.releasePreview) })
+	t.Cleanup(releasePreview)
+	releaseReplace := sync.OnceFunc(func() { close(coordination.releaseReplace) })
+	t.Cleanup(releaseReplace)
+
+	coordination.previewHeld.Store(true)
+	previewed := make(chan FacilityPreviewResult, 1)
+	go func() { previewed <- app.PreviewFacility(payload) }()
+	awaitSignalForAppTest(t, coordination.previewing, "the preview's coordinator step")
+	coordination.replaceHeld.Store(true)
+	copied := make(chan sessionservice.SessionResult, 1)
+	go func() { copied <- app.OpenSessionAt(dialogCheckSecondSessionPath, first.AuthoringRevision) }()
+	awaitSignalForAppTest(t, coordination.replacing, "the copy's facility installation")
+	releasePreview()
+	awaitSignalForAppTest(t, coordination.previewed, "the preview's read of the copy's terminal")
+	releaseReplace()
+
+	require.True(t, (<-copied).OK)
+	got := <-previewed
+	assert.False(t, got.OK, "PreviewFacility() = %#v", got)
+	assert.Equal(t, domain.FacilityFailureStaleRevision, got.Failure, "the first session's revision is stale once the copy is open")
+}
+
+const (
+	dialogCheckSessionPath       = "/Campaigns/demo.json"
+	dialogCheckSecondSessionPath = "/Campaigns/second.json"
+)
+
+// newDialogCheckAppForTest opens the demo session through an App wired to
+// real session, player-configuration, and coordination services with the
+// given file dialogs, over a fake file system that also holds a second copy
+// of the demo and the demo roster, and loads that roster. A non-nil
+// coordination wraps the coordinator.
+func newDialogCheckAppForTest(
+	t *testing.T,
+	sessionDialog sessionservice.Dialog,
+	configDialog playerconfigservice.Dialog,
+	coordination *heldPlayerConfigClearForAppTest,
+) (*App, *sessionservice.Service) {
+	t.Helper()
+	rawSession, err := os.ReadFile("sessions/demo.json")
+	require.NoError(t, err)
+	rawPlayers, err := os.ReadFile("sessions/demo-players.json")
+	require.NoError(t, err)
+	fileSystem := testutil.NewFakeFileSystem()
+	fileSystem.SeedFile(dialogCheckSessionPath, rawSession)
+	fileSystem.SeedFile(dialogCheckSecondSessionPath, rawSession)
+	fileSystem.SeedFile("/Campaigns/demo-players.json", rawPlayers)
+
+	sessions := sessionservice.NewService(
+		sessionservice.NewStorage(fileSystem), sessionDialog, sessionservice.Locations{DocumentsDefault: "/Campaigns"},
+	)
+	t.Cleanup(func() { shutdownSessionsForAppTest(t, sessions) })
+	configs := playerconfigservice.NewService(playerconfigservice.NewStorage(fileSystem), configDialog, "/Campaigns")
+	coordinator := controlservice.New(controlservice.Config{RosterStore: configs})
+	t.Cleanup(coordinator.Shutdown)
+	var service CoordinationService = coordinator
+	if coordination != nil {
+		coordination.Service = coordinator
+		service = coordination
+	}
+	app := NewAppWithDependencies(t.Context(), AppDependencies{
+		Sessions: sessions, PlayerConfigs: configs, Coordination: service,
+	})
+
+	opened := app.OpenSessionAt(dialogCheckSessionPath, 0)
+	require.True(t, opened.OK, "OpenSessionAt() = %#v", opened)
+	loaded := app.LoadReferencedPlayerConfig()
+	require.True(t, loaded.OK, "LoadReferencedPlayerConfig() = %#v", loaded)
+	return app, sessions
+}
+
+// checkSessionWithinForAppTest runs App.CheckSession and fails the test
+// when it does not answer within a few seconds.
+func checkSessionWithinForAppTest(t *testing.T, app *App) SessionCheckResult {
+	t.Helper()
+	checked := make(chan SessionCheckResult, 1)
+	go func() { checked <- app.CheckSession() }()
+	var result SessionCheckResult
+	answered := false
+	select {
+	case result = <-checked:
+		answered = true
+	case <-time.After(5 * time.Second):
+	}
+	require.True(t, answered, "CheckSession() waited for the command holding the file dialog")
+	return result
+}
+
+// heldDialogForAppTest is a native file dialog the GM keeps open: each
+// dialog reports that it opened and stays open until close, which cancels
+// it.
+type heldDialogForAppTest struct {
+	opened chan struct{}
+	closed chan struct{}
+	close  func()
+}
+
+func newHeldDialogForAppTest() *heldDialogForAppTest {
+	dialog := &heldDialogForAppTest{opened: make(chan struct{}, 1), closed: make(chan struct{})}
+	dialog.close = sync.OnceFunc(func() { close(dialog.closed) })
+	return dialog
+}
+
+func (dialog *heldDialogForAppTest) OpenFile(string) (string, error) {
+	dialog.opened <- struct{}{}
+	<-dialog.closed
+	return "", nil
+}
+
+func (dialog *heldDialogForAppTest) SaveFile(path string) (string, error) {
+	return dialog.OpenFile(path)
+}
+
+// awaitOpen waits until a dialog is open.
+func (dialog *heldDialogForAppTest) awaitOpen(t *testing.T) {
+	t.Helper()
+	opened := false
+	select {
+	case <-dialog.opened:
+		opened = true
+	case <-time.After(5 * time.Second):
+	}
+	require.True(t, opened, "the command opened no dialog")
+}
+
+// heldPlayerConfigClearForAppTest is the coordinator whose ClearPlayerConfig,
+// once held is set, waits for release: a session command that opened its
+// session then waits there before it clears the previous session's player
+// configuration.
+type heldPlayerConfigClearForAppTest struct {
+	*controlservice.Service
+	held     atomic.Bool
+	clearing chan struct{}
+	release  chan struct{}
+}
+
+func (coordination *heldPlayerConfigClearForAppTest) ClearPlayerConfig() (*domain.MasterCoordinationState, error) {
+	if coordination.held.Load() {
+		coordination.clearing <- struct{}{}
+		<-coordination.release
+	}
+	return coordination.Service.ClearPlayerConfig()
+}
+
+func demoSessionForAppTest(t *testing.T) domain.Session {
+	t.Helper()
+	raw, err := os.ReadFile("sessions/demo.json")
+	require.NoError(t, err)
+	session, err := domain.DecodeSession(raw)
+	require.NoError(t, err)
+	return session
+}
+
+// openCheckedSessionForAppTest opens session through an App wired to real
+// session, player configuration, and coordination services over a fake file
+// system that holds the demo roster at the session's reference. It loads that
+// roster when loadPlayers is set.
+func openCheckedSessionForAppTest(t *testing.T, session domain.Session, loadPlayers bool) (*App, *sessionservice.Service) {
+	t.Helper()
+	const target = "/Campaigns/demo.json"
+	rawSession, err := domain.EncodeSession(session)
+	require.NoError(t, err)
+	rawPlayers, err := os.ReadFile("sessions/demo-players.json")
+	require.NoError(t, err)
+	fileSystem := testutil.NewFakeFileSystem()
+	fileSystem.SeedFile(target, rawSession)
+	fileSystem.SeedFile("/Campaigns/demo-players.json", rawPlayers)
+
+	sessions := sessionservice.NewService(
+		sessionservice.NewStorage(fileSystem),
+		&testutil.FakeDialog{OpenResult: target},
+		sessionservice.Locations{DocumentsDefault: "/Campaigns"},
+	)
+	t.Cleanup(func() { shutdownSessionsForAppTest(t, sessions) })
+	configs := playerconfigservice.NewService(playerconfigservice.NewStorage(fileSystem), &testutil.FakeDialog{}, "/Campaigns")
+	coordination := controlservice.New(controlservice.Config{RosterStore: configs})
+	t.Cleanup(coordination.Shutdown)
+	app := NewAppWithDependencies(t.Context(), AppDependencies{
+		Sessions: sessions, PlayerConfigs: configs, Coordination: coordination,
+	})
+
+	opened := app.OpenSession()
+	require.True(t, opened.OK, "OpenSession() = %#v", opened)
+	if loadPlayers {
+		loaded := app.LoadReferencedPlayerConfig()
+		require.True(t, loaded.OK, "LoadReferencedPlayerConfig() = %#v", loaded)
+	}
+	return app, sessions
+}
+
+func shutdownSessionsForAppTest(t *testing.T, sessions *sessionservice.Service) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+	defer cancel()
+	require.NoError(t, sessions.Shutdown(ctx))
+}
+
+// recordingAgentAccessCore is a fake agentAccessCore that records its calls.
+type recordingAgentAccessCore struct {
+	recorder *callRecorder
+
+	mu               sync.Mutex
+	status           agentAccessStatus
+	result           agentAccessResult
+	commands         []string
+	revisions        []uint64
+	shutdownDeadline time.Duration
+}
+
+func (core *recordingAgentAccessCore) Restore(context.Context) {
+	core.recorder.Add("agent:restore")
+}
+
+func (core *recordingAgentAccessCore) Snapshot() agentAccessStatus {
+	core.mu.Lock()
+	defer core.mu.Unlock()
+	return core.status
+}
+
+func (core *recordingAgentAccessCore) command(name string, revision uint64) agentAccessResult {
+	core.mu.Lock()
+	defer core.mu.Unlock()
+	core.commands = append(core.commands, name)
+	core.revisions = append(core.revisions, revision)
+	return core.result
+}
+
+func (core *recordingAgentAccessCore) Enable(_ context.Context, revision uint64) agentAccessResult {
+	return core.command("enable", revision)
+}
+
+func (core *recordingAgentAccessCore) Disable(_ context.Context, revision uint64) agentAccessResult {
+	return core.command("disable", revision)
+}
+
+func (core *recordingAgentAccessCore) ReplaceKey(_ context.Context, revision uint64) agentAccessResult {
+	return core.command("replace", revision)
+}
+
+func (core *recordingAgentAccessCore) Shutdown(ctx context.Context) error {
+	core.recorder.Add("agent:shutdown")
+	if deadline, ok := ctx.Deadline(); ok {
+		core.mu.Lock()
+		core.shutdownDeadline = time.Until(deadline)
+		core.mu.Unlock()
+	}
+	return nil
+}
+
+func TestAgentAccessRestoresAfterLocalReadinessAndStopsFirstAtShutdown(t *testing.T) {
+	recorder := &callRecorder{}
+	agentCore := &recordingAgentAccessCore{recorder: recorder}
+	publicCore := &recordingPublicAccessCore{recorder: recorder}
+	player := &recordingPlayerServer{recorder: recorder, info: domain.ServerInfo{URL: "http://127.0.0.1:3690", Port: 3690}}
+	app := NewAppWithDependencies(t.Context(), AppDependencies{
+		Player: player, Desktop: &recordingDesktop{recorder: recorder}, PublicAccess: publicCore, AgentAccess: agentCore,
+	})
+	require.NoError(t, app.Start(t.Context()))
+	// The restore runs in the background, so a secure-store prompt never
+	// holds startup (FR-060).
+	require.Eventually(t, func() bool { return slices.Contains(recorder.Calls(), "agent:restore") },
+		5*time.Second, 10*time.Millisecond, "access is restored after startup")
+	calls := recorder.Calls()
+	assert.Less(t, slices.Index(calls, "desktop:ready"), slices.Index(calls, "agent:restore"),
+		"access is restored after the local player server and desktop are ready")
+
+	recorder.Reset()
+	require.NoError(t, app.Shutdown(t.Context()))
+	calls = recorder.Calls()
+	require.NotEmpty(t, calls)
+	assert.Equal(t, "agent:shutdown", calls[0], "the agent stops first: %v", calls)
+	agentCore.mu.Lock()
+	deadline := agentCore.shutdownDeadline
+	agentCore.mu.Unlock()
+	assert.Positive(t, deadline)
+	assert.LessOrEqual(t, deadline, agentStopBudget, "the agent has a 2 s share of the shutdown budget")
+
+	recorder.Reset()
+	require.NoError(t, app.Shutdown(t.Context()))
+	assert.NotContains(t, recorder.Calls(), "agent:shutdown", "shutdown runs once")
+}
+
+func TestAgentAccessFailureNeverFailsStartupAndKeepsThePlayerServerServing(t *testing.T) {
+	h := newAgentAccessHarness(t)
+	h.listen.err = errors.New("bind: address already in use")
+	h.keys.key = []byte("ftk_" + strings.Repeat("S", 43))
+	h.settings.preferences = agentAccessPreferences{Version: 1, EnabledPreference: true, KeyPresentHint: true, Revision: 1}
+	recorder := &callRecorder{}
+	player := &recordingPlayerServer{recorder: recorder, info: domain.ServerInfo{URL: "http://127.0.0.1:3690", Port: 3690}}
+	events := &recordingEventSink{recorder: recorder}
+	app := NewAppWithDependencies(t.Context(), AppDependencies{Player: player, Events: events, AgentAccess: h.controller})
+
+	require.NoError(t, app.Start(t.Context()), "a restore failure never fails startup (FR-060)")
+	require.Eventually(t, func() bool { return app.GetAgentAccess().State == "failed" },
+		5*time.Second, 10*time.Millisecond, "the background restore fails")
+	snapshot := app.GetAgentAccess()
+	assert.Equal(t, "failed", snapshot.State)
+	assert.Equal(t, "address_in_use", snapshot.ErrorCategory)
+	result := app.EnableAgentAccess(AgentAccessCommandPayload{ExpectedRevision: snapshot.Revision})
+	assert.False(t, result.OK)
+	assert.Equal(t, "address_in_use", result.ErrorCategory)
+	assert.NotContains(t, recorder.Calls(), "player:stop", "local play keeps working (FR-009)")
+	require.NotNil(t, app.GetRuntimeStatus().ServerInfo)
+}
+
+func TestAgentAccessMethodsRouteThroughTheBridgeContract(t *testing.T) {
+	recorder := &callRecorder{}
+	last := time.UnixMilli(1_790_000_000_123)
+	agentCore := &recordingAgentAccessCore{
+		recorder: recorder,
+		status: agentAccessStatus{
+			State: agentAccessConnected, Endpoint: agentTestEndpoint, KeyPresent: true, OpenConnections: 2,
+			LastRequest: last, LastClient: "claude-code 2.1.400", Revision: 9, WaitingConfirmations: 1,
+		},
+	}
+	events := &recordingEventSink{recorder: recorder}
+	app := NewAppWithDependencies(t.Context(), AppDependencies{Events: events, AgentAccess: agentCore})
+
+	wantSnapshot := AgentAccessSnapshot{
+		State: "connected", Address: agentTestEndpoint, KeyPresent: true, OpenConnections: 2,
+		LastRequestUnixMs: new(last.UnixMilli()), LastClient: "claude-code 2.1.400", Revision: 9, WaitingConfirmations: 1,
+	}
+	assert.Equal(t, wantSnapshot, app.GetAgentAccess())
+
+	command := `claude mcp add --transport http --scope user fallout-terminal ` + agentTestEndpoint +
+		` --header "Authorization: Bearer ftk_` + strings.Repeat("C", 43) + `"`
+	agentCore.result = agentAccessResult{OK: true, Status: agentCore.status, ConnectionCommand: command}
+	enabled := app.EnableAgentAccess(AgentAccessCommandPayload{ExpectedRevision: 9})
+	assert.Equal(t, AgentAccessCommandResult{OK: true, Snapshot: wantSnapshot, ConnectionCommand: command}, enabled)
+
+	agentCore.result = agentAccessResult{ErrorCategory: agentAccessConflict, Status: agentCore.status}
+	disabled := app.DisableAgentAccess(AgentAccessCommandPayload{ExpectedRevision: 3})
+	assert.Equal(t, AgentAccessCommandResult{ErrorCategory: "conflict", Snapshot: wantSnapshot}, disabled)
+	agentCore.result = agentAccessResult{OK: true, Status: agentCore.status, ConnectionCommand: "claude mcp remove --scope user fallout-terminal\n" + command}
+	replaced := app.ReplaceAgentAccessKey(AgentAccessCommandPayload{ExpectedRevision: 9})
+	assert.True(t, strings.HasPrefix(replaced.ConnectionCommand, "claude mcp remove"))
+	assert.Equal(t, []string{"enable", "disable", "replace"}, agentCore.commands)
+	assert.Equal(t, []uint64{9, 3, 9}, agentCore.revisions)
+
+	app.publishAgentAccessStatus(agentCore.status)
+	records := events.Records()
+	require.Len(t, records, 1)
+	assert.Equal(t, agentAccessStatusEvent, records[0].Name)
+	assert.Equal(t, wantSnapshot, records[0].Payload)
+	raw, err := json.Marshal(records[0].Payload)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "ftk_", "the event never carries the key")
+	assert.NotContains(t, string(raw), "connectionCommand")
+}
+
+func TestAgentAccessWithoutACoreStaysOff(t *testing.T) {
+	app := NewAppWithDependencies(t.Context(), AppDependencies{})
+	assert.Equal(t, AgentAccessSnapshot{State: "off"}, app.GetAgentAccess())
+	result := app.EnableAgentAccess(AgentAccessCommandPayload{})
+	assert.False(t, result.OK)
+	assert.Equal(t, "internal", result.ErrorCategory)
+	assert.Empty(t, result.ConnectionCommand)
+}
+
+// recordingActivityObserver records every observeActivity call. probe, when
+// set, runs inside each call.
+type recordingActivityObserver struct {
+	mu        sync.Mutex
+	events    []controlservice.AuditEvent
+	revisions []uint64
+	probe     func()
+}
+
+func (observer *recordingActivityObserver) observeActivity(events []controlservice.AuditEvent, revision uint64) {
+	if observer.probe != nil {
+		observer.probe()
+	}
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	for _, event := range events {
+		observer.events = append(observer.events, event)
+		observer.revisions = append(observer.revisions, revision)
+	}
+}
+
+func (observer *recordingActivityObserver) recorded() ([]controlservice.AuditEvent, []uint64) {
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	return slices.Clone(observer.events), slices.Clone(observer.revisions)
+}
+
+func TestRecordAuditEventsPassesEveryEventToTheActivityObserver(t *testing.T) {
+	t.Parallel()
+	events := []controlservice.AuditEvent{
+		{Name: "player.connected", Outcome: "connected", SessionID: "ls-1", BroadcastID: "b-1"},
+		{Name: "command.request_received", Outcome: "accepted", RequestID: "r-1", CommandID: "n-1", Mode: "state-change"},
+	}
+	for name, withLogger := range map[string]bool{"with a logger": true, "without a logger": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			observer := &recordingActivityObserver{}
+			dependencies := AppDependencies{ActivityObserver: observer}
+			if withLogger {
+				dependencies.Logger = testutil.NewRecordingLogger()
+			}
+			app := NewAppWithDependencies(t.Context(), dependencies)
+
+			app.recordAuditEvents(events, 7)
+			app.recordAuditEvents(nil, 8)
+
+			got, revisions := observer.recorded()
+			assert.Equal(t, events, got, "every event, in order")
+			assert.Equal(t, []uint64{7, 7}, revisions, "with its commit revision; an empty batch is not passed")
+		})
+	}
+	t.Run("without an observer", func(t *testing.T) {
+		t.Parallel()
+		app := NewAppWithDependencies(t.Context(), AppDependencies{})
+		assert.NotPanics(t, func() { app.recordAuditEvents(events, 7) })
+	})
+}
+
+func TestActivityObserverSeesTheCoordinatorTrailInCommitOrder(t *testing.T) {
+	t.Parallel()
+	router := &coordinationEffectRouter{}
+	coordination := controlservice.New(controlservice.Config{Enqueue: router.Enqueue})
+	observer := &recordingActivityObserver{}
+	app := NewAppWithDependencies(t.Context(), AppDependencies{Coordination: coordination, ActivityObserver: observer})
+	router.Bind(nil, app)
+	appLocked := make(chan bool, 64)
+	observer.probe = func() {
+		// app.mu is free: the observer may run on any App lock order.
+		locked := !app.mu.TryLock()
+		if !locked {
+			app.mu.Unlock()
+		}
+		appLocked <- locked
+	}
+
+	_, err := coordination.AddCharacter(domain.CharacterCreatePayload{
+		Name: "Нора", Intelligence: 5, ExpectedRevision: coordination.Revision(),
+	})
+	require.NoError(t, err)
+	state, err := coordination.StartBroadcast()
+	require.NoError(t, err)
+	connectionID := domain.ConnectionID("activity-connection")
+	session := coordination.CreateSession(connectionID)
+	selected := coordination.SelectCharacter(controlservice.CharacterSelection{
+		ConnectionID: connectionID, SessionID: session.SessionID, RequestID: "activity-select",
+		BroadcastID: state.Broadcast.ID, CharacterID: state.Roster[0].ID,
+	})
+	require.True(t, selected.Accepted)
+	coordination.DetachConnection(connectionID)
+
+	events, revisions := observer.recorded()
+	var names []string
+	for _, event := range events {
+		names = append(names, event.Name)
+	}
+	assert.Subset(t, names, []string{"player.connected", "player.action.request", "player.role_changed", "player.disconnected"})
+	assert.Less(t, slices.Index(names, "player.connected"), slices.Index(names, "player.disconnected"))
+	assert.True(t, slices.IsSorted(revisions), "events arrive in commit order: %v", revisions)
+	close(appLocked)
+	for locked := range appLocked {
+		assert.False(t, locked, "the observer never runs under app.mu")
+	}
+}
+
+// pathCommandApp is an App over production session, player-configuration,
+// live, and coordination services on an in-memory file system, as main
+// composes them. Its dialog answers both the session and the
+// player-configuration commands.
+type pathCommandApp struct {
+	app          *App
+	sessions     *sessionservice.Service
+	coordination *controlservice.Service
+	dialog       *testutil.FakeDialog
+	fileSystem   *testutil.FakeFileSystem
+	events       *recordingEventSink
+}
+
+const pathCommandDemo = "/Campaigns/demo.json"
+
+// newPathCommandApp returns the App with the demo session open and its
+// roster loaded, so a command's resets show.
+func newPathCommandApp(t *testing.T) pathCommandApp {
+	t.Helper()
+	fixture := newPathCommandAppWithoutSession(t)
+	require.True(t, fixture.app.OpenSession().OK)
+	require.True(t, fixture.app.LoadReferencedPlayerConfig().OK)
+	require.NotNil(t, fixture.coordination.Snapshot().PlayerConfig)
+	fixture.events.recorder.Reset()
+	return fixture
+}
+
+// newPathCommandAppWithoutSession returns the App of newPathCommandApp with
+// no session open. Its dialog chooses the demo session.
+func newPathCommandAppWithoutSession(t *testing.T) pathCommandApp {
+	t.Helper()
+	rawSession, err := os.ReadFile("sessions/demo.json")
+	require.NoError(t, err)
+	rawPlayers, err := os.ReadFile("sessions/demo-players.json")
+	require.NoError(t, err)
+	fileSystem := testutil.NewFakeFileSystem()
+	fileSystem.SeedFile(pathCommandDemo, rawSession)
+	fileSystem.SeedFile("/Campaigns/demo-players.json", rawPlayers)
+	fileSystem.SeedFile("/Campaigns/other.json", rawSession)
+
+	dialog := &testutil.FakeDialog{OpenResult: pathCommandDemo}
+	sessions := sessionservice.NewService(sessionservice.NewStorage(fileSystem), dialog, sessionservice.Locations{
+		DocumentsDefault: "/Campaigns", BundledDemo: "/Applications/Fallout Terminal.app/Contents/Resources/sessions/demo.json",
+	})
+	t.Cleanup(func() { shutdownSessionsForAppTest(t, sessions) })
+	configs := playerconfigservice.NewService(playerconfigservice.NewStorage(fileSystem), dialog, "/Campaigns")
+	live := liveservice.New(nil, nil)
+	router := &coordinationEffectRouter{}
+	store := &sessionCommandStateStore{service: sessions}
+	coordination := controlservice.New(controlservice.Config{
+		Enqueue: router.Enqueue, Runtime: live, Terminals: live, TrustedHack: live, RosterStore: configs,
+		CommandStateStore: store, FacilityStore: store, AuthoringStore: store, TerminalGroupStore: store,
+		TerminalCatalog: sessions,
+	})
+	t.Cleanup(coordination.Shutdown)
+	events := &recordingEventSink{recorder: &callRecorder{}}
+	app := NewAppWithDependencies(t.Context(), AppDependencies{
+		Sessions: sessions, PlayerConfigs: configs, Coordination: coordination, CoordinationEvents: router, Events: events,
+	})
+	router.Bind(nil, app)
+	return pathCommandApp{
+		app: app, sessions: sessions, coordination: coordination, dialog: dialog, fileSystem: fileSystem, events: events,
+	}
+}
+
+// TestAppPathCommandsMatchTheDialogCommands checks that each path command is
+// its Overseer command without the dialog: the same result, the same active
+// session and files, the same facility and player-configuration resets, and
+// the same published events. No Overseer dialog waits for a path command, so
+// a successful one also announces its document on session-state (FR-026).
+func TestAppPathCommandsMatchTheDialogCommands(t *testing.T) {
+	tests := []struct {
+		name   string
+		target string
+		dialog func(*App) any
+		// path runs the command decided on the open session's authoring
+		// revision.
+		path func(app *App, target string, revision uint64) any
+	}{
+		{
+			name: "open session", target: "/Campaigns/other.json",
+			dialog: func(app *App) any { return app.OpenSession() },
+			path:   func(app *App, target string, revision uint64) any { return app.OpenSessionAt(target, revision) },
+		},
+		{
+			name: "open an invalid session", target: "/Campaigns/demo-players.json",
+			dialog: func(app *App) any { return app.OpenSession() },
+			path:   func(app *App, target string, revision uint64) any { return app.OpenSessionAt(target, revision) },
+		},
+		{
+			name: "open the bundled demo", target: "/Applications/Fallout Terminal.app/Contents/Resources/sessions/demo.json",
+			dialog: func(app *App) any { return app.OpenSession() },
+			path:   func(app *App, target string, revision uint64) any { return app.OpenSessionAt(target, revision) },
+		},
+		{
+			name: "new session", target: "/Campaigns/session-07/terminal-medbay.json",
+			dialog: func(app *App) any { return app.NewSession() },
+			path:   func(app *App, target string, revision uint64) any { return app.CreateSessionAt(target, "", revision) },
+		},
+		{
+			name: "open player config", target: "/Campaigns/demo-players.json",
+			dialog: func(app *App) any { return app.OpenPlayerConfig() },
+			path:   func(app *App, target string, revision uint64) any { return app.OpenPlayerConfigAt(target, revision) },
+		},
+		{
+			name: "open an invalid player config", target: pathCommandDemo,
+			dialog: func(app *App) any { return app.OpenPlayerConfig() },
+			path:   func(app *App, target string, revision uint64) any { return app.OpenPlayerConfigAt(target, revision) },
+		},
+		{
+			name: "new player config", target: "/Campaigns/characters/players.json",
+			dialog: func(app *App) any { return app.NewPlayerConfig() },
+			path: func(app *App, target string, revision uint64) any {
+				return app.CreatePlayerConfigAt(target, "", revision)
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dialogFlow := newPathCommandApp(t)
+			pathFlow := newPathCommandApp(t)
+			dialogFlow.dialog.OpenResult, dialogFlow.dialog.SaveResult = test.target, test.target
+
+			want := test.dialog(dialogFlow.app)
+			got := test.path(pathFlow.app, test.target, pathFlow.sessions.Snapshot().AuthoringRevision)
+
+			require.Equal(t, want, got, "the path command answers as the dialog command")
+			require.Equal(t, dialogFlow.sessions.Snapshot(), pathFlow.sessions.Snapshot())
+			require.Equal(t, dialogFlow.coordination.Snapshot(), pathFlow.coordination.Snapshot(),
+				"the facility and the player configuration end the same")
+			wantEvents := dialogFlow.events.recorder.Calls()
+			if pathCommandSucceeded(t, got) {
+				wantEvents = append(wantEvents, "event:"+sessionStateEvent)
+			}
+			require.Equal(t, wantEvents, pathFlow.events.recorder.Calls(), "the same events are published")
+			require.Equal(t, dialogFlow.fileSystem.Paths(), pathFlow.fileSystem.Paths())
+			for _, path := range dialogFlow.fileSystem.Paths() {
+				wantData, _ := dialogFlow.fileSystem.File(path)
+				gotData, _ := pathFlow.fileSystem.File(path)
+				require.Equal(t, string(wantData), string(gotData), "file %q", path)
+			}
+		})
+	}
+}
+
+// pathCommandSucceeded reports whether a path command's result is OK.
+func pathCommandSucceeded(t *testing.T, result any) bool {
+	t.Helper()
+	if session, ok := result.(sessionservice.SessionResult); ok {
+		return session.OK
+	}
+	require.IsType(t, PlayerConfigCommandResult{}, result, "a path command result")
+	return result.(PlayerConfigCommandResult).OK
+}
+
+// pathCommandError returns a path command result's error.
+func pathCommandError(t *testing.T, result any) string {
+	t.Helper()
+	if session, ok := result.(sessionservice.SessionResult); ok {
+		return session.Error
+	}
+	require.IsType(t, PlayerConfigCommandResult{}, result, "a path command result")
+	return result.(PlayerConfigCommandResult).Error
+}
+
+// TestAppCreateSessionAtRefusesTheSessionTheGMOpenedMeanwhile covers FR-036
+// and rule F: with no session open, Claude's create_session of a new file is
+// based on authoring revision 0 and asks nothing. Its App call waits for
+// coordinationCommandMu while the GM's «Открыть сессию» dialog holds it, and
+// the GM's session opens first. App checks the revision under that lock, so
+// it refuses Claude's call and the GM's session stays open.
+func TestAppCreateSessionAtRefusesTheSessionTheGMOpenedMeanwhile(t *testing.T) {
+	const target = "/Campaigns/session-07/terminal-medbay.json"
+	fixture := newPathCommandAppWithoutSession(t)
+	require.True(t, fixture.app.OpenSession().OK, "the GM's dialog completes first")
+	opened := fixture.sessions.Snapshot()
+	coordination := fixture.coordination.Snapshot()
+	fixture.events.recorder.Reset()
+
+	refused := fixture.app.CreateSessionAt(target, "", 0)
+
+	require.Equal(t, sessionservice.SessionResult{Error: pathCommandStale}, refused)
+	require.Equal(t, opened, fixture.sessions.Snapshot(), "the GM's session stays open")
+	require.Equal(t, coordination, fixture.coordination.Snapshot(), "its facility and player configuration stay")
+	require.Empty(t, fixture.events.recorder.Calls(), "nothing is announced")
+	_, written := fixture.fileSystem.File(target)
+	require.False(t, written, "the target file is not written")
+
+	created := fixture.app.CreateSessionAt(target, "", opened.AuthoringRevision)
+
+	require.True(t, created.OK, "CreateSessionAt() = %#v", created)
+	require.Equal(t, target, fixture.sessions.Snapshot().Path)
+}
+
+// TestAppPathCommandsRefuseAnAuthoringRevisionThatMovedOn covers FR-036 for
+// every path command: a call decided, or confirmed by the GM, on the demo
+// session's authoring revision reaches App after the GM's dialog opened
+// another session. App refuses it, so it neither replaces nor relinks the
+// session the GM opened; at the current revision it runs.
+func TestAppPathCommandsRefuseAnAuthoringRevisionThatMovedOn(t *testing.T) {
+	tests := []struct {
+		name   string
+		target string
+		run    func(app *App, target string, revision uint64) any
+	}{
+		{
+			name: "open session", target: pathCommandDemo,
+			run: func(app *App, target string, revision uint64) any { return app.OpenSessionAt(target, revision) },
+		},
+		{
+			name: "new session", target: "/Campaigns/session-07/terminal-medbay.json",
+			run: func(app *App, target string, revision uint64) any { return app.CreateSessionAt(target, "", revision) },
+		},
+		{
+			name: "open player config", target: "/Campaigns/demo-players.json",
+			run: func(app *App, target string, revision uint64) any { return app.OpenPlayerConfigAt(target, revision) },
+		},
+		{
+			name: "new player config", target: "/Campaigns/characters/players.json",
+			run: func(app *App, target string, revision uint64) any {
+				return app.CreatePlayerConfigAt(target, "", revision)
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newPathCommandApp(t)
+			decided := fixture.sessions.Snapshot().AuthoringRevision
+			fixture.dialog.OpenResult = "/Campaigns/other.json"
+			require.True(t, fixture.app.OpenSession().OK, "the GM's dialog completes first")
+			session := fixture.sessions.Snapshot()
+			require.NotEqual(t, decided, session.AuthoringRevision)
+			coordination := fixture.coordination.Snapshot()
+			writes := fixture.fileSystem.WriteCalls()
+			fixture.events.recorder.Reset()
+
+			refused := test.run(fixture.app, test.target, decided)
+
+			require.False(t, pathCommandSucceeded(t, refused))
+			require.Equal(t, pathCommandStale, pathCommandError(t, refused))
+			require.Equal(t, session, fixture.sessions.Snapshot(), "the GM's session stays as it is")
+			require.Equal(t, coordination, fixture.coordination.Snapshot(), "its facility and player configuration stay")
+			require.Equal(t, writes, fixture.fileSystem.WriteCalls(), "nothing is written")
+			require.Empty(t, fixture.events.recorder.Calls(), "nothing is announced")
+
+			current := test.run(fixture.app, test.target, session.AuthoringRevision)
+
+			require.True(t, pathCommandSucceeded(t, current), "%#v", current)
+		})
+	}
+}
+
+func TestAppPathSessionCommandsResetTheFacilityAndPlayerConfig(t *testing.T) {
+	fixture := newPathCommandApp(t)
+	before := fixture.coordination.Snapshot()
+	require.NotNil(t, before.PlayerConfig)
+
+	created := fixture.app.CreateSessionAt("/Campaigns/session-07/terminal-medbay.json", "Медотсек", fixture.sessions.Snapshot().AuthoringRevision)
+
+	require.True(t, created.OK, "CreateSessionAt() = %#v", created)
+	require.Equal(t, "Медотсек", created.Session.Name)
+	after := fixture.coordination.Snapshot()
+	require.Nil(t, after.PlayerConfig, "a new session clears the player configuration, as «Новая сессия» does")
+	require.Empty(t, after.Roster)
+	require.Nil(t, after.FacilityRevision, "the starter session has no facility")
+	require.Equal(t, "/Campaigns/session-07/terminal-medbay.json", fixture.sessions.Snapshot().Path)
+	require.Contains(t, fixture.events.recorder.Calls(), "event:coordination-state")
+}
+
+// TestAppPathCommandsKeepTheBroadcastRefusal checks that no path command
+// changes the session or the player configuration while a broadcast runs.
+func TestAppPathCommandsKeepTheBroadcastRefusal(t *testing.T) {
+	fixture := newPathCommandApp(t)
+	require.True(t, fixture.app.StartBroadcast().OK)
+	session := fixture.sessions.Snapshot()
+	coordination := fixture.coordination.Snapshot()
+	files := fixture.fileSystem.WriteCalls()
+	fixture.dialog.OpenResult = "/Campaigns/demo-players.json"
+	overseerRefusal := fixture.app.OpenPlayerConfig()
+	require.False(t, overseerRefusal.OK)
+
+	require.Equal(t, sessionservice.SessionResult{Error: sessionChangeDuringBroadcast},
+		fixture.app.OpenSessionAt("/Campaigns/other.json", session.AuthoringRevision))
+	require.Equal(t, sessionservice.SessionResult{Error: sessionChangeDuringBroadcast},
+		fixture.app.CreateSessionAt("/Campaigns/new.json", "", session.AuthoringRevision))
+	require.Equal(t, overseerRefusal, fixture.app.OpenPlayerConfigAt("/Campaigns/demo-players.json", session.AuthoringRevision))
+	require.Equal(t, overseerRefusal, fixture.app.CreatePlayerConfigAt("/Campaigns/new-players.json", "", session.AuthoringRevision))
+	require.Equal(t, playerConfigChangeDuringBroadcast, overseerRefusal.Error)
+
+	require.Equal(t, session, fixture.sessions.Snapshot(), "the open session stays")
+	require.Equal(t, coordination, fixture.coordination.Snapshot(), "the broadcast and its roster stay")
+	require.Equal(t, files, fixture.fileSystem.WriteCalls(), "nothing is written")
+}
+
+func TestAppPathCommandsWithoutPathServicesAreUnavailable(t *testing.T) {
+	sessions := newRecordingFacilityLifecycleSessions(&callRecorder{}, nil)
+	app := NewAppWithDependencies(t.Context(), AppDependencies{Sessions: sessions})
+	require.Equal(t, sessionservice.SessionResult{Error: "session service is unavailable"}, app.OpenSessionAt("/Campaigns/a.json", 0))
+	require.Equal(t, sessionservice.SessionResult{Error: "session service is unavailable"}, app.CreateSessionAt("/Campaigns/a.json", "", 0))
+
+	configs := &recordingPlayerConfigService{}
+	withSession := &recordingPlayerConfigSession{snapshot: sessionservice.ActiveSession{
+		Path: "/Campaigns/game.json", Session: &domain.Session{Version: 1, Name: "Game", Terminals: []domain.Terminal{}},
+	}}
+	app = NewAppWithDependencies(t.Context(), AppDependencies{Sessions: withSession, PlayerConfigs: configs})
+	require.Equal(t, "player config service is unavailable", app.OpenPlayerConfigAt("/Campaigns/p.json", 0).Error)
+	require.Equal(t, "player config service is unavailable", app.CreatePlayerConfigAt("/Campaigns/p.json", "", 0).Error)
+	require.Empty(t, withSession.associations, "nothing is linked")
 }

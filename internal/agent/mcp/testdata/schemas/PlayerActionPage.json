@@ -1,0 +1,120 @@
+{
+  "type": "object",
+  "description": "Страница истории действий игроков.",
+  "properties": {
+    "broadcastId": {
+      "type": "string",
+      "description": "ID трансляции, к которой относится история."
+    },
+    "actions": {
+      "type": "array",
+      "description": "Записи по возрастанию номера.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.agent.v1.PlayerAction"
+      }
+    },
+    "nextAfterSequence": {
+      "type": "string",
+      "description": "Передайте в after_sequence вместе с broadcast_id, чтобы получить следующую страницу.",
+      "pattern": "^[0-9]+$"
+    },
+    "more": {
+      "type": "boolean",
+      "description": "true, если есть ещё записи."
+    },
+    "truncatedBeforeSequence": {
+      "type": "string",
+      "description": "Задано, если старые записи трансляции удалены (храним не больше 10 000); записи до этого номера недоступны.",
+      "pattern": "^[0-9]+$"
+    },
+    "message": {
+      "type": "string",
+      "description": "Задано, если broadcast_id запроса назвал закончившуюся трансляцию: её история очищена, поэтому actions пусто, а broadcast_id и next_after_sequence — начало идущей трансляции."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "fallout.terminal.agent.v1.PlayerAction": {
+      "type": "object",
+      "description": "Запись истории действий игроков.",
+      "properties": {
+        "sequence": {
+          "type": "string",
+          "description": "Номер записи в трансляции, строго растёт.",
+          "pattern": "^[0-9]+$"
+        },
+        "occurredAt": {
+          "type": "string",
+          "description": "Время в RFC 3339, UTC."
+        },
+        "kind": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.PlayerActionKind",
+          "description": "Вид действия."
+        },
+        "logicalSessionId": {
+          "type": "string",
+          "description": "ID логической сессии игрока."
+        },
+        "characterId": {
+          "type": "string",
+          "description": "ID персонажа."
+        },
+        "characterName": {
+          "type": "string",
+          "description": "Имя персонажа."
+        },
+        "terminalId": {
+          "type": "string",
+          "description": "ID терминала."
+        },
+        "terminalName": {
+          "type": "string",
+          "description": "Название терминала."
+        },
+        "nodeId": {
+          "type": "string",
+          "description": "ID узла меню (команды или записи)."
+        },
+        "nodeName": {
+          "type": "string",
+          "description": "Название узла меню."
+        },
+        "requestId": {
+          "type": "string",
+          "description": "ID запроса игрока, если действие с ним связано."
+        },
+        "outcome": {
+          "type": "string",
+          "description": "Безопасная категория исхода (accepted, rejected, stale и т. п.)."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Причина исхода."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.PlayerActionKind": {
+      "type": "string",
+      "description": "Вид действия игрока.\n\nPLAYER_ACTION_KIND_CONNECTED — Игрок подключился.\nPLAYER_ACTION_KIND_DISCONNECTED — Игрок отключился.\nPLAYER_ACTION_KIND_ROLE_CHANGED — Роль игрока изменилась (управляет или наблюдает).\nPLAYER_ACTION_KIND_NAVIGATED — Игрок перешёл по меню.\nPLAYER_ACTION_KIND_ENTRY_OPENED — Игрок открыл запись.\nPLAYER_ACTION_KIND_COMMAND_REQUESTED — Игрок попросил выполнить команду.\nPLAYER_ACTION_KIND_COMMAND_DECIDED — По запросу команды принято решение.\nPLAYER_ACTION_KIND_TERMINAL_NAVIGATION_REQUESTED — Игрок попросил перейти на другой терминал.\nPLAYER_ACTION_KIND_TERMINAL_NAVIGATION_DECIDED — По запросу перехода принято решение.\nPLAYER_ACTION_KIND_HACK_STARTED — Игрок начал взлом.\nPLAYER_ACTION_KIND_HACK_GUESS — Игрок сделал попытку взлома.\nPLAYER_ACTION_KIND_HACK_SOLVED — Взлом удался.\nPLAYER_ACTION_KIND_HACK_LOCKED_OUT — Терминал заблокирован после неудачного взлома.\nPLAYER_ACTION_KIND_FACILITY_REQUEST — Игрок запросил действие с устройством объекта.\nPLAYER_ACTION_KIND_FACILITY_REFUSED — Объект отказал игроку в действии.\nPLAYER_ACTION_KIND_OTHER — Другое действие.",
+      "enum": [
+        "PLAYER_ACTION_KIND_CONNECTED",
+        "PLAYER_ACTION_KIND_DISCONNECTED",
+        "PLAYER_ACTION_KIND_ROLE_CHANGED",
+        "PLAYER_ACTION_KIND_NAVIGATED",
+        "PLAYER_ACTION_KIND_ENTRY_OPENED",
+        "PLAYER_ACTION_KIND_COMMAND_REQUESTED",
+        "PLAYER_ACTION_KIND_COMMAND_DECIDED",
+        "PLAYER_ACTION_KIND_TERMINAL_NAVIGATION_REQUESTED",
+        "PLAYER_ACTION_KIND_TERMINAL_NAVIGATION_DECIDED",
+        "PLAYER_ACTION_KIND_HACK_STARTED",
+        "PLAYER_ACTION_KIND_HACK_GUESS",
+        "PLAYER_ACTION_KIND_HACK_SOLVED",
+        "PLAYER_ACTION_KIND_HACK_LOCKED_OUT",
+        "PLAYER_ACTION_KIND_FACILITY_REQUEST",
+        "PLAYER_ACTION_KIND_FACILITY_REFUSED",
+        "PLAYER_ACTION_KIND_OTHER"
+      ]
+    }
+  }
+}

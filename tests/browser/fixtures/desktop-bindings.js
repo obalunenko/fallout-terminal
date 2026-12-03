@@ -70,6 +70,40 @@ function disabledApplicationUpdate() {
   };
 }
 
+// The fake agent access key is deliberately not key-shaped, so the secret
+// leak scan never mistakes the fixture for a real ftk_ key.
+const AGENT_ACCESS_FIXTURE_KEY = 'ftk_FIXTURE-one-time-key';
+const AGENT_ACCESS_ENDPOINT = 'http://127.0.0.1:3691/mcp';
+
+function offAgentAccess() {
+  return {
+    state: 'off',
+    errorCategory: '',
+    address: AGENT_ACCESS_ENDPOINT,
+    keyPresent: false,
+    openConnections: 0,
+    lastClient: '',
+    revision: 0,
+    waitingConfirmations: 0,
+  };
+}
+
+// launchAgentAccess is the access the App restored at launch: off, or,
+// with ?agent-access-restore=<category>, off because a restored «on»
+// preference failed with that category. Only a missing key leaves no key.
+function launchAgentAccess() {
+  const category = new URLSearchParams(globalThis.location?.search ?? '').get('agent-access-restore');
+  if (!category) return offAgentAccess();
+  return {
+    ...offAgentAccess(), state: 'failed', errorCategory: category, keyPresent: category !== 'key_missing', revision: 1,
+  };
+}
+
+function agentAccessCommand(replaced) {
+  const add = `claude mcp add --transport http --scope user fallout-terminal ${AGENT_ACCESS_ENDPOINT} --header "Authorization: Bearer ${AGENT_ACCESS_FIXTURE_KEY}"`;
+  return replaced ? `claude mcp remove --scope user fallout-terminal\n${add}` : add;
+}
+
 const state = globalThis.__desktopFixtureState ??= {
   calls: [],
   listeners: new Map(),
@@ -117,9 +151,15 @@ const state = globalThis.__desktopFixtureState ??= {
   authoringQueue: Promise.resolve(),
   inFlight: new Map(),
   peakInFlight: new Map(),
+  answered: new Map(),
   heldCalls: new Map(),
+  heldResults: new Map(),
   terminalActionNextResults: new Map(),
   terminalActionDeferred: new Map(),
+  agentAccess: launchAgentAccess(),
+  agentAccessNextFailure: '',
+  // The report CheckSession answers; a journey sets it with setSessionCheck.
+  sessionCheck: { ok: false, sessionRevision: 0, authoringRevision: 0, problems: [], notes: [] },
 };
 let playerPassword = 'synthetic-player-share-value';
 let pendingPlayerPassword = null;
@@ -132,9 +172,15 @@ if (!state.authoringMemory || typeof state.authoringMemory !== 'object') {
 if (!(state.authoringQueue instanceof Promise)) state.authoringQueue = Promise.resolve();
 if (!(state.inFlight instanceof Map)) state.inFlight = new Map();
 if (!(state.peakInFlight instanceof Map)) state.peakInFlight = new Map();
+if (!(state.answered instanceof Map)) state.answered = new Map();
 if (!(state.heldCalls instanceof Map)) state.heldCalls = new Map();
+if (!(state.heldResults instanceof Map)) state.heldResults = new Map();
 if (!(state.terminalActionNextResults instanceof Map)) state.terminalActionNextResults = new Map();
 if (!(state.terminalActionDeferred instanceof Map)) state.terminalActionDeferred = new Map();
+if (!state.agentAccess || typeof state.agentAccess !== 'object') state.agentAccess = launchAgentAccess();
+if (!state.sessionCheck || typeof state.sessionCheck !== 'object') {
+  state.sessionCheck = { ok: false, sessionRevision: 0, authoringRevision: 0, problems: [], notes: [] };
+}
 if (!state.applicationUpdate || typeof state.applicationUpdate !== 'object') {
   state.applicationUpdate = disabledApplicationUpdate();
 }
@@ -320,13 +366,19 @@ function authoringSessionResult() {
 // track records one call for journeys and counts it in flight until it
 // settles. A deferred method answers with the result given to
 // resolveTerminalAction; a held method waits for releaseHeldCalls; an
-// injected next result replaces run. run receives a detached copy of args.
+// injected next result replaces run; a method whose results are held runs,
+// counts as answered, then waits for releaseHeldResults before it answers.
+// run receives a detached copy of args.
 function track(method, args, run) {
   state.calls.push({ method, args: structuredClone(args) });
   const count = (state.inFlight.get(method) ?? 0) + 1;
   state.inFlight.set(method, count);
   state.peakInFlight.set(method, Math.max(count, state.peakInFlight.get(method) ?? 0));
-  return answerTracked(method, () => run(structuredClone(args))).finally(() => {
+  return answerTracked(method, () => run(structuredClone(args))).then(async result => {
+    state.answered.set(method, (state.answered.get(method) ?? 0) + 1);
+    await state.heldResults.get(method)?.promise;
+    return result;
+  }).finally(() => {
     state.inFlight.set(method, state.inFlight.get(method) - 1);
   });
 }
@@ -692,9 +744,21 @@ globalThis.__desktopFixture = {
       commandStates: structuredClone(state.authoringSession.terminals[0].commandStates ?? {}),
     };
   },
+  // failNextAgentAccess makes the next agent access command fail with a
+  // native error category; the state becomes failed only when access stays
+  // off because of it.
+  failNextAgentAccess(category) {
+    state.agentAccessNextFailure = category;
+  },
+  agentAccessSnapshot() { return structuredClone(state.agentAccess); },
+  // setSessionCheck sets the native SessionCheckResult CheckSession answers.
+  setSessionCheck(result) { state.sessionCheck = structuredClone(result); },
   emit(name, data) {
 	if (name === 'public-access-status' && data?.preferences && data?.status) {
 	  state.publicAccess = structuredClone(data);
+	}
+	if (name === 'agent-access-status' && data && typeof data === 'object') {
+	  state.agentAccess = structuredClone(data);
 	}
 	if (name === 'application-update-status') retainApplicationUpdate(data);
     for (const callback of state.listeners.get(name) ?? []) callback({ data });
@@ -718,6 +782,9 @@ globalThis.__desktopFixture = {
   // through track, so journeys read one call log and one in-flight count.
   track,
   inFlightCount(method) { return state.inFlight.get(method) ?? 0; },
+  // answeredCount counts the tracked calls of method the server answered,
+  // including those whose results holdResults still keeps from the page.
+  answeredCount(method) { return state.answered.get(method) ?? 0; },
   peakInFlight(method) { return state.peakInFlight.get(method) ?? 0; },
   // holdCalls keeps every later tracked call of method in flight, recorded but
   // unanswered, until releaseHeldCalls lets them run in arrival order.
@@ -731,6 +798,21 @@ globalThis.__desktopFixture = {
     const held = state.heldCalls.get(method);
     if (!held) return;
     state.heldCalls.delete(method);
+    held.release();
+  },
+  // holdResults lets every later tracked call of method run, so the server
+  // applies it, but keeps its result from the page until releaseHeldResults:
+  // an event the server publishes meanwhile reaches the page first.
+  holdResults(method) {
+    if (state.heldResults.has(method)) return;
+    let release;
+    const promise = new Promise(done => { release = done; });
+    state.heldResults.set(method, { promise, release });
+  },
+  releaseHeldResults(method) {
+    const held = state.heldResults.get(method);
+    if (!held) return;
+    state.heldResults.delete(method);
     held.release();
   },
   deferStatus() {
@@ -1038,6 +1120,74 @@ export function StopPublicAccess(request) {
   return Promise.resolve({ ok: true, snapshot: snapshot() });
 }
 
+// DecideAgentConfirmation answers the GM's decision on an Overseer card as
+// App does for a waiting card. The card itself goes when the next
+// agent-confirmations event arrives, which journeys emit.
+export function DecideAgentConfirmation(payload) {
+  const retained = structuredClone(payload ?? {});
+  state.calls.push({ method: 'DecideAgentConfirmation', args: [retained] });
+  return Promise.resolve({ ok: true, outcome: retained.decision === 'confirm' ? 'confirmed' : 'declined' });
+}
+
+// CheckSession answers «ПРОВЕРИТЬ СЕССИЮ» with the report the journey set, as
+// App.CheckSession's native SessionCheckResult.
+export function CheckSession() {
+  return track('CheckSession', [], () => Promise.resolve(structuredClone(state.sessionCheck)));
+}
+
+export function GetAgentAccess() {
+  state.calls.push({ method: 'GetAgentAccess', args: [] });
+  return Promise.resolve(structuredClone(state.agentAccess));
+}
+
+// agentAccessCommand answers one fake agent access command. The connection
+// command is returned only in the result, never retained or evented.
+function agentAccessFixtureCommand(method, payload, apply) {
+  const expectedRevision = Number.isSafeInteger(payload?.expectedRevision) ? payload.expectedRevision : -1;
+  state.calls.push({ method, args: [{ expectedRevision }] });
+  const failure = expectedRevision !== state.agentAccess.revision ? 'conflict' : state.agentAccessNextFailure;
+  state.agentAccessNextFailure = '';
+  if (failure) {
+    if (failure !== 'conflict' && failure !== 'internal') {
+      state.agentAccess = {
+        ...state.agentAccess, state: 'failed', errorCategory: failure, openConnections: 0,
+        revision: state.agentAccess.revision + 1,
+      };
+    }
+    return Promise.resolve({ ok: false, errorCategory: failure, snapshot: structuredClone(state.agentAccess) });
+  }
+  const connectionCommand = apply();
+  state.agentAccess = { ...state.agentAccess, revision: state.agentAccess.revision + 1 };
+  const result = { ok: true, snapshot: structuredClone(state.agentAccess) };
+  if (connectionCommand) result.connectionCommand = connectionCommand;
+  return Promise.resolve(result);
+}
+
+export function EnableAgentAccess(payload) {
+  return agentAccessFixtureCommand('EnableAgentAccess', payload, () => {
+    const firstKey = !state.agentAccess.keyPresent;
+    state.agentAccess = { ...state.agentAccess, state: 'waiting', errorCategory: '', keyPresent: true };
+    return firstKey ? agentAccessCommand(false) : '';
+  });
+}
+
+export function DisableAgentAccess(payload) {
+  return agentAccessFixtureCommand('DisableAgentAccess', payload, () => {
+    state.agentAccess = { ...state.agentAccess, state: 'off', errorCategory: '', openConnections: 0 };
+    return '';
+  });
+}
+
+export function ReplaceAgentAccessKey(payload) {
+  return agentAccessFixtureCommand('ReplaceAgentAccessKey', payload, () => {
+    const running = state.agentAccess.state === 'waiting' || state.agentAccess.state === 'connected';
+    state.agentAccess = {
+      ...state.agentAccess, keyPresent: true, openConnections: 0, state: running ? 'waiting' : state.agentAccess.state,
+    };
+    return agentAccessCommand(true);
+  });
+}
+
 export async function AddCharacter(payload) {
   if (!playerManagementFixtureActive()) return record('AddCharacter', [payload]);
   const retained = structuredClone(payload ?? {});
@@ -1154,8 +1304,9 @@ export function OpenLogLocation() {
 export const ReleaseCharacter = (...args) => record('ReleaseCharacter', args);
 export const RenameLogicalSession = (...args) => record('RenameLogicalSession', args);
 export function ReplaceTerminalGroups(payload) {
-  const retained = structuredClone(payload ?? {});
-  state.calls.push({ method: 'ReplaceTerminalGroups', args: [retained] });
+  return track('ReplaceTerminalGroups', [payload ?? {}], ([retained]) => replaceTerminalGroups(retained));
+}
+function replaceTerminalGroups(retained) {
   if (terminalGroupingFixtureActive()) {
     return fetch('/__fixture/terminal-grouping/replace-groups', {
       method: 'POST',

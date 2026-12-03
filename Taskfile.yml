@@ -321,6 +321,12 @@ tasks:
     cmds:
       - scripts/wails-bindings-check.sh
 
+  agent:conformance:
+    desc: Run the pinned MCP conformance suite against the agent endpoint fixture.
+    cmds:
+      - task: node:check
+      - scripts/agent-conformance.sh
+
   secret-leak:check:
     desc: Self-test the secret-leak detector, then scan active sources and contracts.
     cmds:

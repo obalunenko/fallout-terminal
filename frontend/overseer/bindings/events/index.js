@@ -7,6 +7,16 @@
 import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 
 /**
+ * Name of the custom event "agent-access-status".
+ */
+export const AgentAccessStatus = "agent-access-status";
+
+/**
+ * Name of the custom event "agent-confirmations".
+ */
+export const AgentConfirmations = "agent-confirmations";
+
+/**
  * Name of the custom event "application-update-status".
  */
 export const ApplicationUpdateStatus = "application-update-status";

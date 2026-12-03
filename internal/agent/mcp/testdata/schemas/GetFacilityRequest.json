@@ -1,0 +1,5 @@
+{
+  "type": "object",
+  "description": "Аргументы get_facility: без полей.",
+  "additionalProperties": false
+}

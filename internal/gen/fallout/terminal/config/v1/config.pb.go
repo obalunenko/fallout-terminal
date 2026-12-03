@@ -546,13 +546,16 @@ func (x *ShutdownConfig) GetTimeoutMilliseconds() int64 {
 }
 
 type ApplicationConfig struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	PlayerServer  *PlayerServerConfig    `protobuf:"bytes,2,opt,name=player_server,json=playerServer,proto3" json:"player_server,omitempty"`
-	Coordination  *CoordinationConfig    `protobuf:"bytes,3,opt,name=coordination,proto3" json:"coordination,omitempty"`
-	Browser       *BrowserClientConfig   `protobuf:"bytes,4,opt,name=browser,proto3" json:"browser,omitempty"`
-	Paths         *PathConfig            `protobuf:"bytes,5,opt,name=paths,proto3" json:"paths,omitempty"`
-	Startup       *StartupConfig         `protobuf:"bytes,7,opt,name=startup,proto3" json:"startup,omitempty"`
-	Shutdown      *ShutdownConfig        `protobuf:"bytes,8,opt,name=shutdown,proto3" json:"shutdown,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	PlayerServer *PlayerServerConfig    `protobuf:"bytes,2,opt,name=player_server,json=playerServer,proto3" json:"player_server,omitempty"`
+	Coordination *CoordinationConfig    `protobuf:"bytes,3,opt,name=coordination,proto3" json:"coordination,omitempty"`
+	Browser      *BrowserClientConfig   `protobuf:"bytes,4,opt,name=browser,proto3" json:"browser,omitempty"`
+	Paths        *PathConfig            `protobuf:"bytes,5,opt,name=paths,proto3" json:"paths,omitempty"`
+	Startup      *StartupConfig         `protobuf:"bytes,7,opt,name=startup,proto3" json:"startup,omitempty"`
+	Shutdown     *ShutdownConfig        `protobuf:"bytes,8,opt,name=shutdown,proto3" json:"shutdown,omitempty"`
+	// Local agent endpoint listener; access itself starts only from explicit
+	// Overseer intent and is not serialized here.
+	AgentServer   *AgentServerConfig `protobuf:"bytes,9,opt,name=agent_server,json=agentServer,proto3" json:"agent_server,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -629,11 +632,18 @@ func (x *ApplicationConfig) GetShutdown() *ShutdownConfig {
 	return nil
 }
 
+func (x *ApplicationConfig) GetAgentServer() *AgentServerConfig {
+	if x != nil {
+		return x.AgentServer
+	}
+	return nil
+}
+
 var File_fallout_terminal_config_v1_config_proto protoreflect.FileDescriptor
 
 const file_fallout_terminal_config_v1_config_proto_rawDesc = "" +
 	"\n" +
-	"'fallout/terminal/config/v1/config.proto\x12\x1afallout.terminal.config.v1\"\xbd\x04\n" +
+	"'fallout/terminal/config/v1/config.proto\x12\x1afallout.terminal.config.v1\x1a-fallout/terminal/config/v1/agent_access.proto\"\xbd\x04\n" +
 	"\x13PublicRequestLimits\x12<\n" +
 	"\x1auncompressed_message_bytes\x18\x01 \x01(\rR\x18uncompressedMessageBytes\x12,\n" +
 	"\x12encoded_body_bytes\x18\x02 \x01(\rR\x10encodedBodyBytes\x12<\n" +
@@ -669,14 +679,15 @@ const file_fallout_terminal_config_v1_config_proto_rawDesc = "" +
 	"\x14timeout_milliseconds\x18\x01 \x01(\x03R\x13timeoutMilliseconds\"\x7f\n" +
 	"\x0eShutdownConfig\x12:\n" +
 	"\x19grace_period_milliseconds\x18\x01 \x01(\x03R\x17gracePeriodMilliseconds\x121\n" +
-	"\x14timeout_milliseconds\x18\x02 \x01(\x03R\x13timeoutMilliseconds\"\xf6\x03\n" +
+	"\x14timeout_milliseconds\x18\x02 \x01(\x03R\x13timeoutMilliseconds\"\xc8\x04\n" +
 	"\x11ApplicationConfig\x12S\n" +
 	"\rplayer_server\x18\x02 \x01(\v2..fallout.terminal.config.v1.PlayerServerConfigR\fplayerServer\x12R\n" +
 	"\fcoordination\x18\x03 \x01(\v2..fallout.terminal.config.v1.CoordinationConfigR\fcoordination\x12I\n" +
 	"\abrowser\x18\x04 \x01(\v2/.fallout.terminal.config.v1.BrowserClientConfigR\abrowser\x12<\n" +
 	"\x05paths\x18\x05 \x01(\v2&.fallout.terminal.config.v1.PathConfigR\x05paths\x12C\n" +
 	"\astartup\x18\a \x01(\v2).fallout.terminal.config.v1.StartupConfigR\astartup\x12F\n" +
-	"\bshutdown\x18\b \x01(\v2*.fallout.terminal.config.v1.ShutdownConfigR\bshutdownJ\x04\b\x01\x10\x02J\x04\b\x06\x10\aR\x0etunnel_enabledR\x06tunnelB\\ZZgithub.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/config/v1;configv1b\x06proto3"
+	"\bshutdown\x18\b \x01(\v2*.fallout.terminal.config.v1.ShutdownConfigR\bshutdown\x12P\n" +
+	"\fagent_server\x18\t \x01(\v2-.fallout.terminal.config.v1.AgentServerConfigR\vagentServerJ\x04\b\x01\x10\x02J\x04\b\x06\x10\aR\x0etunnel_enabledR\x06tunnelB\\ZZgithub.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/config/v1;configv1b\x06proto3"
 
 var (
 	file_fallout_terminal_config_v1_config_proto_rawDescOnce sync.Once
@@ -702,20 +713,22 @@ var file_fallout_terminal_config_v1_config_proto_goTypes = []any{
 	(*StartupConfig)(nil),       // 7: fallout.terminal.config.v1.StartupConfig
 	(*ShutdownConfig)(nil),      // 8: fallout.terminal.config.v1.ShutdownConfig
 	(*ApplicationConfig)(nil),   // 9: fallout.terminal.config.v1.ApplicationConfig
+	(*AgentServerConfig)(nil),   // 10: fallout.terminal.config.v1.AgentServerConfig
 }
 var file_fallout_terminal_config_v1_config_proto_depIdxs = []int32{
-	0, // 0: fallout.terminal.config.v1.PlayerServerConfig.request_limits:type_name -> fallout.terminal.config.v1.PublicRequestLimits
-	1, // 1: fallout.terminal.config.v1.ApplicationConfig.player_server:type_name -> fallout.terminal.config.v1.PlayerServerConfig
-	2, // 2: fallout.terminal.config.v1.ApplicationConfig.coordination:type_name -> fallout.terminal.config.v1.CoordinationConfig
-	3, // 3: fallout.terminal.config.v1.ApplicationConfig.browser:type_name -> fallout.terminal.config.v1.BrowserClientConfig
-	4, // 4: fallout.terminal.config.v1.ApplicationConfig.paths:type_name -> fallout.terminal.config.v1.PathConfig
-	7, // 5: fallout.terminal.config.v1.ApplicationConfig.startup:type_name -> fallout.terminal.config.v1.StartupConfig
-	8, // 6: fallout.terminal.config.v1.ApplicationConfig.shutdown:type_name -> fallout.terminal.config.v1.ShutdownConfig
-	7, // [7:7] is the sub-list for method output_type
-	7, // [7:7] is the sub-list for method input_type
-	7, // [7:7] is the sub-list for extension type_name
-	7, // [7:7] is the sub-list for extension extendee
-	0, // [0:7] is the sub-list for field type_name
+	0,  // 0: fallout.terminal.config.v1.PlayerServerConfig.request_limits:type_name -> fallout.terminal.config.v1.PublicRequestLimits
+	1,  // 1: fallout.terminal.config.v1.ApplicationConfig.player_server:type_name -> fallout.terminal.config.v1.PlayerServerConfig
+	2,  // 2: fallout.terminal.config.v1.ApplicationConfig.coordination:type_name -> fallout.terminal.config.v1.CoordinationConfig
+	3,  // 3: fallout.terminal.config.v1.ApplicationConfig.browser:type_name -> fallout.terminal.config.v1.BrowserClientConfig
+	4,  // 4: fallout.terminal.config.v1.ApplicationConfig.paths:type_name -> fallout.terminal.config.v1.PathConfig
+	7,  // 5: fallout.terminal.config.v1.ApplicationConfig.startup:type_name -> fallout.terminal.config.v1.StartupConfig
+	8,  // 6: fallout.terminal.config.v1.ApplicationConfig.shutdown:type_name -> fallout.terminal.config.v1.ShutdownConfig
+	10, // 7: fallout.terminal.config.v1.ApplicationConfig.agent_server:type_name -> fallout.terminal.config.v1.AgentServerConfig
+	8,  // [8:8] is the sub-list for method output_type
+	8,  // [8:8] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_fallout_terminal_config_v1_config_proto_init() }
@@ -723,6 +736,7 @@ func file_fallout_terminal_config_v1_config_proto_init() {
 	if File_fallout_terminal_config_v1_config_proto != nil {
 		return
 	}
+	file_fallout_terminal_config_v1_agent_access_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

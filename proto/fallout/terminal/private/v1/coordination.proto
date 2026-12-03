@@ -143,6 +143,16 @@ enum FacilityChangeRefusalReason {
   FACILITY_CHANGE_REFUSAL_REASON_FAILED = 7;
 }
 
+// Who made an Overseer-side change. Runtime-only; never persisted.
+enum FacilityChangeActor {
+  // Reads as the Overseer, so changes from before feature 043 keep their meaning.
+  FACILITY_CHANGE_ACTOR_UNSPECIFIED = 0;
+  // The Overseer made the change in its own interface.
+  FACILITY_CHANGE_ACTOR_OVERSEER = 1;
+  // The local agent made the change through the agent endpoint.
+  FACILITY_CHANGE_ACTOR_AGENT = 2;
+}
+
 // The Overseer ran an authored transition from the play card.
 message FacilityChangeTransition {
   string transition_id = 1;
@@ -218,6 +228,8 @@ message FacilityChange {
     FacilityChangePlayerCommand player_command = 9;
     FacilityChangePlayerRefusal player_refusal = 10;
   }
+  // Who made the change; UNSPECIFIED reads as the Overseer.
+  FacilityChangeActor actor = 12;
 }
 
 message CoordinationState {

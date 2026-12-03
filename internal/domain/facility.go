@@ -1198,20 +1198,34 @@ const (
 	FacilityChangeRefusalFailed                FacilityChangeRefusalReason = "failed"
 )
 
+// FacilityChangeActor names who made a change: the Overseer in its own
+// interface, or the local agent through the agent endpoint. It is runtime
+// only and never saved.
+type FacilityChangeActor string
+
+const (
+	FacilityChangeActorOverseer FacilityChangeActor = "overseer"
+	FacilityChangeActorAgent    FacilityChangeActor = "agent"
+)
+
 // FacilityChange is one runtime-only entry of a device's recent-changes feed.
 // Exactly one variant is set. Entries carry stable IDs only; the Overseer
 // resolves names from the session.
 type FacilityChange struct {
-	Sequence         uint64                       `json:"sequence"`
-	DeviceID         string                       `json:"deviceId"`
-	OccurredAtUnixMs int64                        `json:"occurredAtUnixMs"`
-	Transition       *FacilityChangeTransition    `json:"transition,omitempty"`
-	Forced           *FacilityChangeForced        `json:"forced,omitempty"`
-	Fault            *FacilityChangeFault         `json:"fault,omitempty"`
-	Reset            *FacilityChangeReset         `json:"reset,omitempty"`
-	SceneReset       *FacilityChangeReset         `json:"sceneReset,omitempty"`
-	PlayerCommand    *FacilityChangePlayerCommand `json:"playerCommand,omitempty"`
-	PlayerRefusal    *FacilityChangePlayerRefusal `json:"playerRefusal,omitempty"`
+	Sequence         uint64 `json:"sequence"`
+	DeviceID         string `json:"deviceId"`
+	OccurredAtUnixMs int64  `json:"occurredAtUnixMs"`
+	// Actor names who made an Overseer-side change: a card transition, a
+	// forced state, a fault switch, or a device or scene reset. Player
+	// entries leave it empty.
+	Actor         FacilityChangeActor          `json:"actor,omitempty"`
+	Transition    *FacilityChangeTransition    `json:"transition,omitempty"`
+	Forced        *FacilityChangeForced        `json:"forced,omitempty"`
+	Fault         *FacilityChangeFault         `json:"fault,omitempty"`
+	Reset         *FacilityChangeReset         `json:"reset,omitempty"`
+	SceneReset    *FacilityChangeReset         `json:"sceneReset,omitempty"`
+	PlayerCommand *FacilityChangePlayerCommand `json:"playerCommand,omitempty"`
+	PlayerRefusal *FacilityChangePlayerRefusal `json:"playerRefusal,omitempty"`
 }
 
 // FacilityChangeTransition records an authored transition the Overseer ran

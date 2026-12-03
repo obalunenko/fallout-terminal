@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	controlservice "github.com/obalunenko/Fallout-Terminal/v2/internal/control"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/domain"
@@ -200,8 +202,26 @@ type fakeApprovalTarget struct {
 	mu        sync.Mutex
 	succeed   bool
 	decisions []recordedApprovalDecision
+	agent     []AgentConfirmationDecisionPayload
 	entered   chan<- struct{}
 	release   <-chan struct{}
+}
+
+func (target *fakeApprovalTarget) DecideAgentConfirmation(payload AgentConfirmationDecisionPayload) AgentConfirmationDecisionResult {
+	target.mu.Lock()
+	target.agent = append(target.agent, payload)
+	succeed := target.succeed
+	target.mu.Unlock()
+	if !succeed {
+		return AgentConfirmationDecisionResult{Outcome: "withdrawn"}
+	}
+	return AgentConfirmationDecisionResult{OK: true, Outcome: "confirmed"}
+}
+
+func (target *fakeApprovalTarget) agentDecisions() []AgentConfirmationDecisionPayload {
+	target.mu.Lock()
+	defer target.mu.Unlock()
+	return slices.Clone(target.agent)
 }
 
 func (target *fakeApprovalTarget) ResolveCommandExecution(payload CommandExecutionDecisionPayload) ResolveCommandExecutionResult {
@@ -1004,4 +1024,189 @@ func TestApprovalNotificationAmbiguousPendingStateFailsClosed(t *testing.T) {
 		ID: option.ID, CategoryID: option.CategoryID, ActionIdentifier: approvalNotificationApproveID,
 	}})
 	require.Empty(t, target.snapshot())
+}
+
+// agentConfirmationCard is one Overseer card of the agent-confirmations
+// event.
+func agentConfirmationCard(id string, effects ...string) AgentConfirmationCard {
+	return AgentConfirmationCard{
+		ConfirmationID: id,
+		Description: AgentConfirmationDescription{
+			Title: "Claude просит подтвердить", Effects: effects, ExpiresAt: "2026-11-30T21:42:00Z",
+		},
+		CreatedUnixMs: 1796074320000,
+	}
+}
+
+// TestAgentConfirmationNotificationsFollowTheCards covers
+// contracts/desktop-bridge.md § New named events: one system notification
+// per Overseer card, with the agent-confirmation ID, the card's text, and the
+// approval actions, removed when its card ends.
+func TestAgentConfirmationNotificationsFollowTheCards(t *testing.T) {
+	t.Parallel()
+	fake := &fakeApprovalNativeNotifier{}
+	service := startReadyApprovalNotifications(t, fake)
+	first := agentConfirmationCard("c_first", "Одобрить запрос «Открыть гермодверь»", "Гермодверь Убежища 76: Заперта → Открыта")
+	second := agentConfirmationCard("c_second", "Перевести устройство «Турель Т-3» в состояние «Тревога»")
+
+	service.observeAgentConfirmations(AgentConfirmationsEvent{Cards: []AgentConfirmationCard{first}, Revision: 1})
+	service.observeAgentConfirmations(AgentConfirmationsEvent{Cards: []AgentConfirmationCard{first, second}, Revision: 2})
+	require.Eventually(t, func() bool { return len(fake.snapshot().notifications) == 2 }, time.Second, time.Millisecond)
+
+	snapshot := fake.snapshot()
+	firstID := "fallout-terminal.agent-confirmation:" + approvalNotificationTestLaunchID + ":c_first"
+	secondID := "fallout-terminal.agent-confirmation:" + approvalNotificationTestLaunchID + ":c_second"
+	sent := make(map[string]wailsnotifications.NotificationOptions)
+	for _, notification := range snapshot.notifications {
+		sent[notification.ID] = notification
+	}
+	require.Equal(t, wailsnotifications.NotificationOptions{
+		ID:         firstID,
+		Title:      "Claude просит подтвердить",
+		Body:       "Одобрить запрос «Открыть гермодверь»\nГермодверь Убежища 76: Заперта → Открыта",
+		CategoryID: approvalNotificationCategoryID, InterruptionLevel: wailsnotifications.InterruptionLevelActive,
+	}, sent[firstID])
+	require.Equal(t, "Перевести устройство «Турель Т-3» в состояние «Тревога»", sent[secondID].Body)
+	require.Equal(t, approvalNotificationCategory(), snapshot.categories[0], "the cards use the approval actions")
+	require.Len(t, snapshot.categories, 1)
+
+	service.observeAgentConfirmations(AgentConfirmationsEvent{Cards: []AgentConfirmationCard{second}, Revision: 3})
+	require.Eventually(t, func() bool {
+		snapshot := fake.snapshot()
+		return len(snapshot.pendingRemovals) == 1 && len(snapshot.deliveredRemovals) == 1
+	}, time.Second, time.Millisecond)
+	require.Equal(t, []string{firstID}, fake.snapshot().pendingRemovals, "only the ended card's notification goes")
+	require.Len(t, fake.snapshot().notifications, 2, "a card still waiting is not sent again")
+
+	service.observeAgentConfirmations(AgentConfirmationsEvent{Revision: 4})
+	require.Eventually(t, func() bool { return len(fake.snapshot().pendingRemovals) == 2 }, time.Second, time.Millisecond)
+}
+
+func TestAgentConfirmationNotificationBodyIsCappedAt512Runes(t *testing.T) {
+	t.Parallel()
+	fake := &fakeApprovalNativeNotifier{}
+	service := startReadyApprovalNotifications(t, fake)
+
+	service.observeAgentConfirmations(AgentConfirmationsEvent{Cards: []AgentConfirmationCard{
+		agentConfirmationCard("c_long", "Применить шаг «Медотсек»", strings.Repeat("Эффект ", 200)),
+	}, Revision: 1})
+
+	require.Eventually(t, func() bool { return len(fake.snapshot().notifications) == 1 }, time.Second, time.Millisecond)
+	body := fake.snapshot().notifications[0].Body
+	require.Equal(t, approvalNotificationBodyLimit, utf8.RuneCountInString(body))
+	require.True(t, strings.HasPrefix(body, "Применить шаг «Медотсек»\nЭффект "))
+}
+
+// TestAgentConfirmationNotificationActionsDecideTheCard covers APPROVE and
+// REJECT mapped to DecideAgentConfirmation, for the card the notification
+// shows and nothing a response carries.
+func TestAgentConfirmationNotificationActionsDecideTheCard(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		action, decision string
+	}{
+		{action: approvalNotificationApproveID, decision: "confirm"},
+		{action: approvalNotificationRejectID, decision: "decline"},
+	} {
+		t.Run(test.decision, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeApprovalNativeNotifier{}
+			target := &fakeApprovalTarget{succeed: true}
+			service := startReadyApprovalNotifications(t, fake)
+			service.bind(target)
+			service.observeAgentConfirmations(AgentConfirmationsEvent{Cards: []AgentConfirmationCard{
+				agentConfirmationCard("c_door", "Одобрить запрос «Открыть гермодверь»"),
+			}, Revision: 1})
+			require.Eventually(t, func() bool { return len(fake.snapshot().notifications) == 1 }, time.Second, time.Millisecond)
+			option := fake.snapshot().notifications[0]
+
+			fake.respond(wailsnotifications.NotificationResult{Response: wailsnotifications.NotificationResponse{
+				ID: option.ID, CategoryID: option.CategoryID, ActionIdentifier: test.action,
+				UserInfo: map[string]any{"confirmationId": "attacker-controlled"},
+			}})
+			fake.respond(wailsnotifications.NotificationResult{Response: wailsnotifications.NotificationResponse{
+				ID: option.ID, CategoryID: option.CategoryID, ActionIdentifier: test.action,
+			}})
+
+			require.Equal(t, []AgentConfirmationDecisionPayload{{ConfirmationID: "c_door", Decision: test.decision}},
+				target.agentDecisions(), "one decision for the shown card")
+			require.Empty(t, target.snapshot(), "a card never resolves a player request")
+			require.Eventually(t, func() bool { return len(fake.snapshot().pendingRemovals) == 1 }, time.Second, time.Millisecond)
+		})
+	}
+}
+
+func TestAgentConfirmationNotificationIgnoresUnknownAndForeignResponses(t *testing.T) {
+	t.Parallel()
+	fake := &fakeApprovalNativeNotifier{}
+	target := &fakeApprovalTarget{succeed: true}
+	service := startReadyApprovalNotifications(t, fake)
+	service.bind(target)
+	service.observeAgentConfirmations(AgentConfirmationsEvent{Cards: []AgentConfirmationCard{
+		agentConfirmationCard("c_door", "Одобрить запрос «Открыть гермодверь»"),
+	}, Revision: 1})
+	require.Eventually(t, func() bool { return len(fake.snapshot().notifications) == 1 }, time.Second, time.Millisecond)
+	option := fake.snapshot().notifications[0]
+
+	for _, response := range []wailsnotifications.NotificationResponse{
+		{ID: "fallout-terminal.agent-confirmation:" + approvalNotificationTestLaunchID + ":c_other", CategoryID: option.CategoryID, ActionIdentifier: approvalNotificationApproveID},
+		{ID: "fallout-terminal.agent-confirmation:old-launch:c_door", CategoryID: option.CategoryID, ActionIdentifier: approvalNotificationApproveID},
+		{ID: option.ID, CategoryID: "other", ActionIdentifier: approvalNotificationApproveID},
+		{ID: option.ID, CategoryID: option.CategoryID, ActionIdentifier: "DEFAULT"},
+	} {
+		fake.respond(wailsnotifications.NotificationResult{Response: response})
+	}
+
+	require.Empty(t, target.agentDecisions())
+}
+
+func TestAgentConfirmationNotificationsLiveBesidePlayerRequests(t *testing.T) {
+	t.Parallel()
+	fake := &fakeApprovalNativeNotifier{}
+	target := &fakeApprovalTarget{succeed: true}
+	service := startReadyApprovalNotifications(t, fake)
+	service.bind(target)
+
+	service.observeCoordinationState(commandApprovalState(1, "request-door", domain.CommandApprovalModeOrdinary))
+	service.observeAgentConfirmations(AgentConfirmationsEvent{Cards: []AgentConfirmationCard{
+		agentConfirmationCard("c_turret", "Перевести устройство «Турель Т-3» в состояние «Тревога»"),
+	}, Revision: 1})
+	require.Eventually(t, func() bool { return len(fake.snapshot().notifications) == 2 }, time.Second, time.Millisecond)
+
+	service.observeAgentConfirmations(AgentConfirmationsEvent{Revision: 2})
+	require.Eventually(t, func() bool { return len(fake.snapshot().pendingRemovals) == 1 }, time.Second, time.Millisecond)
+	commandIndex := slices.IndexFunc(fake.snapshot().notifications, func(notification wailsnotifications.NotificationOptions) bool {
+		return strings.HasPrefix(notification.ID, approvalNotificationIDPrefix)
+	})
+	require.GreaterOrEqual(t, commandIndex, 0)
+	command := fake.snapshot().notifications[commandIndex]
+	fake.respond(wailsnotifications.NotificationResult{Response: wailsnotifications.NotificationResponse{
+		ID: command.ID, CategoryID: command.CategoryID, ActionIdentifier: approvalNotificationApproveID,
+	}})
+	require.Equal(t, []recordedApprovalDecision{{
+		kind: approvalRequestCommandExecution, requestID: "request-door", decision: "approve",
+	}}, target.snapshot(), "the player request's notification still works")
+}
+
+func TestAgentConfirmationNotificationsWaitForAuthorizationAndEndAtShutdown(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	fake := &fakeApprovalNativeNotifier{checkAuthorized: true, checkEntered: entered, checkRelease: release}
+	service := newApprovalNotificationService(t.Context(), fake)
+	service.launchID, service.launchIDErr = approvalNotificationTestLaunchID, nil
+	require.NoError(t, service.ServiceStartup(t.Context(), application.ServiceOptions{}))
+	<-entered
+
+	service.observeAgentConfirmations(AgentConfirmationsEvent{Cards: []AgentConfirmationCard{
+		agentConfirmationCard("c_wait", "Начать трансляцию"),
+	}, Revision: 1})
+	require.Empty(t, fake.snapshot().notifications, "nothing is sent before authorization")
+	close(release)
+	require.Eventually(t, func() bool { return len(fake.snapshot().notifications) == 1 }, time.Second, time.Millisecond)
+
+	require.NoError(t, service.ServiceShutdown())
+	require.Eventually(t, func() bool {
+		return slices.Contains(fake.snapshot().pendingRemovals, fake.snapshot().notifications[0].ID)
+	}, time.Second, time.Millisecond, "shutdown removes the card notifications")
 }
