@@ -382,7 +382,7 @@ func (sink agentLogSink) Log(_ context.Context, event string, fields map[string]
 	}
 	entry := sink.log.WithFields(logger.Fields(fields)).WithField("event", event)
 	switch event {
-	case "agent.auth.refused", recordAgentAccessListenFailed:
+	case "agent.auth.refused", "agent.busy", recordAgentAccessListenFailed:
 		entry.Warn("agent event")
 	default:
 		entry.Info("agent event")

@@ -1268,6 +1268,55 @@ message PerformLiveActionRequest {
     // Переименовать игрока без персонажа.
     RenameLogicalSession rename_logical_session = 18;
   }
+  // Следующие действия того же запроса ведущего, по порядку, не больше 7.
+  // Все действия описывает одно подтверждение, и одно «Подтвердить»
+  // применяет их по очереди. Изменение, от которого зависит любое из них,
+  // пока подтверждение ждёт, отзывает его целиком. Действие, которое
+  // предыдущие сделали невозможным, останавливает остальные.
+  repeated LiveAction then = 19;
+}
+
+// Одно действие из then: те же действия, что и у perform_live_action.
+message LiveAction {
+  // Ровно одно действие.
+  oneof action {
+    // Начать трансляцию.
+    StartBroadcast start_broadcast = 1;
+    // Закончить трансляцию.
+    StopBroadcast stop_broadcast = 2;
+    // Показать игрокам терминал.
+    ActivateTerminal activate_terminal = 3;
+    // Убрать терминал с экранов игроков.
+    ClearTerminal clear_terminal = 4;
+    // Решить запрос игрока.
+    DecidePlayerRequest decide_player_request = 5;
+    // Выполнить переход устройства.
+    RunDeviceTransition run_device_transition = 6;
+    // Принудительно перевести устройство в состояние.
+    ForceDeviceState force_device_state = 7;
+    // Включить или выключить неисправность.
+    SetFaultActive set_fault_active = 8;
+    // Вернуть устройство в начальное состояние.
+    ResetDevice reset_device = 9;
+    // Вернуть весь объект в начальное состояние.
+    ResetScene reset_scene = 10;
+    // Сбросить выполненную команду.
+    ResetCommandState reset_command_state = 11;
+    // Снять блокировку после неудачного взлома.
+    ResetFailedHack reset_failed_hack = 12;
+    // Засчитать текущий взлом как успешный.
+    ForceHackSuccess force_hack_success = 13;
+    // Передать управление терминалом игроку.
+    SetController set_controller = 14;
+    // Назначить персонажа игроку.
+    AssignCharacter assign_character = 15;
+    // Освободить персонажа игрока.
+    ReleaseCharacter release_character = 16;
+    // Перенести персонажа к другому игроку.
+    MoveCharacter move_character = 17;
+    // Переименовать игрока без персонажа.
+    RenameLogicalSession rename_logical_session = 18;
+  }
 }
 
 // Результат perform_live_action.
@@ -1280,6 +1329,9 @@ message LiveActionResult {
   fallout.terminal.private.v1.FacilityOperationResult facility_result = 3;
   // Игровая ситуация после вызова.
   GameSituation situation = 4;
+  // Сколько действий запроса применено, по порядку, когда в нём есть then;
+  // иначе 0.
+  uint32 applied_actions = 5;
 }
 
 // ─── Characters ──────────────────────────────────────────────────────────

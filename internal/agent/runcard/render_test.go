@@ -258,7 +258,59 @@ func TestRenderMarksExactlyTheUnrecoverableBlocksAsDeadEnds(t *testing.T) {
 	}
 	assert.NotContains(t, string(Render(goldenInputs(t)["demo"])), "тупик", "the demo has no dead end")
 	assert.Contains(t, string(Render(goldenInputs(t)["unrecoverable"])),
-		"- «Блокировка ретранслятора» (`relay-lockdown`): блокирует выполнение команд; восстановление: нет — тупик")
+		"- «Блокировка ретранслятора» (`relay-lockdown`): блокирует выполнение команд на терминале «Терминал ретранслятора — станция АТЛАС-76»; восстановление: нет — тупик")
+}
+
+// T217 (FR-043): a device fault's line names the terminals the coordinator
+// applies its blocks to, those whose content refers to the device, a command
+// that runs a recovery program on it included, and says so when none does.
+func TestRenderNamesTheTerminalsADeviceFaultBlocks(t *testing.T) {
+	program := "pump-recovery"
+	twoStates := []domain.FacilityDeviceState{{ID: "off", Name: "Выключен"}, {ID: "on", Name: "Работает"}}
+	blocks := func(capability domain.FacilityCapability) []domain.DiagnosticEffect {
+		return []domain.DiagnosticEffect{{CapabilityBlock: &domain.CapabilityBlockEffect{Capability: capability}}}
+	}
+	session := domain.Session{
+		Terminals: []domain.Terminal{
+			{ID: "t-pumps", Name: "Насосная", Root: domain.ContentNode{
+				ID: "root", Type: domain.NodeFolder, Name: "root", Children: []domain.ContentNode{{
+					ID: "cmd-restart", Type: domain.NodeCommand, Name: "Перезапуск",
+					StateChange: &domain.StateChangeConfig{
+						CompletedName:  "Перезапущено",
+						FacilityAction: &domain.FacilityActionConfig{RecoveryProgramID: &program},
+					},
+				}},
+			}},
+			{ID: "t-store", Name: "Склад", Root: domain.ContentNode{ID: "root", Type: domain.NodeFolder, Name: "root"}},
+		},
+		Facility: &domain.Facility{
+			Devices: []domain.FacilityDevice{
+				{
+					ID: "pump", Name: "Насос", InitialStateID: "off", CurrentStateID: "off", States: twoStates,
+					Transitions: []domain.FacilityDeviceTransition{{ID: "start", Name: "Пуск", SourceStateID: "off", DestinationStateID: "on"}},
+				},
+				{ID: "valve", Name: "Клапан", InitialStateID: "off", CurrentStateID: "off", States: twoStates},
+			},
+			RecoveryPrograms: []domain.RecoveryProgram{{
+				ID: program, Name: "НАСОС", Transitions: []domain.FacilityTransitionRequest{{DeviceID: "pump", TransitionID: "start"}},
+			}},
+			Conditions: []domain.DiagnosticCondition{
+				{
+					ID: "pump-dry", Name: "Сухой ход", Device: &domain.DiagnosticDeviceScope{DeviceID: "pump"},
+					Effects: blocks(domain.FacilityCapabilityExecuteCommand),
+				},
+				{
+					ID: "valve-stuck", Name: "Заклинило", Device: &domain.DiagnosticDeviceScope{DeviceID: "valve"},
+					Effects: blocks(domain.FacilityCapabilityExecuteCommand),
+				},
+			},
+		},
+	}
+
+	card := string(Render(Input{Session: session}))
+
+	assert.Contains(t, card, "- «Сухой ход» (`pump-dry`): блокирует выполнение команд на терминале «Насосная» (его меню связано с устройством «Насос»);")
+	assert.Contains(t, card, "- «Заклинило» (`valve-stuck`): блокирует выполнение команд ни на одном терминале: ни одно меню не связано с устройством «Клапан»;")
 }
 
 func TestRenderKeepsTheHeaderAndNotesVerbatimAndInOrder(t *testing.T) {

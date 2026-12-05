@@ -271,7 +271,7 @@ func TestGeneratedProtobufIdentityChangesOnlyGoPackageForV2(t *testing.T) {
 			"browser descriptor %s diverged from the Go descriptor", contract.browserFile)
 	}
 
-	const stableDescriptorShape = "45023ff50125341975161253f4312427b3ce7b3ef331444752ed2f5a2524617f"
+	const stableDescriptorShape = "00729fec8c106a616f1808d7c783e9ae1004b8abd6c9fe0bbe8f65c003c15d64"
 	require.Equal(t, stableDescriptorShape, hex.EncodeToString(descriptorHash.Sum(nil)),
 		"protobuf packages, fields, services, or RPC directions changed")
 	sort.Strings(wantBrowserFiles)
@@ -594,7 +594,7 @@ func TestWailsMigrationRuntimeStatusContractIsFrozen(t *testing.T) {
 	root := assetRepositoryRoot(t)
 	wantDigests := map[string]string{
 		"proto/fallout/terminal/private/v1/runtime.proto": "d3d6bf4bee7f9baf796bb9469ab1db947d4cc097a4c56d99ab0294e1ecad01d3",
-		"proto/schema-revision.txt":                       "6736597a6ebf1eb126103c2e73914eba5a6999d9c2386840a35f0837f619199d",
+		"proto/schema-revision.txt":                       "10ebbb35120734a7473c9144244ac0f74382f2a8d59397f65d65b195597648dd",
 		"proto/compatibility-baseline.binpb":              "19fbe68d7ced356cd90342b6b3ba6a44e230b2eb1adf06cbf701c017d7555922",
 	}
 	for relative, want := range wantDigests {

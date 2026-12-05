@@ -368,13 +368,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
 	// Checks 1–4 run before the body is read, so a stranger learns nothing
-	// beyond the refusal.
+	// beyond the refusal. Checks 1–3 run before the method check too, so a
+	// web page's GET or CORS preflight, with or without Origin, is refused
+	// and logged like its POST.
 	if r.Host != h.cfg.Address {
 		h.refuse(w, r, http.StatusMisdirectedRequest, categoryHost, "Misdirected request")
 		return
@@ -389,8 +386,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.refuse(w, r, http.StatusUnauthorized, categoryKey, "Unauthorized")
 		return
 	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
 	if h.inFlight.Add(1) > int64(h.cfg.MaxInFlight) {
 		h.inFlight.Add(-1)
+		h.refuseCall(r.Context(), r.Header, message{}, agent.CallBusy)
 		h.refuse(w, r, http.StatusServiceUnavailable, categoryInFlight, "Server busy")
 		return
 	}
@@ -399,25 +402,38 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	body, rpcErr := h.readBody(w, r)
 	if rpcErr != nil {
+		switch rpcErr.status {
+		case http.StatusRequestEntityTooLarge:
+			h.refuseCall(r.Context(), r.Header, message{}, agent.CallRequestTooLarge)
+		case http.StatusUnsupportedMediaType:
+			h.refuseCall(r.Context(), r.Header, message{}, agent.CallInvalidRequest)
+		default:
+			// The body could not be read, as when the client drops the
+			// connection while sending it: the endpoint refused nothing.
+		}
 		writeResponse(w, rpcErr.status, response{JSONRPC: "2.0", Error: rpcErr})
 		return
 	}
+	msg := parseMessage(body)
 	if !acceptsJSONAndSSE(r.Header.Values("Accept")) {
+		h.refuseCall(r.Context(), r.Header, msg, agent.CallInvalidRequest)
 		writeResponse(w, http.StatusNotAcceptable, response{JSONRPC: "2.0", Error: newRPCError(http.StatusNotAcceptable, codeInvalidRequest, "Not acceptable")})
 		return
 	}
-	msg := parseMessage(body)
 	if version := r.Header.Get(headerProtocolVersion); version != ProtocolVersion {
 		err := newRPCError(http.StatusBadRequest, codeUnsupportedVersion, "Unsupported protocol version")
 		err.Data = map[string]any{"supported": []string{ProtocolVersion}, "requested": version}
+		h.refuseCall(r.Context(), r.Header, msg, agent.CallInvalidRequest)
 		writeResponse(w, err.status, response{JSONRPC: "2.0", ID: msg.id, Error: err})
 		return
 	}
 	if err := msg.checkHeaders(r.Header); err != nil {
+		h.refuseCall(r.Context(), r.Header, msg, agent.CallInvalidRequest)
 		writeResponse(w, err.status, response{JSONRPC: "2.0", ID: msg.id, Error: err})
 		return
 	}
 	if err := msg.validate(); err != nil {
+		h.refuseCall(r.Context(), r.Header, msg, agent.CallInvalidRequest)
 		writeResponse(w, err.status, response{JSONRPC: "2.0", ID: msg.id, Error: err})
 		return
 	}
@@ -429,6 +445,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	req, err := h.admit(r.Context(), msg, generation)
 	if err != nil {
+		h.refuseCall(r.Context(), r.Header, msg, agent.CallInvalidParams)
 		writeResponse(w, err.status, response{JSONRPC: "2.0", ID: msg.id, Error: err})
 		return
 	}
@@ -456,6 +473,38 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, status int, category, message string) {
 	h.logRefusal(r.Context(), category)
 	writeResponse(w, status, response{JSONRPC: "2.0", Error: newRPCError(status, codeInvalidRequest, message)})
+}
+
+// refuseCall records a tools/call that an authenticated client sent and the
+// endpoint refused before dispatch (SC-008). The called tool is the body's
+// when the body names it, and Mcp-Name's otherwise, as before the body is
+// read. The agent service records only state-changing tools.
+func (h *Handler) refuseCall(ctx context.Context, header http.Header, msg message, failure agent.CallFailure) {
+	tool, ok := msg.calledTool()
+	if !ok {
+		tool, ok = headerTool(header)
+	}
+	if ok {
+		h.service.RefuseCall(ctx, tool, failure)
+	}
+}
+
+// calledTool is the tool a tools/call body names.
+func (m message) calledTool() (string, bool) {
+	if !m.methodOK || m.method != "tools/call" {
+		return "", false
+	}
+	return m.stringField(nameParams["tools/call"])
+}
+
+// headerTool is the tool the routing headers of a tools/call name.
+func headerTool(header http.Header) (string, bool) {
+	methods, names := header.Values(headerMethod), header.Values(headerName)
+	if len(methods) != 1 || methods[0] != "tools/call" || len(names) != 1 {
+		return "", false
+	}
+	name, err := decodeHeaderValue(names[0])
+	return name, err == nil
 }
 
 // readBody runs check 5: the content type, then the body size. A body over

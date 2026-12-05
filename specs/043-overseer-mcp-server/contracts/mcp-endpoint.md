@@ -8,13 +8,13 @@
 |---|---|
 | Address | `127.0.0.1:3691` (`ApplicationConfig.agent_server.address`); loopback only, validated at startup |
 | Path | `/mcp`. Any other path returns 404 with no body. |
-| Methods | `POST` is the only method. `GET` and `DELETE` return 405, as legacy compatibility requires. |
+| Methods | `POST` is the only method. `GET` and `DELETE` return 405, as legacy compatibility requires. Admission checks 1–3 run before the method check, so a web page's `GET` or CORS preflight is refused and logged like its `POST`: with 403 when it carries `Origin`, and with 401 when it carries neither `Origin` nor the key. A `GET` or `DELETE` with the key returns 405. |
 | Protocol | MCP `2026-07-28`, stateless Streamable HTTP. No `Mcp-Session-Id` is minted or echoed. |
 | Lifetime | Started after `App.Start` readies the Overseer, when the preference is on and the key is readable: the startup restore runs on its own goroutine outside the lifecycle lock, so a secure-store prompt holds neither the Overseer nor quitting. Stopped by «Выключить», key replacement (it restarts with the new hash), and `App.Shutdown`. Shutdown runs first in `shutdownLocked` and has a 2 s budget, which holds even while «Включить», «Новый ключ», or the startup restore waits on the secure store's prompt: shutdown does not wait for that command, which then starts no listener. |
 
 ## Request admission
 
-Checks run in this order, and the first failure ends the request. Refusal bodies are generic, so the key and its presence are never revealed.
+Checks run in this order, and the first failure ends the request. Checks 1–3 apply to every method, and the `POST`-only method check follows them (§ Listener). Refusal bodies are generic, so the key and its presence are never revealed.
 
 | # | Check | Failure |
 |---|---|---|
@@ -28,7 +28,7 @@ Checks run in this order, and the first failure ends the request. Refusal bodies
 | 8 | `Mcp-Method`, and `Mcp-Name` for `tools/call`, `resources/read`, and `tasks/*`, match the body and `_meta` | 400 with `-32020` |
 | 9 | the JSON-RPC 2.0 request is valid | 400 with `-32700` or `-32600` |
 
-Refusals at checks 1–4 are logged once per category per minute as `agent.auth.refused` with a safe category (FR-056).
+Refusals at checks 1–4 are logged once per category per minute as `agent.auth.refused` with a safe category (FR-056). A `tools/call` of a state-changing tool refused at checks 5–9, or for its `_meta` or params, also writes `agent.request` and `agent.outcome`; one refused at check 4 is counted per tool and minute as `agent.busy` (§ Logging).
 
 ## Methods
 
@@ -119,6 +119,7 @@ They are read from `params._meta["io.modelcontextprotocol/clientCapabilities"]` 
 | `agent.auth.refused` | `source` (`claude`), `category`: `host`, `origin`, `key`, `in_flight`, or `stream_limit` |
 | `agent.request` | `source` (`claude`), `correlation_id`, `tool`, `action`, `target_ids` (log-safe IDs), `revisions_before` |
 | `agent.confirmation` | `source` (`claude`), `correlation_id`, `path` (`dialog_task`, `overseer_card`, or `dialog_mrtr`), `outcome` |
-| `agent.outcome` | `source` (`claude`), `correlation_id`, `outcome`, `failure`, `revisions_after` |
+| `agent.outcome` | `source` (`claude`), `correlation_id`, `outcome` (`applied`, `not_applied`, or `partially_applied`), `applied_actions` (only with `partially_applied`), `failure`, `revisions_after` |
+| `agent.busy` | `source` (`claude`), `tool`, `count`, `minute`: the calls of a state-changing tool refused at check 4 in that minute |
 
-A state-changing call whose request ended before it applied anything writes `agent.outcome` (`not_applied`) with `failure` `cancelled` (FR-007). A refused confirmation retry also writes `agent.request` (action `confirmation_retry`) and `agent.outcome` (`not_applied`) under a new `correlation_id`, with `failure` `request_state_invalid`, `request_state_expired`, `request_state_mismatched`, `unknown_confirmation`, or `invalid_answer`; the client gets the same `-32602` answer for each. Reads are counted per tool and minute as `agent.reads` with a `count`. They are never logged one by one. No record contains display names, authored text, paths, the key, or `requestState`. A failing sink leaves every outcome unchanged (Principle VIII).
+A state-changing call whose request ended before it applied anything writes `agent.outcome` (`not_applied`) with `failure` `cancelled` (FR-007). A `perform_live_action` batch that stopped after some of its actions applied writes `partially_applied`, with `applied_actions` counting them and a `failure`: the code of the action that stopped it, or `rejected` when that action no longer made the confirmed change or a stop or the end of its request reached it. Such a batch whose request ended answers with its result instead of ending `cancelled`, because its applied changes stay (SC-008). A refused confirmation retry also writes `agent.request` (action `confirmation_retry`) and `agent.outcome` (`not_applied`) under a new `correlation_id`, with `failure` `request_state_invalid`, `request_state_expired`, `request_state_mismatched`, `unknown_confirmation`, or `invalid_answer`; the client gets the same `-32602` answer for each. A `tools/call` of a state-changing tool that the endpoint refuses before it reaches the tool, after the key is verified, writes `agent.request` (no action) and `agent.outcome` (`not_applied`) under a new `correlation_id`, with `failure` `request_too_large` (check 5's size), `invalid_request` (the media type and checks 6–9), or `invalid_params` (`_meta` or params). A body the client stops sending, as when it cancels a call while uploading it, is answered 400 and logged as no refusal: the endpoint refused nothing. Such a call changed nothing, so one reading gives its revisions before and after. A call refused at check 4 comes when the endpoint is saturated, so it is counted per tool and minute as `agent.busy` instead (plan.md § Complexity Tracking). The tool is the body's, or `Mcp-Name`'s before the body is read. A refused read writes neither, because reads are aggregated. Reads are counted per tool and minute as `agent.reads` with a `count`. They are never logged one by one. No record contains display names, authored text, paths, the key, or `requestState`. A failing sink leaves every outcome unchanged (Principle VIII).

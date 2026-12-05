@@ -31,7 +31,7 @@ A run card is a GM-only Markdown document. Rendering is deterministic, so the sa
 - Состояния: <state list>, начальное — <initial>
 - Переходы: <name>: <from> → <to>; условия: <preconditions>; запускают: <commands, programs>
 ### Неисправности
-- <condition name> (`<id>`): блокирует <capabilities>; восстановление: <paths or «нет — тупик»>
+- <condition name> (`<id>`): блокирует <capabilities> <where: «на терминале «<terminal>»» for a terminal-scoped fault; for a device-scoped one, the terminals the coordinator applies its blocks to, those whose content refers to the device (a visibility or availability condition, a name or text variant, or a command whose transitions or recovery program change it): «на терминале «<terminal>» (его меню связано с устройством «<device>»)», «на терминалах «<terminal>», «<terminal>» (их меню связано с устройством «<device>»)», or «ни на одном терминале: ни одно меню не связано с устройством «<device>»»>; восстановление: <paths or «нет — тупик»>
 
 ## Запасной вариант без приложения или сети
 - Зачитать записи вслух по этой карточке; решения мастера применять вручную по разделу «Команды».

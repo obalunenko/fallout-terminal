@@ -1545,6 +1545,39 @@ func (recorder *agentCardRecorder) shown() []agent.Card {
 // newAgentCardFixture is the demo fixture with a running broadcast, a
 // controller on «Терминал смотрителя — Убежище 76», and an agent service
 // whose confirmations for clients without dialogs go to Overseer cards.
+// T206 (contracts/agent-tools.md § Order of a confirmed call, step 1;
+// FR-017): during a broadcast, deleting the terminal players see is refused
+// at once with the Overseer's reason, so the GM is never asked to confirm a
+// step App would refuse.
+func TestAgentDeletingTheActiveTerminalIsRefusedBeforeAsking(t *testing.T) {
+	fixture, tools := newAgentServiceFixture(t)
+	require.True(t, fixture.app.StartBroadcast().OK)
+	fixture.activate(t, "t_demo1")
+	snapshot := fixture.overseer.Snapshot()
+	require.Equal(t, []string{"t_demo1"}, snapshot.RuntimeTerminals, "the snapshot names the terminal the broadcast keeps")
+
+	arguments, err := protojson.Marshal(&agentv1.ApplyAuthoringChangesRequest{
+		BasedOnAuthoringRevision: snapshot.AuthoringRevision, Label: "Удаление",
+		Changes: []*agentv1.AuthoringChange{{Change: &agentv1.AuthoringChange_DeleteTerminal{
+			DeleteTerminal: &agentv1.DeleteTerminal{TerminalId: "t_demo1"},
+		}}},
+	})
+	require.NoError(t, err)
+	result, err := tools.service.CallTool(t.Context(), agent.ToolCall{
+		Tool: "apply_authoring_changes", Arguments: arguments, Capabilities: agent.Capabilities{ElicitationForm: true},
+	})
+	require.NoError(t, err)
+
+	require.NotNil(t, result.Complete, "nothing is asked")
+	require.Equal(t, agentv1.AgentErrorCode_AGENT_ERROR_CODE_REJECTED, result.Complete.Error.GetCode())
+	issues := result.Complete.Error.GetIssues()
+	require.Len(t, issues, 2, "every problem of the step (FR-017)")
+	assert.Equal(t, "t_demo1", issues[0].GetTerminalId())
+	assert.Contains(t, issues[0].GetMessage(), "АКТИВНЫЙ ИЛИ СОХРАНЁННЫЙ ТЕРМИНАЛ НЕЛЬЗЯ УДАЛИТЬ")
+	assert.Equal(t, "n2_cmd_return", issues[1].GetNodeId(), "t_demo2's return command would lose its target")
+	assert.Equal(t, snapshot.AuthoringRevision, fixture.overseer.Snapshot().AuthoringRevision, "nothing is saved")
+}
+
 func newAgentCardFixture(t *testing.T) (agentOverseerFixture, agentToolsForTest, *agentCardRecorder, domain.ConnectionID) {
 	t.Helper()
 	cards := &agentCardRecorder{}
@@ -1795,6 +1828,52 @@ func TestAgentTerminalChangeNamesAReturnByItsTerminal(t *testing.T) {
 	require.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED, outcome)
 	assert.Empty(t, activeTerminalOf(t, fixture))
 	assert.Nil(t, fixture.coordination.Snapshot().PendingTerminalNavigation, "the return no longer waits")
+}
+
+// T205 (FR-031, Edge Case «Claude connects in the middle of a broadcast»)
+// on the real App: a «НАЗАД» return that waits for the GM ends at once a
+// wait that catches up from before it, under the request ID the GM decides,
+// and the history records the GM's decision.
+func TestAgentCatchUpWaitSeesAWaitingReturn(t *testing.T) {
+	t.Parallel()
+	fixture, tools := newAgentServiceFixture(t)
+	require.True(t, fixture.app.StartBroadcast().OK)
+	connection, _ := joinAgentFixturePlayer(t, fixture, "controller")
+	fixture.activate(t, "t_demo2")
+	read := tools.call(t, "list_player_actions", &agentv1.ListPlayerActionsRequest{}).Result.(*agentv1.PlayerActionPage)
+	cursor, broadcast := read.GetNextAfterSequence(), read.GetBroadcastId()
+
+	require.True(t, playerNavigate(t, fixture, connection, "return-request", "back", "").Accepted)
+	pending := fixture.coordination.Snapshot().PendingTerminalNavigation
+	require.NotNil(t, pending, "the return waits for the GM")
+	require.Equal(t, domain.TerminalNavigationReturn, pending.Direction)
+
+	task := startAgentWait(t, tools, &agentv1.WaitForGameEventRequest{
+		Kinds:         []agentv1.GameEventKind{agentv1.GameEventKind_GAME_EVENT_KIND_DECISION_NEEDED},
+		AfterSequence: &cursor, BroadcastId: &broadcast,
+	})
+	done, _ := awaitTask(t, tools.service, task.ID, time.Second)
+	require.Equal(t, agent.TaskCompleted, done.Status, "the waiting return ends the catch-up wait at once")
+	assert.Equal(t, agentv1.GameEventKind_GAME_EVENT_KIND_DECISION_NEEDED,
+		done.Result.Result.(*agentv1.GameEventResult).GetKind())
+
+	rejected := fixture.app.ResolveTerminalNavigation(TerminalNavigationDecisionPayload{
+		RequestID: pending.RequestID, Decision: domain.TerminalNavigationReject,
+	})
+	require.True(t, rejected.OK, "ResolveTerminalNavigation() = %#v", rejected)
+	require.Eventually(t, func() bool {
+		page := tools.call(t, "list_player_actions", &agentv1.ListPlayerActionsRequest{AfterSequence: cursor, BroadcastId: &broadcast})
+		var kinds []agentv1.PlayerActionKind
+		for _, action := range page.Result.(*agentv1.PlayerActionPage).GetActions() {
+			if action.GetRequestId() == pending.RequestID {
+				kinds = append(kinds, action.GetKind())
+			}
+		}
+		return slices.Equal(kinds, []agentv1.PlayerActionKind{
+			agentv1.PlayerActionKind_PLAYER_ACTION_KIND_TERMINAL_NAVIGATION_REQUESTED,
+			agentv1.PlayerActionKind_PLAYER_ACTION_KIND_TERMINAL_NAVIGATION_DECIDED,
+		})
+	}, time.Second, time.Millisecond, "the history holds the return and its decision under the GM's request ID")
 }
 
 // nextFallbackNameForAgentTest is the name the coordinator gives the next
@@ -2360,7 +2439,7 @@ func TestAgentJ5WritesTheHandoutPack(t *testing.T) {
 		"  - «Вернуться к пульту» → «Terminal 1»; возврат: ",
 		"  - «Открыть» (`unlock`): «Заперт» → «Открыт»; ",
 		"  - «Закрыть» (`lock`): «Открыт» → «Заперт»; ",
-		"- «Замок шкафа заклинило» (`cabinet-jammed`): блокирует выполнение команд; восстановление: переход «Открыть» (`unlock`)",
+		"- «Замок шкафа заклинило» (`cabinet-jammed`): блокирует выполнение команд на терминале «Терминал медотсека» (его меню связано с устройством «Аптечный шкаф»); восстановление: переход «Открыть» (`unlock`)",
 		"- Player-config: `" + reference + "` — 4 персонажа\n",
 	} {
 		require.Contains(t, string(card), want)
@@ -2631,6 +2710,371 @@ func openSessionCopyForAgentTest(t *testing.T, fixture agentOverseerFixture) (be
 	require.Equal(t, before.FacilityRevision(), after.FacilityRevision(), "the copies share the facility revision")
 	require.NotEqual(t, before.Document, after.Document, "the copy is another document")
 	return before, after
+}
+
+// T202 and the independent check of Phase 20 (FR-033) on the real App: the
+// players' browsers already hold the output text of every command they can
+// reach on the active terminal, so editing it during a broadcast changes
+// what players hold now and waits for the GM.
+func TestAgentCommandOutputPlayersHoldWaitsForTheGM(t *testing.T) {
+	cards := &agentCardRecorder{}
+	fixture, tools := newAgentServiceFixture(t, func(options *agent.Options) { options.Cards = cards })
+	require.True(t, fixture.app.StartBroadcast().OK)
+	_, sessionID := joinAgentFixturePlayer(t, fixture, "controller")
+	fixture.activate(t, "t_demo1")
+	var commandText func(domain.ContentNode) (string, bool)
+	commandText = func(node domain.ContentNode) (string, bool) {
+		if node.ID == "n_cmd_ordinary_1" {
+			return node.Text, true
+		}
+		for _, child := range node.Children {
+			if text, ok := commandText(child); ok {
+				return text, true
+			}
+		}
+		return "", false
+	}
+	live, _, ok := fixture.coordination.CurrentLiveForSession(sessionID)
+	require.True(t, ok)
+	held, found := commandText(live.Tree)
+	require.True(t, found, "the players' tree holds the command")
+	require.NotEmpty(t, held, "and its output text, before anyone runs it")
+
+	command := *findNodeForAgentTest(t, terminalForSessionState(fixture.sessions.Snapshot().Session, "t_demo1").Root, "n_cmd_ordinary_1")
+	command.Text = "ТЕМПЕРАТУРА: −40°C"
+	persisted, err := sessionservice.ContentNodeToProto(command)
+	require.NoError(t, err)
+	arguments, err := protojson.Marshal(&agentv1.ApplyAuthoringChangesRequest{
+		BasedOnAuthoringRevision: fixture.overseer.Snapshot().AuthoringRevision, Label: "Датчики",
+		Changes: []*agentv1.AuthoringChange{{Change: &agentv1.AuthoringChange_PutNode{PutNode: &agentv1.PutNode{
+			TerminalId: "t_demo1", ParentId: "n_folder_actions", Node: persisted,
+		}}}},
+	})
+	require.NoError(t, err)
+	result, err := tools.service.CallTool(t.Context(), agent.ToolCall{
+		Tool: "apply_authoring_changes", Arguments: arguments, Capabilities: agent.Capabilities{Tasks: true},
+	})
+	require.NoError(t, err)
+
+	require.NotNil(t, result.Task, "the edit waits for the GM: %#v", result.Complete)
+	require.Len(t, cards.shown(), 1)
+	live, _, _ = fixture.coordination.CurrentLiveForSession(sessionID)
+	still, _ := commandText(live.Tree)
+	assert.Equal(t, held, still, "nothing reaches the players before the GM confirms")
+}
+
+// meddlingOverseer is the App's agentOverseer with the GM forcing the water
+// purifier on the play card right after each player-request decision, as a
+// GM can between two actions of Claude's batch.
+type meddlingOverseer struct {
+	*agentOverseer
+	// meddled is the App's answer to the GM's change.
+	meddled *domain.FacilityOperationResult
+}
+
+func (o meddlingOverseer) ResolveCommandExecution(
+	ctx context.Context, requestID string, decision domain.CommandExecutionDecision,
+) agent.LiveResult {
+	result := o.agentOverseer.ResolveCommandExecution(ctx, requestID, decision)
+	if result.Facility != nil {
+		*o.meddled = o.boundApp().ForceFacilityDeviceState(FacilityDeviceForcePayload{
+			DeviceID: "water-purifier-76", StateID: "service",
+			ExpectedFacilityRevision: result.Facility.ResultingFacilityRevision, CorrelationID: "gm-meddles",
+		})
+	}
+	return result
+}
+
+// The independent check of Phase 20 (FR-029, FR-036) on the real App: the GM
+// changes the facility between the two actions of a confirmed batch, so the
+// second, whose state that change moved on, does not apply; the approval
+// stays applied, and the result is CONFIRMED with what applied.
+func TestAgentBatchStopsWhenTheGMChangesTheFacilityBetweenItsActions(t *testing.T) {
+	cards := &agentCardRecorder{}
+	var tools agentToolsForTest
+	deliveries := &agentDeliveryRecorder{}
+	meddled := &domain.FacilityOperationResult{}
+	fixture := buildAgentOverseerFixture(t, "sessions/demo.json", "demo-players.json", func(overseer *agentOverseer) agentStateReceiver {
+		tools = newAgentToolsFor(t, meddlingOverseer{overseer, meddled}, func(options *agent.Options) { options.Cards = cards })
+		deliveries.receiver = tools.service
+		return deliveries
+	})
+	fixture.deliveries = deliveries
+	require.True(t, fixture.app.StartBroadcast().OK)
+	connection, _ := joinAgentFixturePlayer(t, fixture, "controller")
+	fixture.activate(t, "t_demo1")
+	require.True(t, playerNavigate(t, fixture, connection, "meddle-enter", "enter", "n_folder_actions").Accepted)
+	requestID := requestEvacuation(t, fixture, connection, "meddle-open")
+
+	task, card := askOnCard(t, tools, cards, &agentv1.PerformLiveActionRequest{
+		Action: &agentv1.PerformLiveActionRequest_DecidePlayerRequest{DecidePlayerRequest: &agentv1.DecidePlayerRequest{
+			RequestId: requestID, Decision: agentv1.RequestDecision_REQUEST_DECISION_APPROVE,
+		}},
+		Then: []*agentv1.LiveAction{{Action: &agentv1.LiveAction_ForceDeviceState{ForceDeviceState: &agentv1.ForceDeviceState{
+			DeviceId: "security-turret", StateId: "tracking", BasedOnFacilityRevision: fixture.overseer.Snapshot().FacilityRevision(),
+		}}}},
+	})
+	outcome, ok := tools.service.DecideConfirmation(t.Context(), card.ConfirmationID, agent.DecisionConfirm)
+
+	require.True(t, ok)
+	require.True(t, meddled.OK && meddled.Changed, "the GM's change applied: %#v", *meddled)
+	assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED, outcome, "changes applied, so never STALE")
+	done, _ := awaitTask(t, tools.service, task.ID, time.Second)
+	result := done.Result.Result.(*agentv1.LiveActionResult)
+	assert.False(t, result.GetOutcome().GetApplied())
+	assert.Equal(t, uint32(1), result.GetAppliedActions())
+	assert.Contains(t, result.GetOutcome().GetError().GetMessage(), "Действие 2 из 2")
+	assert.NotContains(t, result.GetOutcome().GetEffects(), "Турель внешнего поста: Безопасный режим → Сопровождение",
+		"the effects are those that applied")
+	assert.Equal(t, "open", deviceStateForAgentTest(t, fixture, "vault-door-main"), "the approval stays applied")
+	assert.Equal(t, "safe", deviceStateForAgentTest(t, fixture, "security-turret"), "the turret is not moved")
+	assert.Equal(t, "service", deviceStateForAgentTest(t, fixture, "water-purifier-76"), "the GM's change applied")
+}
+
+// findNodeForAgentTest returns the node id below root.
+func findNodeForAgentTest(t *testing.T, root domain.ContentNode, id string) *domain.ContentNode {
+	t.Helper()
+	if root.ID == id {
+		return &root
+	}
+	for _, child := range root.Children {
+		if node := findNodeForAgentTest(t, child, id); node != nil {
+			return node
+		}
+	}
+	return nil
+}
+
+// T203 (US4, quickstart J4 step 1) on the real App: «Одобри дверь и
+// переведи турель в режим тревоги» is one confirmation, and «Подтвердить»
+// applies both: the approval moves the facility on, and the turret's change
+// still applies at the revision the approval reached.
+func TestAgentBatchApprovesTheDoorAndMovesTheTurretInOneConfirmation(t *testing.T) {
+	fixture, tools, cards, connection := newAgentCardFixture(t)
+	requestID := requestEvacuation(t, fixture, connection, "batch-open")
+
+	task, card := askOnCard(t, tools, cards, &agentv1.PerformLiveActionRequest{
+		Action: &agentv1.PerformLiveActionRequest_DecidePlayerRequest{DecidePlayerRequest: &agentv1.DecidePlayerRequest{
+			RequestId: requestID, Decision: agentv1.RequestDecision_REQUEST_DECISION_APPROVE,
+		}},
+		Then: []*agentv1.LiveAction{{Action: &agentv1.LiveAction_ForceDeviceState{ForceDeviceState: &agentv1.ForceDeviceState{
+			DeviceId: "security-turret", StateId: "tracking", BasedOnFacilityRevision: fixture.overseer.Snapshot().FacilityRevision(),
+		}}}},
+	})
+	effects := card.Description.GetEffects()
+	assert.Contains(t, effects, "Гермодверь Убежища 76: Заперта → Открыта")
+	assert.Contains(t, effects, "Турель внешнего поста: Безопасный режим → Сопровождение")
+
+	outcome, ok := tools.service.DecideConfirmation(t.Context(), card.ConfirmationID, agent.DecisionConfirm)
+
+	require.True(t, ok)
+	require.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED, outcome)
+	done, _ := awaitTask(t, tools.service, task.ID, time.Second)
+	result := done.Result.Result.(*agentv1.LiveActionResult)
+	require.True(t, result.GetOutcome().GetApplied(), "%v", result.GetOutcome().GetError())
+	assert.Equal(t, uint32(2), result.GetAppliedActions())
+	assert.Equal(t, "open", deviceStateForAgentTest(t, fixture, "vault-door-main"))
+	assert.Equal(t, "tracking", deviceStateForAgentTest(t, fixture, "security-turret"))
+}
+
+// T214 (FR-034, US4) on the real App: «approve the request, then show the
+// other terminal», in the order the contract recommends, is one consistent
+// confirmation that applies in full. The terminal change is described after
+// the approval, so it does not say it cancels the request.
+func TestAgentBatchApprovesTheRequestThenShowsAnotherTerminal(t *testing.T) {
+	fixture, tools, cards, connection := newAgentCardFixture(t)
+	requestID := requestEvacuation(t, fixture, connection, "batch-show")
+
+	task, card := askOnCard(t, tools, cards, &agentv1.PerformLiveActionRequest{
+		Action: &agentv1.PerformLiveActionRequest_DecidePlayerRequest{DecidePlayerRequest: &agentv1.DecidePlayerRequest{
+			RequestId: requestID, Decision: agentv1.RequestDecision_REQUEST_DECISION_APPROVE,
+		}},
+		Then: []*agentv1.LiveAction{{Action: &agentv1.LiveAction_ActivateTerminal{ActivateTerminal: &agentv1.ActivateTerminal{
+			TerminalId: "t_demo2", OnExistingProgress: agentv1.ProgressChoice_PROGRESS_CHOICE_PRESERVE,
+		}}}},
+	})
+	for _, line := range card.Description.GetEffects() {
+		assert.NotContains(t, line, "ждёт решения → отменён", "the approval decides the request first")
+	}
+
+	outcome, ok := tools.service.DecideConfirmation(t.Context(), card.ConfirmationID, agent.DecisionConfirm)
+
+	require.True(t, ok)
+	require.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED, outcome)
+	done, _ := awaitTask(t, tools.service, task.ID, time.Second)
+	result := done.Result.Result.(*agentv1.LiveActionResult)
+	require.True(t, result.GetOutcome().GetApplied(), "%v", result.GetOutcome().GetError())
+	assert.Equal(t, uint32(2), result.GetAppliedActions())
+	assert.Equal(t, "open", deviceStateForAgentTest(t, fixture, "vault-door-main"))
+	assert.Equal(t, "t_demo2", activeTerminalOf(t, fixture))
+}
+
+// Code review (FR-034, FR-036) on the real App: a device change after a
+// terminal change of the same batch is described with what the players will
+// see on the terminal they are shown by then, and applies in full. Before,
+// it was described on the terminal they left and stopped.
+func TestAgentBatchDescribesADeviceChangeOnTheTerminalAnEarlierActionShows(t *testing.T) {
+	const doorLine = "Игроки увидят: пункт «Открыть выход и подать сигнал» → «Выход уже открыт»"
+	tests := map[string]struct {
+		from, to string
+		seen     bool
+	}{
+		"leaving the door's terminal": {to: "t_demo2", seen: false},
+		"showing the door's terminal": {from: "t_demo2", to: "t_demo1", seen: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			fixture, tools, cards, _ := newAgentCardFixture(t)
+			if tt.from != "" {
+				fixture.activate(t, tt.from)
+			}
+
+			task, card := askOnCard(t, tools, cards, &agentv1.PerformLiveActionRequest{
+				Action: &agentv1.PerformLiveActionRequest_ActivateTerminal{ActivateTerminal: &agentv1.ActivateTerminal{
+					TerminalId: tt.to, OnExistingProgress: agentv1.ProgressChoice_PROGRESS_CHOICE_PRESERVE,
+				}},
+				Then: []*agentv1.LiveAction{{Action: &agentv1.LiveAction_ForceDeviceState{ForceDeviceState: &agentv1.ForceDeviceState{
+					DeviceId: "vault-door-main", StateId: "open", BasedOnFacilityRevision: fixture.overseer.Snapshot().FacilityRevision(),
+				}}}},
+			})
+			effects := card.Description.GetEffects()
+			second := slices.IndexFunc(effects, func(line string) bool { return strings.HasPrefix(line, "Действие 2:") })
+			require.Positive(t, second)
+			assert.Equal(t, tt.seen, slices.Contains(effects[second:], doorLine), "action 2 on %s: %q", tt.to, effects[second:])
+
+			outcome, ok := tools.service.DecideConfirmation(t.Context(), card.ConfirmationID, agent.DecisionConfirm)
+
+			require.True(t, ok)
+			require.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED, outcome)
+			done, _ := awaitTask(t, tools.service, task.ID, time.Second)
+			result := done.Result.Result.(*agentv1.LiveActionResult)
+			assert.True(t, result.GetOutcome().GetApplied(), "error: %v", result.GetOutcome().GetError())
+			assert.Equal(t, uint32(2), result.GetAppliedActions())
+			assert.Equal(t, tt.to, activeTerminalOf(t, fixture))
+			assert.Equal(t, "open", deviceStateForAgentTest(t, fixture, "vault-door-main"))
+		})
+	}
+}
+
+// Third code review (FR-034, FR-036) on the real App: a later action is
+// described and guarded on the players as the earlier ones leave them, as
+// the coordinator changes them. Before, each of these stopped after its
+// first action, or was refused before asking.
+func TestAgentBatchChangesPlayersAsTheCoordinatorDoes(t *testing.T) {
+	type players struct{ controller, newcomer domain.LogicalSessionID }
+	tests := map[string]struct {
+		// seated gives the newcomer a character first.
+		seated bool
+		batch  func(p players, character domain.CharacterID) *agentv1.PerformLiveActionRequest
+		check  func(t *testing.T, state *domain.MasterCoordinationState, p players)
+	}{
+		"a character, then control, for a newcomer": {
+			batch: func(p players, character domain.CharacterID) *agentv1.PerformLiveActionRequest {
+				return &agentv1.PerformLiveActionRequest{
+					Action: &agentv1.PerformLiveActionRequest_AssignCharacter{AssignCharacter: &agentv1.AssignCharacter{
+						LogicalSessionId: string(p.newcomer), CharacterId: string(character),
+					}},
+					Then: []*agentv1.LiveAction{{Action: &agentv1.LiveAction_SetController{SetController: &agentv1.SetController{
+						LogicalSessionId: string(p.newcomer),
+					}}}},
+				}
+			},
+			check: func(t *testing.T, state *domain.MasterCoordinationState, p players) {
+				assert.Equal(t, p.newcomer, *state.Broadcast.ControllerSessionID)
+			},
+		},
+		"control to the newcomer, then the former controller's character released": {
+			seated: true,
+			batch: func(p players, _ domain.CharacterID) *agentv1.PerformLiveActionRequest {
+				return &agentv1.PerformLiveActionRequest{
+					Action: &agentv1.PerformLiveActionRequest_SetController{SetController: &agentv1.SetController{
+						LogicalSessionId: string(p.newcomer),
+					}},
+					Then: []*agentv1.LiveAction{{Action: &agentv1.LiveAction_ReleaseCharacter{ReleaseCharacter: &agentv1.ReleaseCharacter{
+						LogicalSessionId: string(p.controller),
+					}}}},
+				}
+			},
+			check: func(t *testing.T, state *domain.MasterCoordinationState, p players) {
+				assert.Equal(t, p.newcomer, *state.Broadcast.ControllerSessionID, "the release takes no control from the newcomer")
+			},
+		},
+		"a rename, then control, for the newcomer": {
+			seated: true,
+			batch: func(p players, _ domain.CharacterID) *agentv1.PerformLiveActionRequest {
+				return &agentv1.PerformLiveActionRequest{
+					Action: &agentv1.PerformLiveActionRequest_RenameLogicalSession{RenameLogicalSession: &agentv1.RenameLogicalSession{
+						LogicalSessionId: string(p.newcomer), FallbackName: "Гость шлюза",
+					}},
+					Then: []*agentv1.LiveAction{{Action: &agentv1.LiveAction_SetController{SetController: &agentv1.SetController{
+						LogicalSessionId: string(p.newcomer),
+					}}}},
+				}
+			},
+			check: func(t *testing.T, state *domain.MasterCoordinationState, p players) {
+				assert.Equal(t, p.newcomer, *state.Broadcast.ControllerSessionID)
+			},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			fixture, tools, cards, _ := newAgentCardFixture(t)
+			state := fixture.coordination.Snapshot()
+			p := players{controller: *state.Broadcast.ControllerSessionID}
+			p.newcomer = fixture.coordination.CreateSession(domain.ConnectionID("agent-newcomer")).SessionID
+			character := state.Roster[1].ID
+			if tt.seated {
+				seated := fixture.app.AssignCharacter(AssignmentPayload{SessionID: p.newcomer, CharacterID: character})
+				require.True(t, seated.OK, "AssignCharacter() = %#v", seated)
+			}
+
+			task, card := askOnCard(t, tools, cards, tt.batch(p, character))
+			outcome, ok := tools.service.DecideConfirmation(t.Context(), card.ConfirmationID, agent.DecisionConfirm)
+
+			require.True(t, ok)
+			require.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED, outcome)
+			done, _ := awaitTask(t, tools.service, task.ID, time.Second)
+			result := done.Result.Result.(*agentv1.LiveActionResult)
+			assert.True(t, result.GetOutcome().GetApplied(), "error: %v", result.GetOutcome().GetError())
+			assert.Equal(t, uint32(2), result.GetAppliedActions())
+			after := fixture.coordination.Snapshot()
+			require.NotNil(t, after.Broadcast.ControllerSessionID)
+			tt.check(t, after, p)
+		})
+	}
+}
+
+// T207 (FR-034, Edge Case «the confirmation describes the new view») on the
+// real App: a device or scene reset names what players of the active
+// terminal will see change, as forcing the same state does.
+func TestAgentResetConfirmationDescribesWhatPlayersWillSee(t *testing.T) {
+	resets := map[string]func(agent.Snapshot) *agentv1.PerformLiveActionRequest{
+		"reset_device": func(snapshot agent.Snapshot) *agentv1.PerformLiveActionRequest {
+			return &agentv1.PerformLiveActionRequest{Action: &agentv1.PerformLiveActionRequest_ResetDevice{ResetDevice: &agentv1.ResetDevice{
+				DeviceId: "vault-door-main", BasedOnFacilityRevision: snapshot.FacilityRevision(),
+			}}}
+		},
+		"reset_scene": func(snapshot agent.Snapshot) *agentv1.PerformLiveActionRequest {
+			return &agentv1.PerformLiveActionRequest{Action: &agentv1.PerformLiveActionRequest_ResetScene{ResetScene: &agentv1.ResetScene{
+				BasedOnSessionRevision: snapshot.SessionRevision, BasedOnFacilityRevision: snapshot.FacilityRevision(),
+			}}}
+		},
+	}
+	for name, reset := range resets {
+		t.Run(name, func(t *testing.T) {
+			fixture, tools, cards, _ := newAgentCardFixture(t)
+			forced := fixture.app.ForceFacilityDeviceState(FacilityDeviceForcePayload{
+				DeviceID: "vault-door-main", StateID: "open",
+				ExpectedFacilityRevision: fixture.overseer.Snapshot().FacilityRevision(), CorrelationID: "open-door",
+			})
+			require.True(t, forced.OK, "ForceFacilityDeviceState() = %#v", forced)
+
+			_, card := askOnCard(t, tools, cards, reset(fixture.overseer.Snapshot()))
+
+			assert.Contains(t, card.Description.GetEffects(),
+				"Игроки увидят: пункт «Выход уже открыт» → «Открыть выход и подать сигнал»")
+		})
+	}
 }
 
 // TestAgentDeviceConfirmationStaysOnItsDocument covers FR-029 for two copies

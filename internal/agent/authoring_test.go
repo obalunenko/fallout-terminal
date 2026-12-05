@@ -1029,6 +1029,14 @@ func TestApplyAuthoringChangesAsksDuringABroadcastOnlyWhenTheActiveViewChanges(t
 			},
 			visible: true,
 		},
+		// T202: players read a command's output when they run it, as they
+		// read an entry's text when they open it.
+		"the output text of a visible command of the active terminal": {
+			changes: func(t *testing.T) []*agentv1.AuthoringChange {
+				return []*agentv1.AuthoringChange{commandOutput(t, "n_cmd_ordinary_1", "ТЕМПЕРАТУРА: −40°C")}
+			},
+			visible: true,
+		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -1054,6 +1062,25 @@ func TestApplyAuthoringChangesAsksDuringABroadcastOnlyWhenTheActiveViewChanges(t
 		})
 	}
 
+	t.Run("the authored text of an executed command", func(t *testing.T) {
+		snapshot := broadcastSnapshot(t, "t_demo1")
+		terminal := terminalOf(snapshot.Session, "t_demo1")
+		command := findDomainNode(&terminal.Root, "n_cmd_1")
+		terminal.CommandStates = map[string]domain.CommandExecutionState{"n_cmd_1": {
+			CompletedName:      command.StateChange.CompletedName,
+			ResultText:         command.Text,
+			EntryContentChange: command.StateChange.EntryContentChange,
+		}}
+		h := authoringHarness(t, snapshot)
+		arguments := argsOf(t, step(snapshot.AuthoringRevision, "Текст", commandOutput(t, "n_cmd_1", "Новый текст ответа.")))
+
+		first := h.call(t, "apply_authoring_changes", arguments, dialogOnly)
+
+		require.NotNil(t, first.Complete, "players read the frozen result, so the edit applies at once")
+		require.False(t, first.Complete.IsError(), "%v", first.Complete.Error)
+		assert.Len(t, h.overseer.savedSessions(), 1)
+	})
+
 	t.Run("confirmed, the step applies once", func(t *testing.T) {
 		snapshot := broadcastSnapshot(t, "t_demo1")
 		h := authoringHarness(t, snapshot)
@@ -1066,6 +1093,15 @@ func TestApplyAuthoringChangesAsksDuringABroadcastOnlyWhenTheActiveViewChanges(t
 		assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED, outcomeOf(t, complete.Result).GetConfirmation())
 		assert.Len(t, h.overseer.savedSessions(), 1)
 	})
+}
+
+// commandOutput returns a put_node change that sets the output text of the
+// demo command id in the actions folder of t_demo1.
+func commandOutput(t *testing.T, id, text string) *agentv1.AuthoringChange {
+	t.Helper()
+	node := *findDomainNode(&terminalOf(new(demoSession(t)), "t_demo1").Root, id)
+	node.Text = text
+	return putNode(t, "t_demo1", "n_folder_actions", nil, node)
 }
 
 // outcomeLinesOf returns a substring each change's effect line contains: the
@@ -1082,6 +1118,128 @@ func outcomeLinesOf(t *testing.T, changes []*agentv1.AuthoringChange) []string {
 		}
 	}
 	return lines
+}
+
+// T206 (contracts/agent-tools.md § Order of a confirmed call, step 1;
+// FR-017): during a broadcast, a step that removes a terminal the broadcast
+// keeps is refused at once with the Overseer's reason and that terminal as
+// the target. The GM is never asked to confirm a step App would refuse.
+func TestApplyAuthoringChangesRefusesRemovingALiveTerminalBeforeAsking(t *testing.T) {
+	deleteTerminal := func(id string) *agentv1.AuthoringChange {
+		return &agentv1.AuthoringChange{Change: &agentv1.AuthoringChange_DeleteTerminal{
+			DeleteTerminal: &agentv1.DeleteTerminal{TerminalId: id},
+		}}
+	}
+	tests := map[string]struct {
+		live       func(*Snapshot)
+		terminalID string
+	}{
+		"the active terminal": {terminalID: "t_demo1"},
+		"a terminal whose progress a switch preserved": {
+			live:       func(s *Snapshot) { s.RuntimeTerminals = []string{"t_demo1", "t_demo_hack_2"} },
+			terminalID: "t_demo_hack_2",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			snapshot := broadcastSnapshot(t, "t_demo1")
+			if tt.live != nil {
+				tt.live(&snapshot)
+			}
+			h := authoringHarness(t, snapshot)
+
+			result := h.call(t, "apply_authoring_changes",
+				argsOf(t, step(snapshot.AuthoringRevision, "Удаление", deleteTerminal(tt.terminalID))), dialogOnly)
+
+			require.NotNil(t, result.Complete, "nothing is asked")
+			require.True(t, result.Complete.IsError())
+			assert.Equal(t, agentv1.AgentErrorCode_AGENT_ERROR_CODE_REJECTED, result.Complete.Error.GetCode())
+			// Every problem of the step, the live terminal first (FR-017):
+			// removing t_demo1 also leaves t_demo2's return command without
+			// its target.
+			issues := result.Complete.Error.GetIssues()
+			require.NotEmpty(t, issues)
+			assert.Equal(t, tt.terminalID, issues[0].GetTerminalId())
+			assert.Contains(t, issues[0].GetMessage(), "АКТИВНЫЙ ИЛИ СОХРАНЁННЫЙ ТЕРМИНАЛ НЕЛЬЗЯ УДАЛИТЬ")
+			assert.Contains(t, issues[0].GetMessage(), terminalOf(snapshot.Session, tt.terminalID).Name)
+			assert.Empty(t, h.overseer.savedSessions())
+		})
+	}
+
+	t.Run("the active terminal reports the step's other problems too", func(t *testing.T) {
+		snapshot := broadcastSnapshot(t, "t_demo1")
+		h := authoringHarness(t, snapshot)
+
+		complete := h.complete(t, "apply_authoring_changes",
+			argsOf(t, step(snapshot.AuthoringRevision, "Удаление", deleteTerminal("t_demo1"))))
+
+		issues := complete.Error.GetIssues()
+		require.Len(t, issues, 2)
+		assert.Contains(t, issues[0].GetMessage(), "АКТИВНЫЙ ИЛИ СОХРАНЁННЫЙ ТЕРМИНАЛ НЕЛЬЗЯ УДАЛИТЬ")
+		assert.Equal(t, "n2_cmd_return", issues[1].GetNodeId(), "the return command that would lose its target")
+	})
+
+	// Independent check of Phase 20: App refuses only terminals with a
+	// runtime, and the Overseer only the active one and a waiting switch's
+	// source, so a terminal on the «НАЗАД» route alone may go.
+	t.Run("a terminal only on the «НАЗАД» route still asks", func(t *testing.T) {
+		snapshot := broadcastSnapshot(t, "t_demo1")
+		snapshot.ReturnRoute = []string{"t_demo_hack_2"}
+		h := authoringHarness(t, snapshot)
+
+		result := h.call(t, "apply_authoring_changes",
+			argsOf(t, step(snapshot.AuthoringRevision, "Удаление", deleteTerminal("t_demo_hack_2"))), dialogOnly)
+
+		require.NotNil(t, result.InputRequired, "a deletion always asks")
+	})
+
+	// Independent check of Phase 20 (FR-037): the GM showing the terminal
+	// while its deletion waits withdraws the deletion, which App would
+	// refuse.
+	t.Run("withdrawn when the terminal goes live meanwhile", func(t *testing.T) {
+		snapshot := broadcastSnapshot(t, "t_demo1")
+		h := authoringHarness(t, snapshot)
+		asked := h.call(t, "apply_authoring_changes",
+			argsOf(t, step(snapshot.AuthoringRevision, "Удаление", deleteTerminal("t_demo_hack_2"))), dialogOnly)
+		require.NotNil(t, asked.InputRequired)
+
+		shown := broadcastSnapshot(t, "t_demo_hack_2")
+		h.overseer.set(shown)
+		h.svc.OnState(shown)
+
+		p := h.svc.confirmation(asked.InputRequired.ConfirmationID)
+		assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_WITHDRAWN, h.svc.outcomeOf(p))
+		assert.Empty(t, h.overseer.savedSessions())
+		// Code review: the authoring revision did not change, so the reason
+		// is the live terminal, not a session to reread.
+		reason := outcomeOf(t, h.svc.resultOf(p).Result).GetError()
+		assert.Contains(t, reason.GetMessage(), liveTerminalMessage+": «")
+		assert.NotContains(t, reason.GetMessage(), "Перечитайте")
+		require.Len(t, reason.GetIssues(), 1)
+		assert.Equal(t, "t_demo_hack_2", reason.GetIssues()[0].GetTerminalId())
+	})
+
+	// Second code review: a state read while the session closes can show
+	// the broadcast without the session; the withdrawal still names the
+	// terminal instead of failing.
+	t.Run("withdrawn while the session closes", func(t *testing.T) {
+		snapshot := broadcastSnapshot(t, "t_demo1")
+		h := authoringHarness(t, snapshot)
+		asked := h.call(t, "apply_authoring_changes",
+			argsOf(t, step(snapshot.AuthoringRevision, "Удаление", deleteTerminal("t_demo_hack_2"))), dialogOnly)
+		require.NotNil(t, asked.InputRequired)
+
+		closing := broadcastSnapshot(t, "t_demo_hack_2")
+		closing.Session = nil
+		h.overseer.set(closing)
+		h.svc.OnState(closing)
+
+		p := h.svc.confirmation(asked.InputRequired.ConfirmationID)
+		assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_WITHDRAWN, h.svc.outcomeOf(p))
+		reason := outcomeOf(t, h.svc.resultOf(p).Result).GetError()
+		assert.Equal(t, agentv1.AgentErrorCode_AGENT_ERROR_CODE_STALE, reason.GetCode())
+		assert.Contains(t, reason.GetMessage(), liveTerminalMessage+": «t_demo_hack_2».")
+	})
 }
 
 func TestApplyAuthoringChangesDeletionsAlwaysNeedConfirmation(t *testing.T) {

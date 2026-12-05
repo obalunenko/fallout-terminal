@@ -8,6 +8,7 @@ import (
 	agentv1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/agent/v1"
 	playerv1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/player/v1"
 	privatev1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/private/v1"
+	"github.com/obalunenko/Fallout-Terminal/v2/internal/live"
 )
 
 // recentActionsLimit is how many of the latest player actions the situation
@@ -528,6 +529,44 @@ func appendPreviewLines(
 	return lines
 }
 
+// playersSeePrefix starts an effect line that says what players of the
+// active terminal would see change.
+const playersSeePrefix = "Игроки увидят: "
+
+// previewKinds maps the differences live.CandidateDifferences lists to the
+// kinds of the Overseer's preview, which differenceLine describes.
+var previewKinds = map[live.PreviewDifferenceKind]privatev1.PreviewDifferenceKind{
+	live.PreviewDifferenceNameChanged:        privatev1.PreviewDifferenceKind_PREVIEW_DIFFERENCE_KIND_NAME_CHANGED,
+	live.PreviewDifferenceTextChanged:        privatev1.PreviewDifferenceKind_PREVIEW_DIFFERENCE_KIND_TEXT_CHANGED,
+	live.PreviewDifferenceAppears:            privatev1.PreviewDifferenceKind_PREVIEW_DIFFERENCE_KIND_APPEARS,
+	live.PreviewDifferenceDisappears:         privatev1.PreviewDifferenceKind_PREVIEW_DIFFERENCE_KIND_DISAPPEARS,
+	live.PreviewDifferenceBecomesAvailable:   privatev1.PreviewDifferenceKind_PREVIEW_DIFFERENCE_KIND_BECOMES_AVAILABLE,
+	live.PreviewDifferenceBecomesUnavailable: privatev1.PreviewDifferenceKind_PREVIEW_DIFFERENCE_KIND_BECOMES_UNAVAILABLE,
+}
+
+// appendCandidateLines adds what players of terminal would see change if
+// the facility became after and the terminal's executed commands
+// afterCommands: the lines appendPreviewLines adds for one device state or
+// fault, for a change of several at once, such as a reset.
+func appendCandidateLines(
+	lines []string, snapshot Snapshot, terminal *domain.Terminal,
+	after *domain.Facility, afterCommands map[string]domain.CommandExecutionState,
+) []string {
+	if terminal == nil || snapshot.Session == nil {
+		return lines
+	}
+	for _, difference := range live.CandidateDifferences(*terminal, snapshot.Session.Facility, after, afterCommands) {
+		line := differenceLine(&privatev1.PreviewDifference{
+			Kind: previewKinds[difference.Kind], NodeId: difference.NodeID,
+			Before: difference.Before, After: difference.After,
+		}, terminal)
+		if line != "" && !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
 func faultState(active bool) string {
 	if active {
 		return "активна"
@@ -544,7 +583,7 @@ func differenceLine(difference *privatev1.PreviewDifference, terminal *domain.Te
 			name = node.Name
 		}
 	}
-	const prefix = "Игроки увидят: "
+	const prefix = playersSeePrefix
 	switch difference.GetKind() {
 	case privatev1.PreviewDifferenceKind_PREVIEW_DIFFERENCE_KIND_NAME_CHANGED:
 		return prefix + "пункт " + Quote(difference.GetBefore()) + " → " + Quote(difference.GetAfter())

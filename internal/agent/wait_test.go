@@ -88,7 +88,7 @@ func TestWaitForGameEventEndsOnEachKind(t *testing.T) {
 				h := newGameHarness(t)
 				task := startWait(t, h, &agentv1.WaitForGameEventRequest{Kinds: kinds(kind)})
 				// A navigation is a player action, and no other kind.
-				h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+				h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 				if kind != agentv1.GameEventKind_GAME_EVENT_KIND_PLAYER_ACTION {
 					require.Equal(t, TaskWorking, taskOf(t, h, task.ID).Status, "a navigation does not end a %s wait", kind)
 				}
@@ -149,8 +149,8 @@ func TestWaitForGameEventAfterASequenceWithMatchesEndsAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newGameHarness(t)
 		h.svc.OnActivity(activity("player.connected", ""))
-		h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
-		h.svc.OnActivity(activity("player.action.request", "navigation-entry"))
+		h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
+		h.svc.OnActivity(activity("player.action.outcome", "navigation-entry"))
 
 		task := startWait(t, h, &agentv1.WaitForGameEventRequest{
 			Kinds: kinds(agentv1.GameEventKind_GAME_EVENT_KIND_PLAYER_ACTION), AfterSequence: new(uint64(1)), BroadcastId: new("b-1"),
@@ -182,6 +182,146 @@ func TestWaitForGameEventAfterASequenceWithMatchesEndsAtOnce(t *testing.T) {
 		assert.Equal(t, agentv1.GameEventKind_GAME_EVENT_KIND_DECISION_NEEDED, eventOf(t, h, replayed.ID).GetKind(),
 			"a request after the sequence that still waits for the GM ends the wait at once")
 	})
+}
+
+// T205 (FR-031, Edge Case «Claude connects in the middle of a broadcast»):
+// the coordinator audits only forward transitions, so the history records a
+// «НАЗАД» return from the published state, under the request ID the GM
+// decides. A wait that catches up from before it ends at once, and the
+// history records how the GM decided it.
+func TestWaitForGameEventCatchesUpWithAWaitingReturn(t *testing.T) {
+	returning := func(t *testing.T) Snapshot {
+		return withCoordination(gameSnapshot(t), func(state *domain.MasterCoordinationState) {
+			state.PendingTerminalNavigation = &domain.MasterPendingTerminalNavigation{
+				RequestID: "nav-return", BroadcastID: "b-1", Direction: domain.TerminalNavigationReturn,
+				SourceTerminalID: "t_demo1", TargetTerminalID: "t_demo2", RouteDepth: 1,
+			}
+		})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newGameHarness(t)
+		h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
+		h.svc.OnActivity(activity("player.action.outcome", "navigation-back"))
+		h.publish(returning(t))
+
+		task := startWait(t, h, &agentv1.WaitForGameEventRequest{
+			Kinds: kinds(agentv1.GameEventKind_GAME_EVENT_KIND_DECISION_NEEDED), AfterSequence: new(uint64(1)), BroadcastId: new("b-1"),
+		})
+
+		assert.Equal(t, agentv1.GameEventKind_GAME_EVENT_KIND_DECISION_NEEDED, eventOf(t, h, task.ID).GetKind(),
+			"a return after the sequence that still waits for the GM ends the wait at once")
+		actions := listActions(t, h, &agentv1.ListPlayerActionsRequest{}).GetActions()
+		require.Len(t, actions, 3)
+		requested := actions[2]
+		assert.Equal(t, agentv1.PlayerActionKind_PLAYER_ACTION_KIND_TERMINAL_NAVIGATION_REQUESTED, requested.GetKind())
+		assert.Equal(t, "nav-return", requested.GetRequestId())
+		assert.Equal(t, "t_demo1", requested.GetTerminalId())
+		assert.Equal(t, "c-1", requested.GetCharacterId(), "the controller asked")
+	})
+
+	failedBefore := func(state *domain.MasterCoordinationState) {
+		state.TerminalNavigationNotice = &domain.MasterTerminalNavigationNotice{
+			Reason: domain.TerminalNavigationNoticeTargetMissing, SourceTerminalID: "t_demo1",
+		}
+	}
+	tests := map[string]struct {
+		// before changes the waiting state, after the state that ends it.
+		before func(*domain.MasterCoordinationState)
+		decide func(*domain.MasterCoordinationState)
+		after  func(Snapshot) Snapshot
+		// deep puts two points on the «НАЗАД» route instead of one.
+		deep    bool
+		outcome string
+		reason  string
+	}{
+		// Code review: a failure whose notice is like the last one's is
+		// still a failure, and an end the GM did not decide is not a
+		// rejection.
+		"failed again with the same notice": {
+			before: failedBefore, decide: failedBefore, outcome: "failed",
+			reason: string(domain.TerminalNavigationNoticeTargetMissing),
+		},
+		"superseded by a facility replacement": {
+			decide: func(*domain.MasterCoordinationState) {},
+			after: func(s Snapshot) Snapshot {
+				session := domain.CloneSession(*s.Session)
+				session.Facility.Revision++
+				s.Session = &session
+				return s
+			},
+			outcome: "superseded",
+		},
+		"superseded when the GM shows the source again": {
+			decide:  func(*domain.MasterCoordinationState) {},
+			after:   func(s Snapshot) Snapshot { s.ReturnRoute = nil; return s },
+			outcome: "superseded",
+		},
+		"approved": {
+			decide: func(state *domain.MasterCoordinationState) {
+				target := "t_demo2"
+				state.Broadcast.ActiveTerminalID = &target
+			},
+			after:   func(s Snapshot) Snapshot { s.ReturnRoute = nil; return s },
+			outcome: "succeeded",
+		},
+		// Fifth code review: on a deeper route, the GM showing the target
+		// by hand drops the whole route, which an approval does not.
+		"superseded when the GM shows the target by hand": {
+			decide: func(state *domain.MasterCoordinationState) {
+				target := "t_demo2"
+				state.Broadcast.ActiveTerminalID = &target
+			},
+			deep:    true,
+			after:   func(s Snapshot) Snapshot { s.ReturnRoute = nil; return s },
+			outcome: "superseded",
+		},
+		"approved on a deeper route": {
+			decide: func(state *domain.MasterCoordinationState) {
+				target := "t_demo2"
+				state.Broadcast.ActiveTerminalID = &target
+			},
+			deep:    true,
+			after:   func(s Snapshot) Snapshot { s.ReturnRoute = []string{"t_demo3"}; return s },
+			outcome: "succeeded",
+		},
+		"rejected": {decide: func(*domain.MasterCoordinationState) {}, outcome: "declined"},
+		"superseded by a cleared screen": {
+			decide:  func(state *domain.MasterCoordinationState) { state.Broadcast.ActiveTerminalID = nil },
+			outcome: "superseded",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := newGameHarness(t)
+			pending := returning(t)
+			pending.ReturnRoute = []string{"t_demo2"}
+			if tt.deep {
+				pending.ReturnRoute = []string{"t_demo3", "t_demo2"}
+			}
+			if tt.before != nil {
+				pending = withCoordination(pending, tt.before)
+			}
+			h.publish(pending)
+
+			ended := withCoordination(pending, func(state *domain.MasterCoordinationState) {
+				state.PendingTerminalNavigation = nil
+				state.TerminalNavigationNotice = nil
+				tt.decide(state)
+			})
+			if tt.after != nil {
+				ended = tt.after(ended)
+			}
+			h.publish(ended)
+
+			actions := listActions(t, h, &agentv1.ListPlayerActionsRequest{}).GetActions()
+			require.Len(t, actions, 2)
+			decided := actions[1]
+			assert.Equal(t, agentv1.PlayerActionKind_PLAYER_ACTION_KIND_TERMINAL_NAVIGATION_DECIDED, decided.GetKind())
+			assert.Equal(t, "nav-return", decided.GetRequestId())
+			assert.Equal(t, tt.outcome, decided.GetOutcome())
+			assert.Equal(t, tt.reason, decided.GetReason())
+		})
+	}
 }
 
 func TestWaitForGameEventTimeLimitEndsWithNothingHappened(t *testing.T) {
@@ -295,7 +435,7 @@ func endBroadcast(t *testing.T, h *serviceHarness, next domain.BroadcastID, coun
 		state.Broadcast = &domain.MasterBroadcastState{ID: next}
 	}))
 	for range count {
-		event := activity("player.action.request", "navigation-enter")
+		event := activity("player.action.outcome", "navigation-enter")
 		event.BroadcastID = next
 		h.svc.OnActivity(event)
 	}
@@ -323,7 +463,7 @@ func TestWaitForGameEventCursorOfAnEndedBroadcastHidesNothing(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := newGameHarness(t)
 			for range 3 {
-				h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+				h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 			}
 			task := startWait(t, h, &agentv1.WaitForGameEventRequest{
 				Kinds:         kinds(agentv1.GameEventKind_GAME_EVENT_KIND_CONTROLLER_CHANGED),
@@ -343,7 +483,7 @@ func TestWaitForGameEventCursorOfAnEndedBroadcastHidesNothing(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := newGameHarness(t)
 			for range 3 {
-				h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+				h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 			}
 			endBroadcast(t, h, "", 0)
 			reportEnd(t, h, 3)
@@ -365,7 +505,7 @@ func TestWaitForGameEventCursorOfAnEndedBroadcastHidesNothing(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := newGameHarness(t)
 			for range 3 {
-				h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+				h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 			}
 			endBroadcast(t, h, "b-2", 5)
 			reportEnd(t, h, 3)
@@ -389,7 +529,7 @@ func TestWaitForGameEventCursorOfAnEndedBroadcastHidesNothing(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := newGameHarness(t)
 			for range 3 {
-				h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+				h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 			}
 			endBroadcast(t, h, "b-2", 2)
 			reportEnd(t, h, 3)
@@ -417,7 +557,7 @@ func TestCursorWithoutItsBroadcastIsRefused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newGameHarness(t)
 		for range 3 {
-			h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+			h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 		}
 		endBroadcast(t, h, "b-2", 5)
 
@@ -449,7 +589,7 @@ func TestWaitForGameEventBroadcastEndPagesItsActionsThenClearsThem(t *testing.T)
 		h := newGameHarness(t)
 		const recorded = maxPageSize + 50
 		for range recorded {
-			h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+			h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 		}
 		task := startWait(t, h, &agentv1.WaitForGameEventRequest{
 			Kinds:         kinds(agentv1.GameEventKind_GAME_EVENT_KIND_CONTROLLER_CHANGED),
@@ -492,7 +632,7 @@ func TestWaitForGameEventSaysWhenMoreActionsFollow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newGameHarness(t)
 		for range maxPageSize + 1 {
-			h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+			h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 		}
 
 		first := eventOf(t, h, startWait(t, h, &agentv1.WaitForGameEventRequest{
@@ -519,15 +659,15 @@ func TestWaitForGameEventReportsAnEndBetweenWaitsOnceWithTheUndeliveredCount(t *
 	synctest.Test(t, func(t *testing.T) {
 		h := newGameHarness(t)
 		for range 3 {
-			h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+			h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 		}
 		read := eventOf(t, h, startWait(t, h, &agentv1.WaitForGameEventRequest{
 			Kinds: kinds(agentv1.GameEventKind_GAME_EVENT_KIND_PLAYER_ACTION), AfterSequence: new(uint64(0)),
 		}).ID)
 		require.Equal(t, []uint64{1, 2, 3}, sequencesOf(read.GetActions()))
 		// Two more actions, then the end, while Claude is between waits.
-		h.svc.OnActivity(activity("player.action.request", "navigation-back"))
-		h.svc.OnActivity(activity("player.action.request", "navigation-entry"))
+		h.svc.OnActivity(activity("player.action.outcome", "navigation-back"))
+		h.svc.OnActivity(activity("player.action.outcome", "navigation-entry"))
 
 		endBroadcast(t, h, "", 0)
 
@@ -584,7 +724,7 @@ func TestWaitForGameEventBroadcastEndGivesEachRunningWaitItsOwnActions(t *testin
 			synctest.Test(t, func(t *testing.T) {
 				h := newGameHarness(t)
 				for range recorded {
-					h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+					h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 				}
 				var tasks [2]Task
 				for index, cursor := range tt.cursors {
@@ -630,7 +770,7 @@ func TestPlayerActionHistoryKeepsNothingOfAnEndedBroadcast(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := newGameHarness(t)
 				for range 3 {
-					h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+					h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 				}
 				if waiting {
 					startWait(t, h, &agentv1.WaitForGameEventRequest{
@@ -672,12 +812,12 @@ func TestListPlayerActionsNamingAnEndedBroadcastSaysItEnded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newGameHarness(t)
 		for range 3 {
-			h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+			h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 		}
 		read := listActions(t, h, &agentv1.ListPlayerActionsRequest{})
 		require.Equal(t, uint64(3), read.GetNextAfterSequence())
 		for range 3 {
-			h.svc.OnActivity(activity("player.action.request", "navigation-back"))
+			h.svc.OnActivity(activity("player.action.outcome", "navigation-back"))
 		}
 		endBroadcast(t, h, "b-2", 2)
 
@@ -711,7 +851,7 @@ func TestPlayerActionHistoryKeepsTheNoticeOfTheLastEndedBroadcastOnly(t *testing
 	synctest.Test(t, func(t *testing.T) {
 		h := newGameHarness(t)
 		for range 3 {
-			h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+			h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 		}
 		endBroadcast(t, h, "b-2", 2)
 
@@ -739,7 +879,7 @@ func TestWaitForGameEventDeliveredResultWinsOverItsLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newGameHarness(t)
 		for range 3 {
-			h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+			h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 		}
 		task := startWait(t, h, &agentv1.WaitForGameEventRequest{
 			Kinds:         kinds(agentv1.GameEventKind_GAME_EVENT_KIND_CONTROLLER_CHANGED),
@@ -803,7 +943,7 @@ func TestWaitForGameEventWithoutTasksEndsWithTheEvent(t *testing.T) {
 		}()
 		synctest.Wait()
 
-		h.svc.OnActivity(activity("player.action.request", "navigation-back"))
+		h.svc.OnActivity(activity("player.action.outcome", "navigation-back"))
 		synctest.Wait()
 
 		result := (<-done).Result.(*agentv1.GameEventResult)

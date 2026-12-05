@@ -1,11 +1,13 @@
 package mcp
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -194,6 +196,75 @@ func TestServeHTTPAllowsOnlyPost(t *testing.T) {
 	got := h.do(t, req)
 	if got.status != http.StatusMethodNotAllowed || got.header.Get("Allow") != http.MethodPost {
 		t.Errorf("GET = %d with Allow %q, want 405 with Allow POST", got.status, got.header.Get("Allow"))
+	}
+}
+
+// Third code review (FR-056): a body the client stops sending, as when
+// Claude Code cancels a call while it uploads, is answered 400 but is not
+// logged as a refusal of the call: the endpoint refused nothing.
+func TestServeHTTPLogsNoRefusalForABodyTheClientStopsSending(t *testing.T) {
+	h := newHarness(t)
+	req := h.request(t, "tools/call", map[string]any{"name": "perform_live_action", "arguments": map[string]any{}}, capsNone)
+	conn, err := net.Dial("tcp", h.address)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	var head strings.Builder
+	fmt.Fprintf(&head, "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Length: 1000\r\n", req.URL.RequestURI(), req.URL.Host)
+	for name, values := range req.Header {
+		for _, value := range values {
+			fmt.Fprintf(&head, "%s: %s\r\n", name, value)
+		}
+	}
+	head.WriteString("\r\n{\"jsonrpc\":")
+	_, err = conn.Write([]byte(head.String()))
+	require.NoError(t, err)
+	require.NoError(t, conn.(*net.TCPConn).CloseWrite())
+
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Empty(t, h.sink.events("agent.request"), "a dropped upload is no refused call")
+	assert.Empty(t, h.sink.events("agent.outcome"))
+}
+
+// T210 and T216 (spec Edge Case «A request comes from a web page or without
+// a key … the refusal is logged», FR-004, FR-056): a browser's GET or CORS
+// preflight is refused and logged like its POST, not answered with 405: with
+// 403 when it carries Origin, and with 401 when it carries neither Origin
+// nor the key.
+func TestServeHTTPRefusesAndLogsABrowsersGetOrPreflight(t *testing.T) {
+	tests := []struct {
+		name, method, origin string
+		status               int
+		category             string
+	}{
+		{name: "GET with Origin", method: http.MethodGet, origin: "http://localhost:5173", status: http.StatusForbidden, category: categoryOrigin},
+		{name: "preflight", method: http.MethodOptions, origin: "http://localhost:5173", status: http.StatusForbidden, category: categoryOrigin},
+		{name: "GET without Origin or key", method: http.MethodGet, status: http.StatusUnauthorized, category: categoryKey},
+		{name: "DELETE without Origin or key", method: http.MethodDelete, status: http.StatusUnauthorized, category: categoryKey},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			req := h.rawRequest(t, "")
+			req.Method = tt.method
+			req.Header.Del("Authorization")
+			if tt.origin != "" {
+				req.Header.Set("Origin", tt.origin)
+			}
+			if tt.method == http.MethodOptions {
+				req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+			}
+
+			h.do(t, req).rpcError(t, tt.status, codeInvalidRequest)
+
+			got := h.sink.events(recordAuthRefused)
+			if len(got) != 1 || got[0].fields["category"] != tt.category {
+				t.Errorf("refusal records = %v, want one %s", got, tt.category)
+			}
+		})
 	}
 }
 

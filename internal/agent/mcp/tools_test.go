@@ -503,6 +503,143 @@ func TestCallToolMRTRRefusedRetriesAreLogged(t *testing.T) {
 	}
 }
 
+// T201 (constitution Local Agent Access, Observability; FR-056; SC-008): a
+// call of a state-changing tool that the endpoint refuses before dispatch
+// still writes one correlated agent.request and agent.outcome.
+func TestCallsRefusedBeforeDispatchAreLogged(t *testing.T) {
+	const tool = "apply_authoring_changes"
+	call := func(h *harness, t *testing.T, arguments any) *http.Request {
+		return h.request(t, "tools/call", map[string]any{"name": tool, "arguments": arguments}, capsNone)
+	}
+	header := func(key, value string) func(*harness, *testing.T) *http.Request {
+		return func(h *harness, t *testing.T) *http.Request {
+			req := call(h, t, json.RawMessage(authoringArguments))
+			req.Header.Set(key, value)
+			return req
+		}
+	}
+	raw := func(body string) func(*harness, *testing.T) *http.Request {
+		return func(h *harness, t *testing.T) *http.Request { return h.rawRequest(t, body) }
+	}
+	tests := []struct {
+		name    string
+		config  func(*Config)
+		request func(*harness, *testing.T) *http.Request
+		status  int
+		failure string
+	}{
+		{
+			name:   "body too large",
+			config: func(c *Config) { c.MaxBodyBytes = 1 << 10 },
+			request: func(h *harness, t *testing.T) *http.Request {
+				return call(h, t, map[string]any{"label": strings.Repeat("ш", 1<<10)})
+			},
+			status: http.StatusRequestEntityTooLarge, failure: "request_too_large",
+		},
+		{name: "media type", request: header("Content-Type", "text/plain"), status: http.StatusUnsupportedMediaType, failure: "invalid_request"},
+		{name: "accept", request: header("Accept", "application/json"), status: http.StatusNotAcceptable, failure: "invalid_request"},
+		{name: "protocol version", request: header(headerProtocolVersion, "2025-06-18"), status: http.StatusBadRequest, failure: "invalid_request"},
+		{name: "routing header", request: header(headerName, "get_status"), status: http.StatusBadRequest, failure: "invalid_request"},
+		{
+			name:    "json-rpc version",
+			request: raw(`{"jsonrpc":"1.0","id":1,"method":"tools/call","params":{"name":"` + tool + `"}}`),
+			status:  http.StatusBadRequest, failure: "invalid_request",
+		},
+		{
+			name:    "_meta",
+			request: raw(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + tool + `"}}`),
+			status:  http.StatusBadRequest, failure: "invalid_params",
+		},
+		{
+			name:    "arguments",
+			request: func(h *harness, t *testing.T) *http.Request { return call(h, t, []int{1}) },
+			status:  http.StatusOK, failure: "invalid_params",
+		},
+		{
+			name: "params",
+			request: func(h *harness, t *testing.T) *http.Request {
+				return h.request(t, "tools/call", map[string]any{"name": tool, "inputResponses": "yes"}, capsNone)
+			},
+			status: http.StatusOK, failure: "invalid_params",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var configure []func(*Config)
+			if tt.config != nil {
+				configure = append(configure, tt.config)
+			}
+			h := newHarness(t, configure...)
+
+			if got := h.do(t, tt.request(h, t)); got.status != tt.status {
+				t.Fatalf("status = %d %s, want %d", got.status, got.body, tt.status)
+			}
+
+			assertRefusedCallRecords(t, h, tool, tt.failure)
+		})
+	}
+}
+
+// T201 and the second code review: a call refused while the endpoint serves
+// its limit is a busy refusal, counted per tool and minute as agent.busy; a
+// refused read is aggregated, so it writes no records.
+func TestCallsRefusedWhileBusyAreCountedAndReadsAreNot(t *testing.T) {
+	h := newHarness(t, func(cfg *Config) { cfg.MaxInFlight = 1 })
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	h.register(t, "get_status", func(context.Context, *agent.Call) (agent.Reply, error) {
+		close(entered)
+		<-release
+		return statusTool(context.Background(), nil)
+	})
+	// Registered after the harness, so it runs before the server stops and
+	// a failed check cannot leave the blocked call holding it open.
+	t.Cleanup(func() { close(release) })
+	go func() {
+		resp, err := h.client.Do(h.request(t, "tools/call", map[string]any{"name": "get_status"}, capsNone))
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	waitFor(t, entered, "the blocking tool")
+
+	h.call(t, "tools/call", map[string]any{"name": "get_status"}, capsNone).rpcError(t, http.StatusServiceUnavailable, codeInvalidRequest)
+	if got := h.sink.events("agent.request"); len(got) != 0 {
+		t.Errorf("a refused read wrote %v, want no agent.request", got)
+	}
+	h.call(t, "tools/call", map[string]any{"name": "apply_authoring_changes"}, capsNone).
+		rpcError(t, http.StatusServiceUnavailable, codeInvalidRequest)
+	if got := h.sink.events("agent.request"); len(got) != 0 {
+		t.Errorf("a busy refusal wrote %v, want it counted instead", got)
+	}
+	h.clock.Advance(time.Minute)
+	busy := h.sink.events("agent.busy")
+	if len(busy) != 1 || busy[0].fields["tool"] != "apply_authoring_changes" || busy[0].fields["count"] != 1 {
+		t.Errorf("agent.busy = %v, want one record counting the refused apply_authoring_changes", busy)
+	}
+}
+
+// assertRefusedCallRecords checks that h logged exactly one agent.request
+// and one agent.outcome for a refused call of tool, sharing a correlation ID,
+// with failure.
+func assertRefusedCallRecords(t *testing.T, h *harness, tool, failure string) {
+	t.Helper()
+	requests, outcomes := h.sink.events("agent.request"), h.sink.events("agent.outcome")
+	if len(requests) != 1 || len(outcomes) != 1 {
+		t.Fatalf("records = %v and %v, want one agent.request and one agent.outcome", requests, outcomes)
+	}
+	request, outcome := requests[0].fields, outcomes[0].fields
+	if request["correlation_id"] == "" || request["correlation_id"] != outcome["correlation_id"] {
+		t.Errorf("correlation IDs %v and %v, want one shared ID", request["correlation_id"], outcome["correlation_id"])
+	}
+	if request["source"] != "claude" || request["tool"] != tool || request["revisions_before"] == nil {
+		t.Errorf("agent.request = %v, want the source, the tool %q, and the revisions before", request, tool)
+	}
+	if outcome["outcome"] != "not_applied" || outcome["failure"] != failure || outcome["revisions_after"] == nil {
+		t.Errorf("agent.outcome = %v, want not_applied with failure %q", outcome, failure)
+	}
+}
+
 // TestCallToolMRTRNeedsTheAnswer covers contracts/mcp-endpoint.md § Logging:
 // a retry without exactly one usable answer is refused with the same -32602
 // answer as every other refused retry; only its log category differs.

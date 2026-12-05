@@ -2,8 +2,8 @@
   "workflow": "companion",
   "specName": "Overseer MCP Server for Claude",
   "branch": "develop",
-  "currentStep": "implement",
-  "status": "implemented",
+  "currentStep": "converge",
+  "status": "completed",
   "history": [
     {
       "step": "specify",
@@ -1674,10 +1674,186 @@
       "kind": "complete",
       "by": "ai",
       "at": "2026-12-03T13:31:03.510Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T201",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-04T23:06:28.009Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T202",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-04T23:06:28.010Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T206",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-04T23:06:28.010Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T210",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-04T23:06:28.011Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T204",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-04T23:12:59.387Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T205",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-04T23:12:59.388Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T207",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-04T23:17:06.571Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T211",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-04T23:17:06.572Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T212",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-04T23:17:06.573Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T209",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-04T23:18:10.578Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T208",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-04T23:19:47.109Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T203",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-05T03:33:38.589Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T213",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-05T09:21:26.220Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T214",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-05T09:21:26.221Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T215",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-05T09:21:26.222Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T216",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-05T09:21:26.222Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T217",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-05T09:21:26.223Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T218",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-05T09:21:26.223Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T219",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-05T09:21:26.224Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T220",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-05T10:41:48.710Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T221",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-05T10:41:48.711Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T222",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-05T10:41:48.712Z"
     }
   ],
   "workingBranch": "043-overseer-mcp-server",
-  "currentTask": "T194",
+  "currentTask": null,
   "task_summaries": {
     "T001": {
       "status": "DONE",
@@ -3860,6 +4036,446 @@
         "specs/043-overseer-mcp-server/contracts/agent-tools.md",
         "specs/043-overseer-mcp-server/data-model.md"
       ]
+    },
+    "T201": {
+      "status": "DONE",
+      "did": "Log pre-dispatch tools/call refusals; Origin checked before method; command output in the visible-now view; refuse removing a live terminal before asking",
+      "files": [
+        "internal/agent/confirm.go",
+        "internal/agent/mcp/handler.go",
+        "internal/agent/mcp/tools.go",
+        "internal/agent/authoring.go",
+        "internal/agent/overseer.go",
+        "internal/control/service.go",
+        "agent_overseer.go",
+        "contracts/mcp-endpoint.md",
+        "docs/runtime-logs.md",
+        "research.md"
+      ],
+      "wave": "T201-T210"
+    },
+    "T202": {
+      "status": "DONE",
+      "did": "Log pre-dispatch tools/call refusals; Origin checked before method; command output in the visible-now view; refuse removing a live terminal before asking",
+      "files": [
+        "internal/agent/confirm.go",
+        "internal/agent/mcp/handler.go",
+        "internal/agent/mcp/tools.go",
+        "internal/agent/authoring.go",
+        "internal/agent/overseer.go",
+        "internal/control/service.go",
+        "agent_overseer.go",
+        "contracts/mcp-endpoint.md",
+        "docs/runtime-logs.md",
+        "research.md"
+      ],
+      "wave": "T201-T210"
+    },
+    "T206": {
+      "status": "DONE",
+      "did": "Log pre-dispatch tools/call refusals; Origin checked before method; command output in the visible-now view; refuse removing a live terminal before asking",
+      "files": [
+        "internal/agent/confirm.go",
+        "internal/agent/mcp/handler.go",
+        "internal/agent/mcp/tools.go",
+        "internal/agent/authoring.go",
+        "internal/agent/overseer.go",
+        "internal/control/service.go",
+        "agent_overseer.go",
+        "contracts/mcp-endpoint.md",
+        "docs/runtime-logs.md",
+        "research.md"
+      ],
+      "wave": "T201-T210"
+    },
+    "T210": {
+      "status": "DONE",
+      "did": "Log pre-dispatch tools/call refusals; Origin checked before method; command output in the visible-now view; refuse removing a live terminal before asking",
+      "files": [
+        "internal/agent/confirm.go",
+        "internal/agent/mcp/handler.go",
+        "internal/agent/mcp/tools.go",
+        "internal/agent/authoring.go",
+        "internal/agent/overseer.go",
+        "internal/control/service.go",
+        "agent_overseer.go",
+        "contracts/mcp-endpoint.md",
+        "docs/runtime-logs.md",
+        "research.md"
+      ],
+      "wave": "T201-T210"
+    },
+    "T204": {
+      "status": "DONE",
+      "did": "History takes committed outcomes, records fault blocks as facility refusals once, and records «НАЗАД» returns and their decisions from published state",
+      "files": [
+        "internal/agent/history.go",
+        "internal/agent/service.go",
+        "internal/agent/history_test.go",
+        "internal/agent/wait_test.go",
+        "internal/agent/situation_test.go",
+        "agent_overseer_test.go",
+        "data-model.md"
+      ],
+      "wave": "T204-T205"
+    },
+    "T205": {
+      "status": "DONE",
+      "did": "History takes committed outcomes, records fault blocks as facility refusals once, and records «НАЗАД» returns and their decisions from published state",
+      "files": [
+        "internal/agent/history.go",
+        "internal/agent/service.go",
+        "internal/agent/history_test.go",
+        "internal/agent/wait_test.go",
+        "internal/agent/situation_test.go",
+        "agent_overseer_test.go",
+        "data-model.md"
+      ],
+      "wave": "T204-T205"
+    },
+    "T207": {
+      "status": "DONE",
+      "did": "Resets describe the players' view through live.CandidateDifferences; choice-carrying terminal changes withdraw on an unnamed hack; start_broadcast bound to the session and player configuration",
+      "files": [
+        "internal/live/preview.go",
+        "internal/agent/live.go",
+        "internal/agent/situation.go",
+        "internal/agent/guard.go",
+        "internal/agent/live_test.go",
+        "agent_overseer_test.go",
+        "contracts/agent-tools.md",
+        "data-model.md"
+      ],
+      "wave": "T207-T212"
+    },
+    "T211": {
+      "status": "DONE",
+      "did": "Resets describe the players' view through live.CandidateDifferences; choice-carrying terminal changes withdraw on an unnamed hack; start_broadcast bound to the session and player configuration",
+      "files": [
+        "internal/live/preview.go",
+        "internal/agent/live.go",
+        "internal/agent/situation.go",
+        "internal/agent/guard.go",
+        "internal/agent/live_test.go",
+        "agent_overseer_test.go",
+        "contracts/agent-tools.md",
+        "data-model.md"
+      ],
+      "wave": "T207-T212"
+    },
+    "T212": {
+      "status": "DONE",
+      "did": "Resets describe the players' view through live.CandidateDifferences; choice-carrying terminal changes withdraw on an unnamed hack; start_broadcast bound to the session and player configuration",
+      "files": [
+        "internal/live/preview.go",
+        "internal/agent/live.go",
+        "internal/agent/situation.go",
+        "internal/agent/guard.go",
+        "internal/agent/live_test.go",
+        "agent_overseer_test.go",
+        "contracts/agent-tools.md",
+        "data-model.md"
+      ],
+      "wave": "T207-T212"
+    },
+    "T209": {
+      "status": "DONE",
+      "did": "Run card fault lines name where each block applies: its terminal, or the terminals whose menu depends on its device",
+      "files": [
+        "internal/agent/runcard/render.go",
+        "internal/agent/runcard/render_test.go",
+        "internal/agent/runcard/testdata/demo.md",
+        "internal/agent/runcard/testdata/unrecoverable.md",
+        "agent_overseer_test.go",
+        "contracts/run-card.md"
+      ]
+    },
+    "T208": {
+      "status": "DONE",
+      "did": "Spec amended (US8, FR-033, FR-054) to refuse roster changes during a broadcast as the Overseer does; rule H dropped",
+      "files": [
+        "spec.md",
+        "contracts/agent-tools.md",
+        "research.md",
+        "validation.md",
+        "internal/agent/characters.go"
+      ]
+    },
+    "T203": {
+      "status": "DONE",
+      "did": "perform_live_action takes up to 7 more actions in then: one confirmation for all, applied in order with chained revisions; partial stops report appliedActions and log partially_applied",
+      "files": [
+        "proto/fallout/terminal/agent/v1/agent.proto",
+        "internal/gen/fallout/terminal/agent/v1/agent.pb.go",
+        "internal/agent/mcp/agent_descriptors.binpb",
+        "internal/agent/mcp/testdata/schemas",
+        "internal/agent/live.go",
+        "internal/agent/service.go",
+        "internal/agent/catalogue.go",
+        "internal/agent/live_test.go",
+        "agent_overseer_test.go",
+        "internal/agent/playbooks/skills/run-live-game/SKILL.md",
+        "contracts/agent-tools.md",
+        "contracts/agent-v1.proto",
+        "proto/schema-revision.txt",
+        "internal/platform/assets_test.go"
+      ]
+    },
+    "T213": {
+      "status": "DONE",
+      "did": "Phase 21: partial immediate batch logged and answered; later batch actions described after earlier decisions and compared in full; fault-blocked guesses recorded once; key check before method; run card names blocked terminals; R9 and rule H docs",
+      "files": [
+        "internal/agent/service.go",
+        "internal/agent/live.go",
+        "internal/agent/history.go",
+        "internal/agent/mcp/handler.go",
+        "internal/domain/facility.go",
+        "internal/control/facility.go",
+        "internal/agent/runcard/render.go",
+        "internal/agent/catalogue.go",
+        "internal/agent/overseer.go",
+        "agent_overseer_test.go",
+        "internal/agent/live_test.go",
+        "internal/agent/history_test.go",
+        "internal/agent/mcp/handler_test.go",
+        "internal/agent/runcard/render_test.go",
+        "internal/agent/runcard/testdata/demo.md",
+        "internal/agent/runcard/testdata/unrecoverable.md",
+        "internal/agent/playbooks/skills/run-live-game/SKILL.md",
+        "specs/043-overseer-mcp-server/contracts/agent-tools.md",
+        "specs/043-overseer-mcp-server/contracts/mcp-endpoint.md",
+        "specs/043-overseer-mcp-server/contracts/run-card.md",
+        "specs/043-overseer-mcp-server/data-model.md",
+        "specs/043-overseer-mcp-server/research.md",
+        "specs/043-overseer-mcp-server/plan.md",
+        "specs/043-overseer-mcp-server/validation.md"
+      ],
+      "wave": "T213-T219"
+    },
+    "T214": {
+      "status": "DONE",
+      "did": "Phase 21: partial immediate batch logged and answered; later batch actions described after earlier decisions and compared in full; fault-blocked guesses recorded once; key check before method; run card names blocked terminals; R9 and rule H docs",
+      "files": [
+        "internal/agent/service.go",
+        "internal/agent/live.go",
+        "internal/agent/history.go",
+        "internal/agent/mcp/handler.go",
+        "internal/domain/facility.go",
+        "internal/control/facility.go",
+        "internal/agent/runcard/render.go",
+        "internal/agent/catalogue.go",
+        "internal/agent/overseer.go",
+        "agent_overseer_test.go",
+        "internal/agent/live_test.go",
+        "internal/agent/history_test.go",
+        "internal/agent/mcp/handler_test.go",
+        "internal/agent/runcard/render_test.go",
+        "internal/agent/runcard/testdata/demo.md",
+        "internal/agent/runcard/testdata/unrecoverable.md",
+        "internal/agent/playbooks/skills/run-live-game/SKILL.md",
+        "specs/043-overseer-mcp-server/contracts/agent-tools.md",
+        "specs/043-overseer-mcp-server/contracts/mcp-endpoint.md",
+        "specs/043-overseer-mcp-server/contracts/run-card.md",
+        "specs/043-overseer-mcp-server/data-model.md",
+        "specs/043-overseer-mcp-server/research.md",
+        "specs/043-overseer-mcp-server/plan.md",
+        "specs/043-overseer-mcp-server/validation.md"
+      ],
+      "wave": "T213-T219"
+    },
+    "T215": {
+      "status": "DONE",
+      "did": "Phase 21: partial immediate batch logged and answered; later batch actions described after earlier decisions and compared in full; fault-blocked guesses recorded once; key check before method; run card names blocked terminals; R9 and rule H docs",
+      "files": [
+        "internal/agent/service.go",
+        "internal/agent/live.go",
+        "internal/agent/history.go",
+        "internal/agent/mcp/handler.go",
+        "internal/domain/facility.go",
+        "internal/control/facility.go",
+        "internal/agent/runcard/render.go",
+        "internal/agent/catalogue.go",
+        "internal/agent/overseer.go",
+        "agent_overseer_test.go",
+        "internal/agent/live_test.go",
+        "internal/agent/history_test.go",
+        "internal/agent/mcp/handler_test.go",
+        "internal/agent/runcard/render_test.go",
+        "internal/agent/runcard/testdata/demo.md",
+        "internal/agent/runcard/testdata/unrecoverable.md",
+        "internal/agent/playbooks/skills/run-live-game/SKILL.md",
+        "specs/043-overseer-mcp-server/contracts/agent-tools.md",
+        "specs/043-overseer-mcp-server/contracts/mcp-endpoint.md",
+        "specs/043-overseer-mcp-server/contracts/run-card.md",
+        "specs/043-overseer-mcp-server/data-model.md",
+        "specs/043-overseer-mcp-server/research.md",
+        "specs/043-overseer-mcp-server/plan.md",
+        "specs/043-overseer-mcp-server/validation.md"
+      ],
+      "wave": "T213-T219"
+    },
+    "T216": {
+      "status": "DONE",
+      "did": "Phase 21: partial immediate batch logged and answered; later batch actions described after earlier decisions and compared in full; fault-blocked guesses recorded once; key check before method; run card names blocked terminals; R9 and rule H docs",
+      "files": [
+        "internal/agent/service.go",
+        "internal/agent/live.go",
+        "internal/agent/history.go",
+        "internal/agent/mcp/handler.go",
+        "internal/domain/facility.go",
+        "internal/control/facility.go",
+        "internal/agent/runcard/render.go",
+        "internal/agent/catalogue.go",
+        "internal/agent/overseer.go",
+        "agent_overseer_test.go",
+        "internal/agent/live_test.go",
+        "internal/agent/history_test.go",
+        "internal/agent/mcp/handler_test.go",
+        "internal/agent/runcard/render_test.go",
+        "internal/agent/runcard/testdata/demo.md",
+        "internal/agent/runcard/testdata/unrecoverable.md",
+        "internal/agent/playbooks/skills/run-live-game/SKILL.md",
+        "specs/043-overseer-mcp-server/contracts/agent-tools.md",
+        "specs/043-overseer-mcp-server/contracts/mcp-endpoint.md",
+        "specs/043-overseer-mcp-server/contracts/run-card.md",
+        "specs/043-overseer-mcp-server/data-model.md",
+        "specs/043-overseer-mcp-server/research.md",
+        "specs/043-overseer-mcp-server/plan.md",
+        "specs/043-overseer-mcp-server/validation.md"
+      ],
+      "wave": "T213-T219"
+    },
+    "T217": {
+      "status": "DONE",
+      "did": "Phase 21: partial immediate batch logged and answered; later batch actions described after earlier decisions and compared in full; fault-blocked guesses recorded once; key check before method; run card names blocked terminals; R9 and rule H docs",
+      "files": [
+        "internal/agent/service.go",
+        "internal/agent/live.go",
+        "internal/agent/history.go",
+        "internal/agent/mcp/handler.go",
+        "internal/domain/facility.go",
+        "internal/control/facility.go",
+        "internal/agent/runcard/render.go",
+        "internal/agent/catalogue.go",
+        "internal/agent/overseer.go",
+        "agent_overseer_test.go",
+        "internal/agent/live_test.go",
+        "internal/agent/history_test.go",
+        "internal/agent/mcp/handler_test.go",
+        "internal/agent/runcard/render_test.go",
+        "internal/agent/runcard/testdata/demo.md",
+        "internal/agent/runcard/testdata/unrecoverable.md",
+        "internal/agent/playbooks/skills/run-live-game/SKILL.md",
+        "specs/043-overseer-mcp-server/contracts/agent-tools.md",
+        "specs/043-overseer-mcp-server/contracts/mcp-endpoint.md",
+        "specs/043-overseer-mcp-server/contracts/run-card.md",
+        "specs/043-overseer-mcp-server/data-model.md",
+        "specs/043-overseer-mcp-server/research.md",
+        "specs/043-overseer-mcp-server/plan.md",
+        "specs/043-overseer-mcp-server/validation.md"
+      ],
+      "wave": "T213-T219"
+    },
+    "T218": {
+      "status": "DONE",
+      "did": "Phase 21: partial immediate batch logged and answered; later batch actions described after earlier decisions and compared in full; fault-blocked guesses recorded once; key check before method; run card names blocked terminals; R9 and rule H docs",
+      "files": [
+        "internal/agent/service.go",
+        "internal/agent/live.go",
+        "internal/agent/history.go",
+        "internal/agent/mcp/handler.go",
+        "internal/domain/facility.go",
+        "internal/control/facility.go",
+        "internal/agent/runcard/render.go",
+        "internal/agent/catalogue.go",
+        "internal/agent/overseer.go",
+        "agent_overseer_test.go",
+        "internal/agent/live_test.go",
+        "internal/agent/history_test.go",
+        "internal/agent/mcp/handler_test.go",
+        "internal/agent/runcard/render_test.go",
+        "internal/agent/runcard/testdata/demo.md",
+        "internal/agent/runcard/testdata/unrecoverable.md",
+        "internal/agent/playbooks/skills/run-live-game/SKILL.md",
+        "specs/043-overseer-mcp-server/contracts/agent-tools.md",
+        "specs/043-overseer-mcp-server/contracts/mcp-endpoint.md",
+        "specs/043-overseer-mcp-server/contracts/run-card.md",
+        "specs/043-overseer-mcp-server/data-model.md",
+        "specs/043-overseer-mcp-server/research.md",
+        "specs/043-overseer-mcp-server/plan.md",
+        "specs/043-overseer-mcp-server/validation.md"
+      ],
+      "wave": "T213-T219"
+    },
+    "T219": {
+      "status": "DONE",
+      "did": "Phase 21: partial immediate batch logged and answered; later batch actions described after earlier decisions and compared in full; fault-blocked guesses recorded once; key check before method; run card names blocked terminals; R9 and rule H docs",
+      "files": [
+        "internal/agent/service.go",
+        "internal/agent/live.go",
+        "internal/agent/history.go",
+        "internal/agent/mcp/handler.go",
+        "internal/domain/facility.go",
+        "internal/control/facility.go",
+        "internal/agent/runcard/render.go",
+        "internal/agent/catalogue.go",
+        "internal/agent/overseer.go",
+        "agent_overseer_test.go",
+        "internal/agent/live_test.go",
+        "internal/agent/history_test.go",
+        "internal/agent/mcp/handler_test.go",
+        "internal/agent/runcard/render_test.go",
+        "internal/agent/runcard/testdata/demo.md",
+        "internal/agent/runcard/testdata/unrecoverable.md",
+        "internal/agent/playbooks/skills/run-live-game/SKILL.md",
+        "specs/043-overseer-mcp-server/contracts/agent-tools.md",
+        "specs/043-overseer-mcp-server/contracts/mcp-endpoint.md",
+        "specs/043-overseer-mcp-server/contracts/run-card.md",
+        "specs/043-overseer-mcp-server/data-model.md",
+        "specs/043-overseer-mcp-server/research.md",
+        "specs/043-overseer-mcp-server/plan.md",
+        "specs/043-overseer-mcp-server/validation.md"
+      ],
+      "wave": "T213-T219"
+    },
+    "T220": {
+      "status": "DONE",
+      "did": "FR-036 amended for the ordered batch; partially_applied and applied_actions documented in the logging contract and runtime-logs; a batch that applied part way without asking reports NOT_REQUIRED",
+      "files": [
+        "specs/043-overseer-mcp-server/spec.md",
+        "specs/043-overseer-mcp-server/validation.md",
+        "specs/043-overseer-mcp-server/contracts/mcp-endpoint.md",
+        "docs/runtime-logs.md",
+        "internal/agent/service.go",
+        "internal/agent/live_test.go"
+      ],
+      "wave": "T220-T222"
+    },
+    "T221": {
+      "status": "DONE",
+      "did": "FR-036 amended for the ordered batch; partially_applied and applied_actions documented in the logging contract and runtime-logs; a batch that applied part way without asking reports NOT_REQUIRED",
+      "files": [
+        "specs/043-overseer-mcp-server/spec.md",
+        "specs/043-overseer-mcp-server/validation.md",
+        "specs/043-overseer-mcp-server/contracts/mcp-endpoint.md",
+        "docs/runtime-logs.md",
+        "internal/agent/service.go",
+        "internal/agent/live_test.go"
+      ],
+      "wave": "T220-T222"
+    },
+    "T222": {
+      "status": "DONE",
+      "did": "FR-036 amended for the ordered batch; partially_applied and applied_actions documented in the logging contract and runtime-logs; a batch that applied part way without asking reports NOT_REQUIRED",
+      "files": [
+        "specs/043-overseer-mcp-server/spec.md",
+        "specs/043-overseer-mcp-server/validation.md",
+        "specs/043-overseer-mcp-server/contracts/mcp-endpoint.md",
+        "docs/runtime-logs.md",
+        "internal/agent/service.go",
+        "internal/agent/live_test.go"
+      ],
+      "wave": "T220-T222"
     }
   },
   "decisions": [
@@ -4195,6 +4811,77 @@
       "rejected": "checking the context before the lock only",
       "by": "agent",
       "at": "2026-12-03T15:19:24.722Z"
+    },
+    {
+      "decision": "T203 as an ordered batch (perform_live_action.then, max 8 actions) under one confirmation; after confirm the actions apply in order and a stop reports appliedActions, CONFIRMED, never STALE",
+      "why": "The GM chose it over amending US4; App has no cross-call transaction, and FR-036 allows only CONFIRMED to change anything",
+      "rejected": "Amend US4/J4 to one confirmation per action; batch limited to non-interfering combinations",
+      "by": "agent",
+      "at": "2026-12-05T04:00:50.981Z"
+    },
+    {
+      "decision": "Record «НАЗАД» returns in the agent history from published state, not from new control audit events",
+      "why": "The coordinator deliberately keeps returns out of command.* audit (TestForwardTerminalTransitionAuditRecordsSupersessionWithoutAuditingReturn)",
+      "rejected": "Emit command.request_received/decision for returns in internal/control",
+      "by": "agent",
+      "at": "2026-12-05T04:00:50.981Z"
+    },
+    {
+      "decision": "Confirmed calls run on a child of the apply context carrying the request's values",
+      "why": "A stop must cancel a confirmed call before the App takes the command lock (FR-007); AfterFunc cancelled from a goroutine",
+      "rejected": "Keep context.AfterFunc",
+      "by": "agent",
+      "at": "2026-12-05T04:00:50.981Z"
+    },
+    {
+      "decision": "Resets describe the players' view with live.CandidateDifferences over a reset facility copy",
+      "why": "The Overseer preview takes one device state or fault at a time; a reset changes several",
+      "rejected": "Extend the private PreviewFacility API",
+      "by": "agent",
+      "at": "2026-12-05T04:00:50.981Z"
+    },
+    {
+      "decision": "Describe later batch actions on the call snapshot minus requests an earlier decide_player_request decides; capture guards on that projection",
+      "why": "No guard but RequestGuard reads waiting requests, so the projection keeps every other guard identical while the description matches what applies",
+      "rejected": "Simulating every earlier action's effect, which needs the coordinator's rules",
+      "by": "agent",
+      "at": "2026-12-05T09:21:47.502Z"
+    },
+    {
+      "decision": "Compare a later batch action's full effect lines, the players-see lines included",
+      "why": "The GM confirmed those lines; ignoring them let a change apply with a false player view, and no existing test needed the exclusion",
+      "rejected": "Keeping stateLines, which only compared state lines",
+      "by": "agent",
+      "at": "2026-12-05T09:21:47.502Z"
+    },
+    {
+      "decision": "Move the coordinator's device-reference rule to domain.ContentReferencesDevice and use it in the run card",
+      "why": "The card must name exactly the terminals the coordinator blocks; one function keeps them identical",
+      "rejected": "A second copy of the rule in runcard",
+      "by": "agent",
+      "at": "2026-12-05T09:21:47.502Z"
+    },
+    {
+      "decision": "FR-036 states the batch rule only once some action applied, and names disable, key replacement and quit as the stops",
+      "why": "the GM's answer decides a confirmed request so tasks/cancel does not stop it, and a stop before anything applied ends WITHDRAWN as for one action",
+      "rejected": "making a confirmed batch honor tasks/cancel between actions, which contradicts the tasks/cancel contract",
+      "by": "agent",
+      "at": "2026-12-05T10:51:06.062Z"
+    },
+    {
+      "what": "",
+      "decision": "A later batch action refused after its request ended is reported as the batch stop (REJECTED), not App's NO_SESSION",
+      "why": "App answers a context that ended while waiting for the command lock with RuntimeContextEnded, which named a closed session",
+      "rejected": "changing App's mapping, which single actions and other tools share",
+      "by": "agent",
+      "at": "2026-12-05T10:51:06.062Z"
+    },
+    {
+      "decision": "Document that a partly applied batch carries isError true",
+      "why": "the code already does it and the result still carries appliedActions in structuredContent; isError tells Claude the call did not apply in full",
+      "rejected": "clearing isError for a partial batch",
+      "by": "agent",
+      "at": "2026-12-05T10:51:06.062Z"
     }
   ],
   "verified": [
@@ -4235,20 +4922,20 @@
       "command": "task vet",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 0.5,
+      "durationSeconds": 0.6,
       "result": "task: [vet] env MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go vet ./...",
-      "commit": "7511ca9",
-      "tree": "5c2f39f01ee3529831a4a20c89f1f49244b53376"
+      "commit": "5327390",
+      "tree": "ddbca4b494ed6f1886fff1c499e5238e4716e054"
     },
     {
       "what": "golangci-lint",
       "command": "task lint",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 1.2,
+      "durationSeconds": 2.8,
       "result": "0 issues. · task: [lint] go tool -modfile=tools/golangci-lint/go.mod golangci-lint run",
-      "commit": "7511ca9",
-      "tree": "522598ef94fa1a53d624c8a22db210c11769a6e5"
+      "commit": "5327390",
+      "tree": "ddbca4b494ed6f1886fff1c499e5238e4716e054"
     },
     {
       "what": "Go test suite",
@@ -4365,6 +5052,234 @@
     {
       "what": "Second /code-review high of the 043 diff",
       "result": "5 findings: 4 fixed with failing-first tests (facility-swap rollback for GM and Claude opens, cancelled agent calls apply nothing under the command lock and confirmed changes are halted at access stop, roster linked inside the open command, resources/list never null); 1 judged unreachable (puzzle replaced at the same stage is always published with coordination state)"
+    },
+    {
+      "what": "Every Phase 20 behaviour change has a closing test seen failing with the change taken out (go test -overlay)",
+      "result": "pass, except T203 (new request field) and T208 (spec text)"
+    },
+    {
+      "what": "Independent requirements check of the Phase 20 diff (FRs + diff + CLAUDE.md only)",
+      "result": "0 missing; at-risk FR-007, FR-017, FR-029, FR-033, FR-036, FR-056 each closed by a test"
+    },
+    {
+      "what": "Pre-existing flaky TestAgentAccessStopWithdrawsAConfirmedChangeThatWaitsForTheCommandLock",
+      "result": "root cause was asynchronous AfterFunc cancellation of confirmed calls; now synchronous; 30/30 package runs pass (was 17/30 failing, 19/30 on HEAD)"
+    },
+    {
+      "what": "fmt",
+      "command": "task fmt:check",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 0.1,
+      "result": "  printf 'Go files need formatting:\\n%s\\n' \"$unformatted\" >&2 ·   exit 1 · fi",
+      "commit": "5327390",
+      "tree": "7dd50b710f4bf3716341df42e861d7360232ce36"
+    },
+    {
+      "what": "vet",
+      "command": "task vet",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 0.6,
+      "result": "task: [vet] env MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go vet ./...",
+      "commit": "5327390",
+      "tree": "11c05e38b9d5328b208c33e2e908734bd7135f3b"
+    },
+    {
+      "what": "lint",
+      "command": "task lint",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 3.1,
+      "result": "0 issues. · task: [lint] go tool -modfile=tools/golangci-lint/go.mod golangci-lint run",
+      "commit": "5327390",
+      "tree": "11c05e38b9d5328b208c33e2e908734bd7135f3b"
+    },
+    {
+      "what": "proto",
+      "command": "env PATH=/Users/olegbalunenko/.nvm/versions/node/v26.13.0/bin:$PATH task proto:check",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 8.8,
+      "result": "Protobuf contracts are formatted, linted, deterministic, isolated, exhaustive, and buildable (935a226b6c691a0d682d9c2845612e3949aca1ddc4eb9bc6e0e8a3439f0655c5). · task: [deps:frontend] npm ci --prefix frontend · task: [proto:check] scripts/proto-check.sh",
+      "commit": "5327390",
+      "tree": "7dd50b710f4bf3716341df42e861d7360232ce36"
+    },
+    {
+      "what": "bindings",
+      "command": "task bindings:check",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 2.1,
+      "result": "Wails bindings are deterministic and expose exactly 52 accepted desktop methods and nine named events. · task: [bindings:check] scripts/wails-bindings-check.sh",
+      "commit": "5327390",
+      "tree": "7dd50b710f4bf3716341df42e861d7360232ce36"
+    },
+    {
+      "what": "secret leak scan",
+      "command": "task secret-leak:check",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 3.9,
+      "result": "Secret-bearing fields remain confined to narrow private inputs/results; no forbidden leak was detected. · task: [secret-leak:check] scripts/secret-leak-check.sh --self-test · task: [secret-leak:check] scripts/secret-leak-check.sh",
+      "commit": "5327390",
+      "tree": "11c05e38b9d5328b208c33e2e908734bd7135f3b"
+    },
+    {
+      "what": "go tests",
+      "command": "task test",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 3.4,
+      "result": "ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/agent-conformance/fixture\t0.273s · ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/browser/fixture-server\t(cached) · task: [test] env MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go test ./...",
+      "commit": "5327390",
+      "tree": "ddbca4b494ed6f1886fff1c499e5238e4716e054"
+    },
+    {
+      "what": "race tests",
+      "command": "task test:race",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 21.4,
+      "result": "ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/agent-conformance/fixture\t1.404s · ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/browser/fixture-server\t(cached) · task: [test:race] env MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go test -race ./...",
+      "commit": "5327390",
+      "tree": "11c05e38b9d5328b208c33e2e908734bd7135f3b"
+    },
+    {
+      "what": "MCP conformance",
+      "command": "task agent:conformance",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 15.1,
+      "result": "\u001b[32mBaseline check passed: all failures are expected.\u001b[0m · agent conformance report: /var/folders/wk/s1x28gs57cq3p8w24449bf340000gn/T//fallout-agent-conformance.6JhgQg/results · task: [agent:conformance] scripts/agent-conformance.sh",
+      "commit": "5327390",
+      "tree": "11c05e38b9d5328b208c33e2e908734bd7135f3b"
+    },
+    {
+      "what": "Each Phase 21 behaviour change has a closing test seen failing with the change taken out (go test -overlay)",
+      "result": "T213, T214, T215, T216, T217 and both independent-check fixes fail without their change and pass with it"
+    },
+    {
+      "what": "Independent requirements check (FRs + diff + CLAUDE.md only)",
+      "result": "no missing; at-risk FR-034/FR-036 player-view comparison and FR-030a interleaving closed by code and tests; FR-029/FR-036 partial batch and FR-030a return limits recorded as concerns"
+    },
+    {
+      "what": "go fmt check",
+      "command": "task fmt:check",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 0.1,
+      "result": "  printf 'Go files need formatting:\\n%s\\n' \"$unformatted\" >&2 ·   exit 1 · fi",
+      "commit": "5327390",
+      "tree": "ddbca4b494ed6f1886fff1c499e5238e4716e054"
+    },
+    {
+      "what": "go race tests",
+      "command": "task test:race",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 20.7,
+      "result": "ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/agent-conformance/fixture\t1.413s · ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/browser/fixture-server\t(cached) · task: [test:race] env MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go test -race ./...",
+      "commit": "5327390",
+      "tree": "ddbca4b494ed6f1886fff1c499e5238e4716e054"
+    },
+    {
+      "what": "proto check",
+      "command": "task proto:check",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 15.9,
+      "result": "Protobuf contracts are formatted, linted, deterministic, isolated, exhaustive, and buildable (935a226b6c691a0d682d9c2845612e3949aca1ddc4eb9bc6e0e8a3439f0655c5). · task: [deps:frontend] npm ci --prefix frontend · task: [proto:check] scripts/proto-check.sh",
+      "commit": "5327390",
+      "tree": "ddbca4b494ed6f1886fff1c499e5238e4716e054"
+    },
+    {
+      "what": "proto breaking",
+      "command": "task proto:breaking",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 1.9,
+      "result": "Breaking fixture rejected: package-name · Breaking fixture rejected: service-method · task: [proto:breaking] scripts/proto-breaking.sh --all-fixtures",
+      "commit": "5327390",
+      "tree": "ddbca4b494ed6f1886fff1c499e5238e4716e054"
+    },
+    {
+      "what": "wails bindings",
+      "command": "task bindings:check",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 2.1,
+      "result": "Wails bindings are deterministic and expose exactly 52 accepted desktop methods and nine named events. · task: [bindings:check] scripts/wails-bindings-check.sh",
+      "commit": "5327390",
+      "tree": "ddbca4b494ed6f1886fff1c499e5238e4716e054"
+    },
+    {
+      "what": "secret leak",
+      "command": "task secret-leak:check",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 3.0,
+      "result": "Secret-bearing fields remain confined to narrow private inputs/results; no forbidden leak was detected. · task: [secret-leak:check] scripts/secret-leak-check.sh --self-test · task: [secret-leak:check] scripts/secret-leak-check.sh",
+      "commit": "5327390",
+      "tree": "ddbca4b494ed6f1886fff1c499e5238e4716e054"
+    },
+    {
+      "what": "Independent requirements check of Phase 22 (FRs, this pass's diff, CLAUDE.md only)",
+      "result": "nothing missing; FR-036 and FR-038 at risk and two doc errors; FR-036 closed by two red/green tests and narrower spec wording, FR-038 by TestConfirmationTaskCancelLosesToADecisionInProgress, docs corrected"
+    },
+    {
+      "what": "Red/green with go test -overlay for T222 and the two reviewer fixes",
+      "result": "each new assertion fails with its fix disabled (UNSPECIFIED, no_session, applied_actions 0) and passes with it"
+    },
+    {
+      "what": "format",
+      "command": "task fmt:check",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 0.1,
+      "result": "  printf 'Go files need formatting:\\n%s\\n' \"$unformatted\" >&2 ·   exit 1 · fi",
+      "commit": "5327390",
+      "tree": "11c05e38b9d5328b208c33e2e908734bd7135f3b"
+    },
+    {
+      "what": "unit and integration tests",
+      "command": "task test",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 4.5,
+      "result": "ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/agent-conformance/fixture\t0.291s · ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/browser/fixture-server\t(cached) · task: [test] env MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go test ./...",
+      "commit": "5327390",
+      "tree": "11c05e38b9d5328b208c33e2e908734bd7135f3b"
+    },
+    {
+      "what": "proto lint and generated code",
+      "command": "task proto:check",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 13.4,
+      "result": "Protobuf contracts are formatted, linted, deterministic, isolated, exhaustive, and buildable (935a226b6c691a0d682d9c2845612e3949aca1ddc4eb9bc6e0e8a3439f0655c5). · task: [deps:frontend] npm ci --prefix frontend · task: [proto:check] scripts/proto-check.sh",
+      "commit": "5327390",
+      "tree": "11c05e38b9d5328b208c33e2e908734bd7135f3b"
+    },
+    {
+      "what": "proto breaking changes",
+      "command": "task proto:breaking",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 1.9,
+      "result": "Breaking fixture rejected: package-name · Breaking fixture rejected: service-method · task: [proto:breaking] scripts/proto-breaking.sh --all-fixtures",
+      "commit": "5327390",
+      "tree": "11c05e38b9d5328b208c33e2e908734bd7135f3b"
+    },
+    {
+      "what": "Wails bindings",
+      "command": "task bindings:check",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 2.2,
+      "result": "Wails bindings are deterministic and expose exactly 52 accepted desktop methods and nine named events. · task: [bindings:check] scripts/wails-bindings-check.sh",
+      "commit": "5327390",
+      "tree": "11c05e38b9d5328b208c33e2e908734bd7135f3b"
     }
   ],
   "concerns": [
@@ -4438,6 +5353,42 @@
     {
       "note": "After a rolled-back opening, the restored document's next edit reuses the undone opening's authoring revision (revisions must step by one); only a reader in the instant between activation and rollback could have seen it. Agent calls that did not take coordinationCommandMu now wait behind Overseer commands and file dialogs; the GM's versions of these commands are refused once shutdown begins.",
       "step": "implement"
+    },
+    {
+      "note": "task browser:test not run in Phase 20: no frontend, Overseer bridge, or player code changed",
+      "step": "implement"
+    },
+    {
+      "note": "A batch's later actions show 'Игроки увидят' lines computed on the starting view; their own state lines are re-checked before applying, but the view lines are not",
+      "step": "implement"
+    },
+    {
+      "note": "TestAgentRequestArrivingLeavesClaudesTerminalChangeWaiting failed once in a full task test run and passed 60/60 alone and 30/30 in package runs; not reproduced, cause unknown",
+      "step": "implement"
+    },
+    {
+      "note": "Real-client journeys stay NOT RUN (need the GUI and the user's Claude Code configuration)",
+      "step": "implement"
+    },
+    {
+      "note": "A confirmed batch can stop part way (CONFIRMED, applied=false, applied_actions=k), as the GM chose for T203; a later action that depends on an earlier facility change of the same batch is described on the pre-batch state and stops rather than applies",
+      "step": "implement"
+    },
+    {
+      "note": "Returns come from published states (research R9): a return whose target the GM activates by hand is recorded succeeded, and one requested and decided between two state deliveries leaves no entry",
+      "step": "implement"
+    },
+    {
+      "note": "Browser tests and real-client journeys not run: Phase 21 changes no frontend, bridge, or player code, and the journeys need the GUI and a Claude Code configuration",
+      "step": "implement"
+    },
+    {
+      "note": "simplified: in applyLiveBatch a panic reading the situation after every action applied still reports nothing applied; recover there too if that read ever panics",
+      "step": "implement"
+    },
+    {
+      "note": "A confirmed batch is not stopped by tasks/cancel once the GM confirmed: by contract the GM's answer decides it (FR-036, FR-038)",
+      "step": "implement"
     }
   ],
   "coverage": {
@@ -4448,7 +5399,7 @@
     },
     "FR-004": {
       "tests": [
-        "agent_access_http_test.go::TestAgentAccessComposedListenerAdmitsOnlyKeyedLoopbackRequests; internal/agent/mcp/handler_test.go"
+        "internal/agent/mcp/handler_test.go::TestServeHTTPRefusesAndLogsABrowsersGetOrPreflight"
       ]
     },
     "FR-005": {
@@ -4458,7 +5409,7 @@
     },
     "FR-007": {
       "tests": [
-        "agent_cancel_test.go::TestAgentCallsWaitingForTheCommandLockApplyNothingOnceCancelled"
+        "agent_cancel_test.go::TestAgentAccessStopWithdrawsAConfirmedChangeThatWaitsForTheCommandLock"
       ]
     },
     "FR-013": {
@@ -4483,17 +5434,17 @@
     },
     "FR-031": {
       "tests": [
-        "internal/agent/wait_test.go::TestWaitForGameEventCursorOfAnEndedBroadcastHidesNothing; TestCursorWithoutItsBroadcastIsRefused"
+        "agent_overseer_test.go::TestAgentCatchUpWaitSeesAWaitingReturn"
       ]
     },
     "FR-033": {
       "tests": [
-        "internal/agent/authoring_test.go; TestReplaceTerminalGroupsRemovingAGroupAlwaysAsks; internal/agent/characters_test.go::TestChangeCharacterDuringABroadcastIsRefusedWithoutAsking"
+        "agent_overseer_test.go::TestAgentCommandOutputPlayersHoldWaitsForTheGM"
       ]
     },
     "FR-036": {
       "tests": [
-        "internal/agent/confirm_test.go::TestConfirmationSettlingSurvivesAPanic"
+        "internal/agent/live_test.go::TestPerformLiveActionBatchAsksOnceAndAppliesInOrder/a_request_that_ends_while_a_later_action_waits_reports_the_stop; .../a_later_action_that_panics_reports_what_applied; agent_overseer_test.go::TestAgentBatchStopsWhenTheGMChangesTheFacilityBetweenItsActions"
       ]
     },
     "FR-040": {
@@ -4526,7 +5477,7 @@
     },
     "FR-037": {
       "tests": [
-        "app_test.go::TestAgentStateObserverFollowsHackStageChanges"
+        "internal/agent/live_test.go::TestPerformLiveActionGuardsGoStaleOnlyOnTheirOwnState; internal/agent/authoring_test.go::TestApplyAuthoringChangesRefusesRemovingALiveTerminalBeforeAsking"
       ]
     },
     "FR-057": {
@@ -4556,7 +5507,8 @@
     },
     "FR-030a": {
       "tests": [
-        "internal/agent/wait_test.go::TestWaitForGameEventReportsAnEndBetweenWaitsOnceWithTheUndeliveredCount; history_test.go::TestPlayerActionHistoryKeepsNothingOfAnEndedBroadcast"
+        "internal/agent/history_test.go::TestPlayerActionsRecordAFaultBlockedGuessOnce",
+        "TestPlayerActionsDropABlockedCommandsOutcomeAfterAReturn"
       ]
     },
     "FR-012": {
@@ -4571,7 +5523,7 @@
     },
     "FR-017": {
       "tests": [
-        "internal/agent/authoring_test.go::TestApplyAuthoringChangesRefusesANewTransitionAcrossGroupsBeforeAsking"
+        "agent_overseer_test.go::TestAgentDeletingTheActiveTerminalIsRefusedBeforeAsking"
       ]
     },
     "FR-022": {
@@ -4581,7 +5533,8 @@
     },
     "FR-034": {
       "tests": [
-        "agent_characters_test.go::TestAgentClaimConfirmationNamesTheControlChange"
+        "agent_overseer_test.go::TestAgentBatchApprovesTheRequestThenShowsAnotherTerminal",
+        "TestAgentBatchStopsADeviceChangeWhosePlayerViewAnEarlierActionChanged"
       ]
     },
     "FR-001": {
@@ -4591,16 +5544,27 @@
     },
     "FR-056": {
       "tests": [
-        "internal/agent/service_test.go::TestServicePanickingCallEndsInternalWithBothRecords"
+        "internal/agent/live_test.go::TestPerformLiveActionBatchAsksOnceAndAppliesInOrder/a_request_that_ends_part_way_reports_what_applied"
+      ]
+    },
+    "FR-043": {
+      "tests": [
+        "internal/agent/runcard/render_test.go::TestRenderNamesTheTerminalsADeviceFaultBlocks",
+        "agent_overseer_test.go::TestAgentJ5WritesTheHandoutPack"
+      ]
+    },
+    "FR-038": {
+      "tests": [
+        "internal/agent/confirm_test.go::TestConfirmationTaskCancelLosesToADecisionInProgress"
       ]
     }
   },
   "step_summaries": {
     "implement": {
-      "summary": "Phase 19 complete (T193-T200) plus review fixes; real-App tests prove App's own state delivery"
+      "summary": "Phase 22: FR-036 amended for the ordered batch, partially_applied documented, NOT_REQUIRED for a partial unconfirmed batch, and a later action's request end or panic reported as a partial batch"
     }
   },
-  "last_action": "Fixed review 2 findings; running gates",
+  "last_action": "Phase 22 built and independently checked; gates next",
   "risk": {
     "tier": "high",
     "computed": "high",
@@ -4608,7 +5572,7 @@
       "touches .github/workflows/wails-cross-platform.yml, .github/workflows/wails-portable.yml, internal/agent/authoring.go and 11 more"
     ]
   },
-  "convergeStartedAt": "2026-12-02T12:06:21.133Z",
+  "convergeStartedAt": "2026-12-05T10:53:33.812Z",
   "convergePasses": [
     {
       "startedAt": "2026-11-30T16:48:08.807Z",
@@ -4747,6 +5711,56 @@
         "T199",
         "T200"
       ]
+    },
+    {
+      "startedAt": "2026-12-04T22:34:59.433Z",
+      "by": "extension",
+      "finishedAt": "2026-12-04T22:46:31.219Z",
+      "added": [
+        "T201",
+        "T202",
+        "T203",
+        "T204",
+        "T205",
+        "T206",
+        "T207",
+        "T208",
+        "T209",
+        "T210",
+        "T211",
+        "T212"
+      ]
+    },
+    {
+      "startedAt": "2026-12-05T04:02:45.443Z",
+      "by": "extension",
+      "finishedAt": "2026-12-05T04:16:52.243Z",
+      "added": [
+        "T213",
+        "T214",
+        "T215",
+        "T216",
+        "T217",
+        "T218",
+        "T219"
+      ]
+    },
+    {
+      "startedAt": "2026-12-05T09:23:31.877Z",
+      "by": "extension",
+      "finishedAt": "2026-12-05T09:25:03.352Z",
+      "added": [
+        "T220",
+        "T221",
+        "T222"
+      ]
+    },
+    {
+      "startedAt": "2026-12-05T10:53:33.847Z",
+      "by": "extension",
+      "finishedAt": "2026-12-05T10:54:20.659Z",
+      "added": [],
+      "completed": true
     }
   ],
   "amendments": [
@@ -4756,6 +5770,20 @@
       "by": "you",
       "replanned": false,
       "at": "2026-11-30T21:34:34.503Z"
+    },
+    {
+      "what": "US8, its Independent Test, FR-033, and FR-054 now say every roster change is refused during a broadcast, as in the Overseer.",
+      "why": "Constitution parity forbids the agent a roster change the Overseer refuses, so the confirmed-rename rule could never apply (T208).",
+      "by": "ai",
+      "replanned": false,
+      "at": "2026-12-04T23:18:51.998Z"
+    },
+    {
+      "what": "FR-036 now states the ordered-batch rule: a confirmed request of several actions applies them in order and one interrupted part way ends confirmed with the applied actions kept and counted.",
+      "why": "Convergence T220: the GM chose the ordered batch for T203, and FR-036 only allowed applying exactly the described change.",
+      "by": "ai",
+      "replanned": false,
+      "at": "2026-12-05T10:41:42.151Z"
     }
   ]
 }

@@ -167,11 +167,11 @@ The evening before a game the GM asks Claude: «Прогони сессию пе
 
 ### User Story 8 - Maintain player characters (Priority: P3)
 
-The GM tells Claude: «У Спока Интеллект теперь 8, и у него появился перк Хакер». Claude updates the character in the linked player configuration, keeping its stable identifier. During a broadcast, renaming a character assigned to a connected player waits for the GM's confirmation, because players see that name.
+The GM tells Claude: «У Спока Интеллект теперь 8, и у него появился перк Хакер». Claude updates the character in the linked player configuration, keeping its stable identifier. During a broadcast the roster cannot change, as in the Overseer: Claude's change is refused with the reason, and Claude repeats it after the broadcast.
 
 **Why this priority**: Character upkeep is small but recurring. The Overseer already covers it, so Claude support is a convenience.
 
-**Independent Test**: With a player configuration open, ask Claude to add, rename, and update a character's Intelligence and «Хакер» perk, and then delete an unassigned character. Check the Overseer and the saved file after each step. Repeat during a broadcast. Check that renaming a character assigned to a connected player and deleting any character wait for confirmation, and that the other changes apply at once.
+**Independent Test**: With a player configuration open, ask Claude to add, rename, and update a character's Intelligence and «Хакер» perk, and then delete an unassigned character. Check the Overseer and the saved file after each step. Check that deleting a character waits for confirmation. Repeat during a broadcast, and check that every change is refused with the reason and nothing changes, as the Overseer's character editor is read-only then.
 
 **Acceptance Scenarios**:
 
@@ -274,7 +274,7 @@ The GM tells Claude: «У Спока Интеллект теперь 8, и у н
 
 #### Confirmation
 
-- **FR-033**: While a broadcast is running, a change Claude requests MUST wait for the GM's confirmation when it is a live action (FR-028) or when it changes what players can see now. A change is visible now when it changes the active terminal's player view, or the display name of a character assigned to a connected player.
+- **FR-033**: While a broadcast is running, a change Claude requests MUST wait for the GM's confirmation when it is a live action (FR-028) or when it changes what players can see now. A change is visible now when it changes the active terminal's player view. A character change never is, because the roster cannot change during a broadcast (FR-054).
   - The player view is what the Overseer's preview shows for the current state: the intro text, the hacking level, and the name, visibility, and availability of every menu item, record text, and command that players can reach there.
   - The application MUST decide by comparing the view before and after the change.
   - When any change in a step is visible now, the whole step MUST wait, and its confirmation MUST describe every change in it.
@@ -290,7 +290,7 @@ The GM tells Claude: «У Спока Интеллект теперь 8, и у н
   Nothing else MAY ask for confirmation: reading, preview, the session check, writing a pack whose run card is a new file, edits outside a broadcast, and edits during a broadcast that are not visible now.
 - **FR-034**: A confirmation MUST describe in Russian every effect of the request, naming each terminal, node, device, command, and character with its display name, and the states before and after. One request MUST produce one confirmation even when it contains many changes.
 - **FR-035**: When Claude's client supports dialogs, the confirmation MUST appear there. Otherwise it MUST appear in the Overseer as a «Claude просит подтвердить» card with «Подтвердить» and «Отклонить», next to the waiting player requests, with the same system notification (feature 028).
-- **FR-036**: A confirmation MUST end in exactly one outcome: confirmed and applied, refused as stale (FR-029), declined, expired after 10 minutes, or withdrawn. Only «confirmed» MAY change anything, and it MUST apply exactly the described change against the state it described.
+- **FR-036**: A confirmation MUST end in exactly one outcome: confirmed and applied, refused as stale (FR-029), declined, expired after 10 minutes, or withdrawn. Only «confirmed» MAY change anything, and it MUST apply exactly the described change against the state it described. A confirmed request of several ordered actions MUST apply them in that order, each only while it still makes the change the GM confirmed. Once one or more of them applied, the request MUST end confirmed when a later action fails, becomes impossible, or would make another change, or when access is disabled, the key is replaced, or the application closes. The applied actions stay and are reported by count, and nothing after them applies.
 - **FR-037**: A waiting confirmation MUST be withdrawn when any of these happens:
   - its target is resolved or changed by someone else;
   - access is disabled or the key is replaced;
@@ -344,7 +344,7 @@ The GM tells Claude: «У Спока Интеллект теперь 8, и у н
 
 #### Player characters
 
-- **FR-054**: Claude MUST be able to list, add, rename, and delete characters in the open player configuration and to set each character's Intelligence `1–10` and «Хакер» perk flag, with the Overseer's validation and rules for assigned characters.
+- **FR-054**: Claude MUST be able to list, add, rename, and delete characters in the open player configuration and to set each character's Intelligence `1–10` and «Хакер» perk flag, with the Overseer's validation and rules for assigned characters. During a broadcast every roster change MUST be refused with the reason, as the Overseer refuses it.
 - **FR-055**: A character's stable identifier MUST NOT change on rename or update. A new character MUST receive a stable identifier under the Overseer's rules.
 
 #### Records and visibility of Claude's actions

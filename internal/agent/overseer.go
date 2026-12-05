@@ -407,6 +407,10 @@ type Snapshot struct {
 	// first. It is empty when «НАЗАД» returns nowhere. Showing or clearing a
 	// terminal drops it.
 	ReturnRoute []string
+	// RuntimeTerminals lists the terminals the running broadcast keeps a
+	// runtime for: the active one and every one whose progress a switch
+	// preserved. App refuses a step that removes one of them.
+	RuntimeTerminals []string
 }
 
 // HackTarget is the hacking puzzle the players see: the active terminal, its
@@ -453,7 +457,7 @@ func (s Snapshot) BroadcastID() domain.BroadcastID {
 }
 
 // Broadcasting reports whether a broadcast is running. Confirmation rules A,
-// B, C, and H apply only then.
+// B, and C apply only then.
 func (s Snapshot) Broadcasting() bool {
 	return s.BroadcastID() != ""
 }

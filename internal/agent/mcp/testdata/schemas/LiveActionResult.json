@@ -17,6 +17,11 @@
     "situation": {
       "$ref": "#/$defs/fallout.terminal.agent.v1.GameSituation",
       "description": "Игровая ситуация после вызова."
+    },
+    "appliedActions": {
+      "type": "integer",
+      "description": "Сколько действий запроса применено, по порядку, когда в нём есть then; иначе 0.",
+      "minimum": 0
     }
   },
   "additionalProperties": false,

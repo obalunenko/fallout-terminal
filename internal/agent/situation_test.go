@@ -68,7 +68,7 @@ func TestGetSituationMatchesTheCoordinationState(t *testing.T) {
 		Kind: privatev1.PreviewDifferenceKind_PREVIEW_DIFFERENCE_KIND_NAME_CHANGED, NodeId: "n_cmd_open_evacuation",
 		Before: new("Открыть выход и подать сигнал"), After: &opened,
 	}}}
-	event := activity("player.action.request", "navigation-entry")
+	event := activity("player.action.outcome", "navigation-entry")
 	event.NodeID = "n_entry_vault_shutdown"
 	h.svc.OnActivity(event)
 
@@ -291,7 +291,7 @@ func commandText(t *testing.T, terminalID, nodeID string) string {
 func TestGetSituationHoldsTheFiftyLatestActions(t *testing.T) {
 	h := newGameHarness(t)
 	for range 60 {
-		h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+		h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 	}
 
 	situation := situationOf(t, h)

@@ -327,7 +327,7 @@ Result: all pass; `go fix -diff` reports nothing, and golangci-lint reports 0 is
 
 ## J7 — Characters
 
-**Scope**: User Story 8, FR-033 (rule H and character deletion), FR-054, FR-055 ([quickstart.md](quickstart.md) § J7). After this phase all 20 catalogue tools are registered.
+**Scope**: User Story 8, FR-033 (character changes and deletion), FR-054, FR-055 ([quickstart.md](quickstart.md) § J7). After this phase all 20 catalogue tools are registered.
 
 ### Real-client journey
 
@@ -346,7 +346,7 @@ These checks ran and passed on 2026-11-30 (macOS 27.0.1, Go 1.27.4).
   - Intelligence 11 is refused with `REJECTED` and the Overseer's wording «Интеллект должен быть целым числом от 1 до 10», and `players.json` stays unchanged;
   - deleting the unassigned «Престон Гарви» asks, and once the GM confirms it is gone from the roster and `players.json` (rule D);
   - J7 step 2, during a broadcast with «Пайпер Райт» held by a connected player and «Ник Валентайн» by one who disconnected: every roster change (the rename of «Пайпер Райт», renaming the unassigned «Спок Второй», renaming «Ник Валентайн», changing the Intelligence of «Пайпер Райт», and a deletion) is refused with `BROADCAST_RUNNING` without asking the GM; `players.json` stays unchanged.
-- **Finding — App refuses roster changes during a broadcast**: the coordinator refuses every `AddCharacter`, `UpdateCharacter`, and `DeleteCharacter` while a broadcast runs («player roster cannot change during a broadcast», `internal/control/service.go`), and the Overseer's character editor disables those controls then. App stays the only validator (research R7), so during a broadcast the changes that do not ask reach App at once and come back `BROADCAST_RUNNING` with App's reason, and the rename that asks ends `CONFIRMED` with `applied: false` and `BROADCAST_RUNNING`. **Resolution (implement step):** asking the GM to confirm a change App must refuse helps nobody, and the contract's call order refuses known preconditions before asking. So `change_character` now refuses every roster change during a broadcast with `BROADCAST_RUNNING` before asking, and rule H never applies. FR-033 (rule H), User Story 8's broadcast sentence, and quickstart J7 step 2 still describe the old rule and need a spec amendment. Acceptance Scenario 8.3's «rules for characters assigned to connected players» are App's: between broadcasts no character is assigned, and during one App refuses the deletion.
+- **Finding — App refuses roster changes during a broadcast**: the coordinator refuses every `AddCharacter`, `UpdateCharacter`, and `DeleteCharacter` while a broadcast runs («player roster cannot change during a broadcast», `internal/control/service.go`), and the Overseer's character editor disables those controls then. App stays the only validator (research R7), so during a broadcast the changes that do not ask reach App at once and come back `BROADCAST_RUNNING` with App's reason, and the rename that asks ends `CONFIRMED` with `applied: false` and `BROADCAST_RUNNING`. **Resolution (implement step):** asking the GM to confirm a change App must refuse helps nobody, and the contract's call order refuses known preconditions before asking. So `change_character` now refuses every roster change during a broadcast with `BROADCAST_RUNNING` before asking, and rule H never applies. FR-033 (rule H), User Story 8's broadcast sentence, and quickstart J7 step 2 still describe the old rule and need a spec amendment. **Amended (T208):** spec.md now says it: User Story 8, FR-033, and FR-054 refuse every roster change during a broadcast, as in the Overseer, and rule H is gone from contracts/agent-tools.md. Acceptance Scenario 8.3's «rules for characters assigned to connected players» are App's: between broadcasts no character is assigned, and during one App refuses the deletion.
 - **Tools (T104, T105)**, `internal/agent/characters_test.go` with the fake port: `list_characters` equals the roster and the logical sessions with their claims, connection, and role, and reports the player configuration's path and digest; no session gives `NO_SESSION`. `change_character`: add and update send App the trimmed complete profile with the current coordination revision and keep the ID App gives; Intelligence 0 or 11, a blank name, and a name over 80 characters are refused with `REJECTED`, the Overseer's wording, and a `ValidationIssue` naming the character, before anything reaches App; a stale or missing `based_on_roster_digest` gives `STALE` or `INVALID_ARGUMENT` without asking; a deletion always asks, applies on confirm, and changes nothing when declined; during a broadcast every change is refused with `BROADCAST_RUNNING` before asking, and a deletion confirmed after a broadcast started reports App's refusal; two coordination-only refusals are retried with the current revision (40, 41, 42), four in a row give `STALE`, and a roster change meanwhile stops the retries with `STALE`; no player configuration gives `NO_PLAYER_CONFIG`, an unknown character `NOT_FOUND`, and App's refusal `REJECTED` with «Не удалось изменить список игроков» and its reason. The `agent.request` records carry `add_character`, `update_character`, or `delete_character` and the character ID, never a name (FR-057).
 - **Port**, `agent_characters_test.go`: `TestAgentOverseerCharacterMethodsAreTheAppCommands` — a moved coordination revision is reported as `agent.ErrCoordinationStale` for add, update, and delete; an unknown character and the broadcast refusal are App's refusals; add, update, and delete change the coordinator's roster with the ID App gives. `TestAgentOverseerCharacterMethodsBeforeBind`.
 - **Completeness**: `TestRegisterAgentToolsServesTheImplementedTools` in `main_test.go` lists all 20 tools in catalogue order and equal to `agent.Catalogue()`.
@@ -445,7 +445,6 @@ A reviewer given only the Functional Requirements, the diff, and `CLAUDE.md` jud
 - **FR-030a — the history keeps the latest 10 000 actions** per broadcast and reports `truncated_before_sequence` beyond that.
 - **FR-019 — changed items need the based-on session in memory** (the last 16 authoring revisions); older bases and stale character changes are refused with the current revision only.
 - **FR-037 — a FILE guard is re-checked on state publications and at apply time**, so a run card changed on disk while its confirmation waits ends `STALE` at apply rather than `WITHDRAWN` at once.
-- **FR-033, User Story 8 — rule H can never apply.** App refuses every roster change during a broadcast, so `change_character` refuses before asking; FR-033, User Story 8, and quickstart J7 step 2 need a spec amendment.
 - **FR-035 — the cards sit in a fixed corner panel**, because the waiting player requests are modal dialogs; they are visible in every workspace.
 - **Pre-existing, outside this feature:** `installPlayerConfig` in `app.go` never sets `AuthoringRevision` in its result, so after the GM's own player-config change the window's revision lags until the next stale refusal.
 
@@ -478,7 +477,7 @@ A second independent check of the changed files found three more defects, each f
 
 - **FR-035 — no initial card read.** After the Overseer webview reloads, waiting cards appear only with the next `agent-confirmations` event; no bridge method lists them (the method count is fixed at 52).
 - **FR-035 — keyboard guard untested in WKWebView.** The Escape guard is proven in Chromium; the macOS webview was not run.
-- **FR-056 — some refusals are not logged one by one.** A late duplicate answer, and a `tools/call` refused by the protocol layer before dispatch, write no `agent.request`/`agent.outcome`; `agent.auth.refused` keeps one record per category per minute without a suppressed count (the contract's throttle).
+- **FR-056 — some refusals are not logged one by one.** A late duplicate answer writes no `agent.request`/`agent.outcome` (a `tools/call` refused before dispatch does since T201); `agent.auth.refused` keeps one record per category per minute without a suppressed count (the contract's throttle).
 
 ## Convergence pass (Phase 12, T130–T131)
 
@@ -716,3 +715,185 @@ Still open:
 - Authentication refusals are throttled to one record per category per minute, as the contract says.
 - No test measures the 200 ms read-latency goal. The test only proves a read does not wait on the public-access command lock.
 - Two public-access snapshots of the same generation could in theory be accepted out of order. The agent's view would then lag until the next publication.
+
+## Convergence pass (Phase 20, T201–T212)
+
+All 12 tasks are implemented and checked off. Each behaviour change has a closing test that was seen failing with the change taken out (`go test -overlay` with the previous file or the fix disabled), except T203's tests, which exercise a request field that did not exist, and T208, a spec amendment.
+
+- **T201 (constitution, Observability):** a `tools/call` of a state-changing tool that the endpoint refuses before dispatch writes `agent.request` and `agent.outcome` with `failure` `busy`, `request_too_large`, `invalid_request`, or `invalid_params`; reads stay aggregated. Tests: `TestCallsRefusedBeforeDispatchAreLogged` (9 refusals), `TestCallsRefusedWhileBusyAreLoggedAndReadsAreNot`.
+- **T202 (FR-033):** a command's output text is part of the active terminal's player view. Real-App test `TestAgentCommandOutputPlayersHoldWaitsForTheGM` shows the players' tree holds that text before anyone runs the command, so editing it during a broadcast waits for the GM.
+- **T203 (US4, FR-034):** `perform_live_action` takes up to seven more actions in `then`, under one confirmation, applied in order (the GM chose this design over a spec amendment). Real-App tests: `TestAgentBatchApprovesTheDoorAndMovesTheTurretInOneConfirmation` (quickstart J4 step 1) and `TestAgentBatchStopsWhenTheGMChangesTheFacilityBetweenItsActions`.
+- **T204 (FR-030a):** history entries take the committed outcome, and a fault-blocked entry or command is one FACILITY_REFUSED entry. Test: `TestPlayerActionsRecordTheOutcomeOfTheAction`.
+- **T205 (FR-031):** a waiting «НАЗАД» return is recorded from the published state under the GM's request ID, with its decision. Real-App test: `TestAgentCatchUpWaitSeesAWaitingReturn`.
+- **T206 (FR-017):** removing a terminal the broadcast keeps is refused before asking, in the Overseer's wording, with the step's other problems. Real-App test: `TestAgentDeletingTheActiveTerminalIsRefusedBeforeAsking`.
+- **T207 (FR-034):** device and scene resets name what players will see, through `live.CandidateDifferences`. Real-App test: `TestAgentResetConfirmationDescribesWhatPlayersWillSee`.
+- **T208:** spec amended (US8, FR-033, FR-054): every roster change is refused during a broadcast, as in the Overseer; rule H removed.
+- **T209 (FR-043):** run-card fault lines name where each block applies. Goldens and `TestAgentJ5WritesTheHandoutPack`.
+- **T210:** a browser's GET or CORS preflight is refused with 403 and logged. Test: `TestServeHTTPRefusesAndLogsABrowsersGetOrPreflight`.
+- **T211 (FR-036):** a terminal change with a progress choice is withdrawn when a hack its confirmation did not name starts.
+- **T212 (FR-037):** `start_broadcast` is withdrawn when the session or player configuration changes while it waits.
+
+### Independent check of Phase 20
+
+The reviewer, given only the FRs, the diff, and `CLAUDE.md`, found no `missing` items and rated FR-007, FR-017, FR-029, FR-033, FR-036, and FR-056 `at risk`. Each is closed by a test:
+
+- **FR-007, FR-036, FR-056 — a stop part way through a batch:** the engine turned a partly applied batch into WITHDRAWN with no applied actions. Now the batch stops at the next action, the outcome stays CONFIRMED with `applied_actions` and only the applied effects, and the record says `partially_applied`. The stop also cancels a confirmed call's context synchronously instead of from a `context.AfterFunc` goroutine. That second change fixed a real pre-existing race: `TestAgentAccessStopWithdrawsAConfirmedChangeThatWaitsForTheCommandLock` failed in 17 of 30 package runs here and 19 of 30 on the untouched HEAD, because a confirmed change could take the command lock before the asynchronous cancel ran; it now passes 30 of 30.
+- **FR-034, FR-036 — a later action whose described change no longer holds:** it is prepared again and applies only when its own effect lines match the confirmed ones.
+- **FR-017, FR-037 — live terminals:** a terminal only on the «НАЗАД» route may be deleted (App and the Overseer allow it); a deletion is withdrawn when its terminal goes live while it waits; the refusal reports every problem of the step.
+- **FR-033 — command output:** the real-App test above proves players hold the text now.
+
+### Gates
+
+| Gate | Result |
+|---|---|
+| `go fix ./...` | no edits beyond this pass's |
+| `task fmt:check`, `task vet`, `task lint` | exit 0, 0 lint issues |
+| `task test`, `task test:race` | exit 0 |
+| `task proto:check`, `task proto:breaking`, `task bindings:check` (52 methods, 9 events), `task secret-leak:check` | exit 0 |
+| `task agent:conformance` | exit 0, baseline unchanged |
+| `task browser:test` | NOT RUN: Phase 20 changes no frontend, Overseer bridge, or player code |
+| Real-client journeys | NOT RUN, as before |
+
+## Convergence pass (Phase 21, T213–T219)
+
+All 7 tasks are implemented and checked off. Each behaviour change has a closing test that was seen failing with the change taken out (`go test -overlay` with the fix disabled). T218 and T219 are documentation only.
+
+- **T213 (FR-056, SC-008):** a batch of live actions that applies without asking and whose request ends after some actions applied answers with its result, and its `agent.outcome` record says `partially_applied` with `applied_actions` instead of `not_applied`/`cancelled`. Test: `TestPerformLiveActionBatchAsksOnceAndAppliesInOrder/a_request_that_ends_part_way_reports_what_applied`.
+- **T214 (FR-034, US4):** a later action of a batch is described on the state the earlier ones leave: a request an earlier `decide_player_request` decides no longer waits, so «approve the request, then show the other terminal» does not say it cancels the request, and it applies in full. Before, it always stopped after the approval. Real-App test: `TestAgentBatchApprovesTheRequestThenShowsAnotherTerminal`; unit tests for the same batch and for a second decision on the same request. Only the decided request is foreseen: approving a navigation or «НАЗАД» request moves the players, so a later terminal change in the same call stops. The contract and the `run-live-game` playbook say to make it a separate call.
+- **T215 (FR-030a):** a fault-blocked hack guess or pattern is one history entry, its `hack.guess` or `hack.pattern` event's. Test: `TestPlayerActionsRecordAFaultBlockedGuessOnce`.
+- **T216 (FR-004, Edge Case):** the key check runs before the method check, so a `GET` or `DELETE` without `Origin` and without the key is refused with 401 and logged. Test: `TestServeHTTPRefusesAndLogsABrowsersGetOrPreflight`. `task agent:conformance` still passes its baseline.
+- **T217 (FR-043):** a device fault's run-card line names the terminals the coordinator blocks, through `domain.ContentReferencesDevice`, which the coordinator now uses too, or says no terminal is affected. Tests: `TestRenderNamesTheTerminalsADeviceFaultBlocks`, the goldens, and `TestAgentJ5WritesTheHandoutPack`.
+- **T218:** research R9 says «НАЗАД» returns reach the history from published states.
+- **T219:** rule H is gone from `plan.md` and the code comments. The § User Story 8 finding notes that T208 made the amendment.
+
+### Independent check of Phase 21
+
+The reviewer was given only the FRs, the diff against HEAD (Phases 20 and 21), and `CLAUDE.md`. It found nothing `missing`, and it rated FR-029, FR-030a, FR-034, and FR-036 `at risk`:
+
+- **FR-034, FR-036 — a later action's player view:** the batch compared a later action's effects without its «Игроки увидят» lines. A device change confirmed with what players of «t_demo1» would see could therefore apply after an earlier action showed them «t_demo2». Now every line is compared, so such an action stops. The change breaks no existing test. Real-App test: `TestAgentBatchStopsADeviceChangeWhosePlayerViewAnEarlierActionChanged`, seen failing under the old comparison.
+- **FR-030a — interleaved delivery:** a «НАЗАД» return entry observed from a state between a fault-blocked command and its «invalid» `command.request_outcome` made that outcome a second entry. The history now remembers the blocked request by ID. Test: `TestPlayerActionsDropABlockedCommandsOutcomeAfterAReturn`, seen failing before.
+- **FR-029, FR-036 — a batch that stops part way stays `CONFIRMED`, `applied = false`, with `applied_actions`:** this is the ordered-batch design the GM chose for T203. `TestAgentBatchStopsWhenTheGMChangesTheFacilityBetweenItsActions` asserts it. A later action that depends on a facility change made by an earlier action, such as a reset after a force on the same device, is described on the state before the batch, so it stops. It never applies unconfirmed. Open concern. **Amended (T220):** spec.md FR-036 now states the ordered-batch rule: a confirmed request of several actions applies them in order, each only while it still makes the confirmed change. Once some applied, a later action that fails, becomes impossible, or would make another change, or a stop (disable, key replacement, quit), ends it confirmed, with the applied actions kept and counted and nothing after them applied.
+- **FR-030a — returns from published states (open concern):** a return whose target the GM shows by hand while it waits is recorded as `succeeded`, and a return requested and decided between two state deliveries leaves no entry. Both follow from research R9: the coordinator does not audit returns.
+
+### Gates
+
+| Gate | Result |
+|---|---|
+| `go fix ./...` | no edits |
+| `task fmt:check`, `task vet`, `task lint` | exit 0, 0 lint issues |
+| `task test`, `task test:race` | exit 0 |
+| `task proto:check`, `task proto:breaking`, `task bindings:check` (52 methods, 9 events), `task secret-leak:check` | exit 0 |
+| `task agent:conformance` | exit 0, baseline unchanged after the admission-order change |
+| `task browser:test` | NOT RUN: Phase 21 changes no frontend, Overseer bridge, or player code |
+| Real-client journeys | NOT RUN, as before |
+
+## Convergence pass (Phase 22, T220–T222)
+
+All 3 tasks are implemented and checked off. T222's test was seen failing with the change taken out. T220 and T221 change only the spec and the docs.
+
+- **T220 (FR-036):** spec amended, wording only, through `/speckit-companion-amend`. FR-036 states the ordered-batch rule. See the **Amended (T220)** note in § Independent check of Phase 21.
+- **T221 (FR-056):** `contracts/mcp-endpoint.md` § Logging and `docs/runtime-logs.md` list the `agent.outcome` values `applied`, `not_applied`, and `partially_applied`, with `applied_actions`, and say what `failure` a partly applied batch writes.
+- **T222:** a batch that applied part way without asking reports `outcome.confirmation = NOT_REQUIRED`, not `UNSPECIFIED`. Test: `TestPerformLiveActionBatchAsksOnceAndAppliesInOrder/a_request_that_ends_part_way_reports_what_applied`.
+
+### Independent check of Phase 22
+
+The reviewer was given only the FRs, this pass's diff, and `CLAUDE.md`. It found nothing `missing`. It rated FR-036 and FR-038 `at risk` and found two wrong statements in the docs:
+
+- **FR-036, wording:** the first amendment text said that a cancelled request, and a stop before anything applied, also end confirmed. Neither does:
+  - The GM's answer decides a confirmed request, so a `tasks/cancel` does not stop it (§ `tasks/cancel`).
+  - A stop before any action applied ends `WITHDRAWN`, as for one action (FR-037).
+  
+  FR-036 now says the batch rule applies once some action applied, and names the stops (disable, key replacement, quit).
+- **FR-036, FR-056 — a request that ends while a later action waits for the command lock:** App refuses that action as a context that ended. The batch reported it as `NO_SESSION`, «Сессия закрылась до сохранения», and logged `failure` `no_session`. It now reports the stop (`REJECTED`, «запрос Claude отменён…») and logs `rejected`. Test: `…/a_request_that_ends_while_a_later_action_waits_reports_the_stop`, seen failing before.
+- **FR-036, SC-008 — a later action that panics:** the result reported nothing applied, and the record said `not_applied`, although the first change stayed. Now the panic stops the batch like a failure, with `INTERNAL`, `applied_actions`, and `partially_applied`. Test: `…/a_later_action_that_panics_reports_what_applied`, seen failing before. A panic reading the situation after every action applied still reports nothing applied. This is marked `// simplified:` in `applyLiveBatch`.
+- **Docs:**
+  - A batch action that went stale is logged `rejected`, because a batch whose changes applied never says `STALE`. The logging docs now say so.
+  - A partly applied batch carries `isError: true`. `contracts/agent-tools.md` § Results and errors now says so; it had limited `isError` to calls that applied nothing.
+- **FR-038 — Claude cannot cancel after the GM confirmed:** this is by design. A `tasks/cancel` that arrives while the GM's «Подтвердить» applies completes with the GM's result (FR-036). Test: `TestConfirmationTaskCancelLosesToADecisionInProgress`.
+
+### Gates
+
+| Gate | Result |
+|---|---|
+| `go fix ./...` | no edits |
+| `task fmt:check`, `task vet`, `task lint` | exit 0, 0 lint issues |
+| `task test`, `task test:race` | exit 0 |
+| `task proto:check`, `task proto:breaking`, `task bindings:check` (52 methods, 9 events), `task secret-leak:check` | exit 0. `proto:check` rewrites the descriptor set with the same bytes |
+| `task agent:conformance` | exit 0, baseline unchanged |
+| `task browser:test` | NOT RUN: Phase 22 changes no frontend, Overseer bridge, or player code |
+| Real-client journeys | NOT RUN, as before |
+
+## Code review (high) after Phase 22
+
+`/code-review high` of the uncommitted diff found 8 issues. The GM chose to fix all of them, including a redesign of how a batch describes its later actions. Each fix has a test that was seen failing with the fix taken out (`go test -overlay`), except the two wording fixes.
+
+- **Batch, later actions described on the foreseen state (FR-034, FR-036):** a later action was described on the state before the batch. So «show T, then open the door» stopped after the terminal change, because the door's «Игроки увидят» lines changed. `afterLive` now projects what an earlier action is foreseen to do:
+  - a decided request no longer waits;
+  - an approved navigation or «НАЗАД» request moves the players along the route;
+  - showing or clearing a terminal moves them, cancels the waiting requests, and drops the route.
+
+  A later action's guard reads the current state through the same projection (`DependencyGuard.Through`), so the batch still waits for an unchanged state. Device changes are not projected, because App alone previews what players see. A hack action or another terminal change after a move is refused before asking, because the hack on the new terminal is unknown.
+  - Real-App test: `TestAgentBatchDescribesADeviceChangeOnTheTerminalAnEarlierActionShows`. It replaces `TestAgentBatchStopsADeviceChangeWhosePlayerViewAnEarlierActionChanged`, whose stop this design removes.
+  - Unit tests: `…/a_terminal_change,_then_stopping_the_broadcast,_applies_in_full`, `…/an_approved_return,_then_stopping_the_broadcast,_applies_in_full`, and three `…is_refused_before_asking` cases.
+- **Batch, session saves without a facility result (FR-036):** `reset_command_state`, and a decision without a facility action, save the session but report no revision. A later session-guarded action, such as `reset_scene`, therefore stopped as if someone else had changed the session. The batch now reads the session revision right after such an action. A change someone else saves in that instant counts as the batch's own; this is marked `// simplified:`. Test: `…/a_command-state_reset,_then_a_scene_reset,_applies_in_full`.
+- **Authoring, deleting a terminal that goes live (FR-037, FR-019):** the withdrawal said the session had changed («Перечитайте и повторите») when only the live terminal had. It now gives the Overseer's «АКТИВНЫЙ ИЛИ СОХРАНЁННЫЙ ТЕРМИНАЛ НЕЛЬЗЯ УДАЛИТЬ» with the terminal as the issue's target. Test: `TestApplyAuthoringChanges…/withdrawn_when_the_terminal_goes_live_meanwhile`.
+- **History, the end of a «НАЗАД» return (FR-030a, FR-031):**
+  - A second failure with a notice like the first was recorded `declined`. It is now `failed`, because the coordinator sets a notice on every failure.
+  - An end the GM did not decide, such as a facility replacement or the GM showing the source again, was also recorded `declined`. It is now `superseded`.
+  - `declined` needs the players on the source with no notice, the same route, and the same facility revision, as a rejection leaves them.
+
+  Test: three new rows of `TestWaitForGameEventCatchesUpWithAWaitingReturn`.
+- **Endpoint, busy refusals (FR-056, Constitution Observability):** each 503 copied the session twice to log its revisions, exactly when the endpoint is saturated. A refused call now takes one reading. A `busy` refusal reads the last state `OnState` delivered, so it copies no session. The records stay, as the constitution requires. Test: `TestRefuseCallWhileBusyCopiesNoSession`.
+- **Pre-existing, terminal change with a hack choice (FR-036):** a choice to keep or discard a hack could apply to a puzzle that replaced the one the GM was shown. A terminal change that names an unfinished hack is now also guarded on that puzzle and its stage (`HackGuard`). Test: `…/with_a_choice_withdrawn_when_the_hack_it_names_is_{replaced_by_another,solved}`.
+- **Wording:** the partial-batch message says «Действие 1 применено» instead of «Действия 1–1 применены», and `recoveryPath`'s doc comment is back on `recoveryPath`.
+
+Contracts updated: `agent-tools.md` § Live actions (batch paragraph, terminal-change guards), `mcp-endpoint.md` § Logging (busy refusals), `data-model.md` and research R9 (return outcomes), and the `run-live-game` playbook.
+
+## Second code review (high)
+
+A second `/code-review high`, on the diff with the first review's fixes, found 4 issues. The GM chose to fix all of them. Each fix has a test that was seen failing with the fix taken out.
+
+- **Batch, broadcast changes (FR-034, FR-036):** `afterLive` does not foresee the start or the end of the broadcast. A new broadcast's ID and terminal are App's, and no terminal is shown after one ends. So «start the broadcast, then show a terminal» stopped after the start. `start_broadcast` and `stop_broadcast` must now be the last action of a call, or the call is refused before asking. Tests: `…/a_broadcast_start_before_a_terminal_change_is_refused_before_asking`, `…/a_broadcast_end_before_a_scene_reset_is_refused_before_asking`.
+- **Batch, a player request that arrives while it waits (FR-029, FR-036):** the guards keep the confirmation valid, but the later terminal change gained a «Запрос игрока … ждёт решения → отменён» line, so the batch stopped where one action would have applied. The comparison now leaves out the lines naming what waits for the GM's decision; «Запрос игрока, который будет ждать решения в момент подтверждения: отменится» already covers them. The «Игроки увидят» lines stay strict. Test: `…/a_player_request_that_arrives_while_it_waits_does_not_stop_it`.
+- **Busy refusals (FR-056):** each busy refusal still wrote a correlated pair. They are now counted per tool and minute as `agent.busy`, written as a warning, like `agent.reads`. This departs from Local Agent Access (Observability), so it is recorded in plan.md § Complexity Tracking. The first review's «last delivered state» reading is gone with it: a refused call takes one snapshot for its revisions before and after. Tests: `TestServiceCountsBusyRefusals`, `TestCallsRefusedWhileBusyAreCountedAndReadsAreNot`, `TestAgentLogSinkWritesRecordsToTheApplicationLogger`.
+- **Authoring, a state without the session (FR-037):** the withdrawal reason read the terminal's name from a nil session while the session closed during a broadcast, and panicked into `INTERNAL`. It now falls back to the terminal ID. Test: `TestApplyAuthoringChangesRefusesRemovingALiveTerminalBeforeAsking/withdrawn_while_the_session_closes`.
+
+Contracts updated: `agent-tools.md` § Live actions, `mcp-endpoint.md` (admission and § Logging), `docs/runtime-logs.md`, and the `run-live-game` playbook.
+
+## Third code review (high)
+
+A third `/code-review high` found 6 issues. The GM chose to fix all of them, the first by extending the batch projection. Each fix has a test that was seen failing with the fix taken out.
+
+- **Batch, its own player and hack changes (FR-034, FR-036):** a later action was guarded on players and hacks as before the batch, so «give B a character, then control» and «force the hack's success, then show another terminal» stopped after the first action. `afterLive` now also foresees `set_controller`, `assign_character`, `release_character`, `move_character`, and `rename_logical_session`, as the coordinator applies them, and a forced success. A terminal change after a move or a `reset_failed_hack`, and a hack action after any action that changes or leaves the hack, is refused before asking, because that hack is unknown until it applies.
+  - Real-App test: `TestAgentBatchChangesPlayersAsTheCoordinatorDoes`, which covers a character then control, control then a release, and a rename then control.
+  - Unit tests: `…/a_forced_hack_success,_then_a_terminal_change,_applies_in_full`, `…/a_hack_action_after_a_forced_hack_success_is_refused_before_asking`.
+- **Batch outcome (FR-036):** the result listed a later action's effects as described before the batch, so a request a terminal change cancelled could be missing or wrong. A confirmed batch that applied in full listed the confirmation's lines. Each applied action is now listed as it applied. Test: the last assertion of `…/a_player_request_that_arrives_while_it_waits_does_not_stop_it`.
+- **Late panics (SC-008):**
+  - A panic after a confirmed batch stopped part way reported `not_applied`. It now reports `applied_actions` and `partially_applied`.
+  - A panic reading the situation after every action applied reported nothing applied. The result now goes without the situation, and the earlier `// simplified:` note is gone.
+
+  Tests: `…/a_panic_after_the_batch_stopped_part_way_reports_what_applied`, `…/a_panic_after_every_action_applied_still_reports_them`.
+- **History (FR-030a):** the remembered fault-blocked request was also set for a blocked menu entry, which gets no «invalid» outcome, and it survived a broadcast change, so a later outcome with the same request ID could be dropped. It is now set only for a command and cleared with the broadcast. Test: `TestPlayerActionsKeepALaterOutcomeOfABlockedRequestID`.
+- **Endpoint (FR-056):** a body the client stopped sending was logged as an `invalid_request` refusal of the call. Only a wrong media type or an oversized body is logged now. Test: `TestServeHTTPLogsNoRefusalForABodyTheClientStopsSending`.
+
+Contracts updated: `agent-tools.md` § Live actions, `mcp-endpoint.md` § Logging, and the `run-live-game` playbook.
+
+## Fourth code review (high)
+
+A fourth `/code-review high` found 5 issues. The GM chose to fix the first four and to keep the fifth as the contract has it. Each fix has a test that was seen failing with the fix taken out.
+
+- **Contradictory stop message (SC-008):** a later action's refusal kept its «Ничего не изменено» or «ничего не применено» next to «Действие 1 применено», so Claude could think nothing applied and retry. A batch's refusal now says «само оно не применено». Test: the message assertions of `…/someone_else_changing_what_a_later_action_depends_on_stops_it`.
+- **An action counted only after reading the state (SC-008):** a panic reading the revisions right after an action applied lost that action, and at the first action reported nothing applied. An action now counts as applied as soon as App applied it. Test: `…/a_panic_right_after_the_first_action_applied_reports_it`.
+- **`facility_result`:** a batch reported only its last action's facility result, which is empty after a non-facility action. It now reports the newest one an applied action had. Test: `…/the_result_keeps_the_newest_facility_result`.
+- **Target IDs of a refused batch (FR-056):** a batch refused at a later action logged the earlier actions' targets without an action. Targets and actions are now set together, once every action is prepared. Test: the record assertion of `…is_refused_before_asking`.
+- **Kept: the tool a refusal record names (FR-056, Observability):** the reviewer proposed naming the tool from `Mcp-Name` rather than the body for refusals before the routing check. The GM kept the contract instead (`mcp-endpoint.md`: the body's tool, or `Mcp-Name`'s before the body is read). With the header's name, a call that names a state-changing tool in its body behind a read's header would leave no record. `TestCallsRefusedBeforeDispatchAreLogged` («routing header») pins this.
+
+## Fifth code review (high)
+
+A fifth `/code-review high` found 5 issues. The GM chose to fix all of them, the third in part. Each fix has a test that was seen failing with the fix taken out.
+
+- **Batch, someone else's session save (FR-029, FR-036):** the first review's fix read the session revision after every action, so a save the GM made while a controller change waited for the command lock counted as the batch's own, and a later `reset_scene` applied on a revision nobody confirmed. Only `reset_command_state` and a decision, which can save the session without reporting it, now move the batch's session revision on. Test: `…/someone_else's_session_save_during_a_controller_change_stops_a_scene_reset`.
+- **Batch, a second panic (SC-008):** a panic reading a stopped batch's situation made the recovery read it again, panic again, and report nothing applied. The recovery now builds the result without the situation. Test: `…/a_panic_reading_a_stopped_batch's_situation_reports_what_applied`.
+- **History, a return the GM did not decide (FR-030a):** a return was recorded `succeeded` whenever players reached its target, also when the GM showed that terminal by hand. `succeeded` now also needs the «НАЗАД» route to have lost only its last point and the same facility revision; otherwise the end is `superseded`. On a route of one point the GM's own move leaves the same state as an approval, so it still reads as approved (research R9, open concern). Test: two new rows of `TestWaitForGameEventCatchesUpWithAWaitingReturn`.
+- **Batch, a cleared screen (FR-034):** «clear the screen, then show B» was refused as depending on an unknown hack, although a cleared screen shows none. Test: `…/clearing_the_screen,_then_showing_a_terminal,_applies_in_full`.
+- **Batch, the first action's refusal:** it lacked «Действие 1 из N». Test: `…/a_first_action_App_refuses_is_named`.

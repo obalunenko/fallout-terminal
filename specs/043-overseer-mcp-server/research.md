@@ -17,7 +17,7 @@ These sources were read on 2026-11-30:
 ## R1. Protocol revision and transport
 
 **Decision**: The endpoint speaks MCP revision `2026-07-28` over stateless Streamable HTTP at `POST http://127.0.0.1:3691/mcp`.
-- Only `POST` is accepted. `GET` and `DELETE` return 405.
+- Only `POST` is accepted. `GET` and `DELETE` with the key return 405; without it, the key check refuses them first, so the refusal is logged.
 - Every request carries `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method`, and `Mcp-Name` where the method requires it. They MUST match the body's `_meta["io.modelcontextprotocol/protocolVersion"]`, method, and name, or the request gets a 400 with `-32020`.
 - A legacy `initialize`, or any other revision, gets JSON-RPC `-32022` with `data.supported: ["2026-07-28"]`.
 
@@ -172,9 +172,9 @@ These sources were read on 2026-11-30:
 
 ## R8. «Visible now» detection
 
-**Decision**: During a broadcast, `apply_authoring_changes` builds its candidate session and compares the active terminal's player view before and after. The view comes from the pure `live.ExplainSession(session)` (the source of `DescribePresentation`), plus the terminal's `intro_text` and `hack_level`. It covers each node's player name, visibility, availability, and block texts.
+**Decision**: During a broadcast, `apply_authoring_changes` builds its candidate session and compares the active terminal's player view before and after. The view comes from the pure `live.ExplainSession(session)` (the source of `DescribePresentation`), plus the terminal's `intro_text` and `hack_level`. It covers each node's player name, visibility, availability, and block texts, and each command's output text as players read it when they run the command: the frozen result of an executed state change, or the authored text.
 - A difference means the step needs confirmation.
-- In `change_character`, renaming a character that is assigned to a connected logical session is visible now.
+- No `change_character` change is visible now: during a broadcast every roster change is refused, as in the Overseer (FR-054).
 - Deletions are always confirmed (FR-033).
 
 **Rationale**:
@@ -186,6 +186,7 @@ These sources were read on 2026-11-30:
 **Decision**:
 - **Feed**: `App.recordAuditEvents` already receives every `controlservice.AuditEvent`, which is the Principle VIII semantic trail. It gains an `activityObserver` fan-out to `agent.History`.
 - **Entries**: Each entry stores the safe identifiers from the event: sequence, time, name category, logical session, terminal, command, request, decision, outcome, and puzzle.
+- **Returns**: The coordinator does not audit a «НАЗАД» return request or its decision. They reach the history from published states instead: a state that gains a return request (`PendingTerminalNavigation` with direction `return`) adds TERMINAL_NAVIGATION_REQUESTED, and the first later state without it adds TERMINAL_NAVIGATION_DECIDED, its outcome read from where the players are and what the coordinator left (data-model.md § audit events). An end the state does not tell apart from other causes is recorded `superseded`, never as a GM decision. One case stays ambiguous: on a route of one point, the GM showing the target by hand also leaves the route empty, so it reads as approved.
 - **Labels**: Character and item labels are resolved at read time from the current snapshot, so a renamed character reads with its current name.
 - **Broadcast scope**: The history covers one broadcast. It is cleared on `broadcast.start` and on `broadcast.end` after waiters are released.
 - **Cap**: 10 000 entries. Beyond that the oldest entries drop and the page reports `truncatedBeforeSequence`.
@@ -193,7 +194,7 @@ These sources were read on 2026-11-30:
 - **Polling**: The task's `pollIntervalMs` is 1000. Claude Code clamps it to 250–30 000 and re-reads it on every poll, which keeps detection within the 2 s goal (SC-004).
 
 **Rationale**:
-- One source keeps the history, the retained log, and the Overseer consistent.
+- The audit trail, which is also the retained log's source, keeps the history, the log, and the Overseer consistent. Returns, which the trail leaves out, come from the published states the Overseer shows.
 - Names stay out of the retained log because history entries never reach the logger.
 
 **Alternative rejected**: *Parse the retained log files.* That is forbidden by Principle VIII («not a source for replay») and by FR-030a.

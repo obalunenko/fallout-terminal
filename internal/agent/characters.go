@@ -63,9 +63,8 @@ func ListCharacters(_ context.Context, call *Call) (Reply, error) {
 // A deletion always waits for the GM (rule D). Every other change goes to
 // App at once, and App's rules decide. App refuses every roster change while
 // a broadcast runs, and the Overseer disables its character editor then, so
-// during a broadcast the call is refused before it asks: rule H (a rename
-// players see now) can never apply, and the GM is never asked to confirm a
-// change App would refuse.
+// during a broadcast the call is refused before it asks (FR-054), and the GM
+// is never asked to confirm a change App would refuse.
 func ChangeCharacter(overseer Overseer) Handler {
 	return func(ctx context.Context, call *Call) (Reply, error) {
 		request := call.Request.(*agentv1.ChangeCharacterRequest)

@@ -365,7 +365,7 @@ func (c card) fault(condition domain.DiagnosticCondition) string {
 	}
 	fields := []string{"ничего не блокирует"}
 	if len(capabilities) > 0 {
-		fields[0] = "блокирует " + strings.Join(capabilities, ", ")
+		fields[0] = "блокирует " + strings.Join(capabilities, ", ") + c.faultScope(condition)
 	}
 	fields = append(fields, paths...)
 
@@ -384,6 +384,37 @@ func (c card) fault(condition domain.DiagnosticCondition) string {
 		fields = append(fields, "восстановление: нет")
 	}
 	return named(condition.Name, condition.ID) + ": " + strings.Join(fields, "; ")
+}
+
+// faultScope names where a condition's blocks apply, as the coordinator
+// applies them: on its own terminal, or on every terminal whose content
+// refers to its device (see domain.ContentReferencesDevice).
+func (c card) faultScope(condition domain.DiagnosticCondition) string {
+	switch {
+	case condition.Terminal != nil:
+		return " на терминале " + quote(c.terminalName(condition.Terminal.TerminalID))
+	case condition.Device != nil:
+		name := condition.Device.DeviceID
+		if device, ok := c.device(condition.Device.DeviceID); ok {
+			name = device.Name
+		}
+		var terminals []string
+		for _, terminal := range c.session.Terminals {
+			if domain.ContentReferencesDevice(terminal.Root, &c.facility, condition.Device.DeviceID) {
+				terminals = append(terminals, quote(terminal.Name))
+			}
+		}
+		related := " связано с устройством " + quote(name)
+		switch len(terminals) {
+		case 0:
+			return " ни на одном терминале: ни одно меню не" + related
+		case 1:
+			return " на терминале " + terminals[0] + " (его меню" + related + ")"
+		default:
+			return " на терминалах " + strings.Join(terminals, ", ") + " (их меню" + related + ")"
+		}
+	}
+	return ""
 }
 
 // recoveryPath describes a recovery reference that resolves, as the session

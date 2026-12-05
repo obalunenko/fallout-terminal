@@ -807,6 +807,33 @@ message PerformLiveActionRequest {
     MoveCharacter move_character = 17;
     RenameLogicalSession rename_logical_session = 18;
   }
+  // Следующие действия того же запроса ведущего, по порядку, не больше 7: одно
+  // подтверждение на все; действие, которое предыдущие сделали невозможным,
+  // останавливает остальные.
+  repeated LiveAction then = 19;
+}
+
+message LiveAction {
+  oneof action {
+    StartBroadcast start_broadcast = 1;
+    StopBroadcast stop_broadcast = 2;
+    ActivateTerminal activate_terminal = 3;
+    ClearTerminal clear_terminal = 4;
+    DecidePlayerRequest decide_player_request = 5;
+    RunDeviceTransition run_device_transition = 6;
+    ForceDeviceState force_device_state = 7;
+    SetFaultActive set_fault_active = 8;
+    ResetDevice reset_device = 9;
+    ResetScene reset_scene = 10;
+    ResetCommandState reset_command_state = 11;
+    ResetFailedHack reset_failed_hack = 12;
+    ForceHackSuccess force_hack_success = 13;
+    SetController set_controller = 14;
+    AssignCharacter assign_character = 15;
+    ReleaseCharacter release_character = 16;
+    MoveCharacter move_character = 17;
+    RenameLogicalSession rename_logical_session = 18;
+  }
 }
 
 message LiveActionResult {
@@ -814,6 +841,8 @@ message LiveActionResult {
   Revisions revisions = 2;
   fallout.terminal.private.v1.FacilityOperationResult facility_result = 3;
   GameSituation situation = 4;
+  // Сколько действий запроса с then применено, по порядку.
+  uint32 applied_actions = 5;
 }
 
 // ─── Characters ──────────────────────────────────────────────────────────

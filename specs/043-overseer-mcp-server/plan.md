@@ -293,7 +293,7 @@ Story-specific foundations move into their stories:
 5. **US5, pack**: `CreateAt`/`OpenAt`, path rules, `open_session`, `create_session`, the player-config tools, the run-card renderer, and `write_handout_pack` over the open session.
 6. **US7, check**: `App.CheckSession`, the `CheckSession` desktop method, the «ПРОВЕРИТЬ СЕССИЮ» report, `check_session` as a task, seeded-problem tests, and the Playwright `session-check.spec.mjs`.
 7. **US6, playbooks**: final Russian content, and the example-execution tests against the demo sessions. These come after US7, because the examples call `check_session`.
-8. **US8, characters**: `change_character` with the roster guard and rule H.
+8. **US8, characters**: `change_character` with the roster guard. During a broadcast every roster change is refused with `BROADCAST_RUNNING`, as in the Overseer (FR-033, FR-054).
 
 ### Phase 4: Integration and Packaging
 
@@ -362,4 +362,8 @@ With `--requirements`, the suite checks the baseline only against the scenarios 
 
 ## Complexity Tracking
 
-No constitution violation needs a justification. The deviation from Principle III that the feature requires is governed by the 8.5.0 amendment, «Local Agent Access», and is not an exception.
+The deviation from Principle III that the feature requires is governed by the 8.5.0 amendment, «Local Agent Access», and is not an exception. One exception is recorded:
+
+| Violation | Rationale | Owner | Duration | Rejected simpler alternative |
+|---|---|---|---|---|
+| Local Agent Access, Observability: a `tools/call` of a state-changing tool refused at check 4 (busy) writes no correlated `agent.request` and `agent.outcome` pair. It is counted per tool and minute as `agent.busy` with a `count`. | Busy refusals come when the endpoint is saturated. One pair per refusal lets an authenticated client grow the retained log without bound exactly while the server sheds load (second code review). The count keeps every attempt in the log, and the throttled `agent.auth.refused` (`in_flight`) keeps when it happened. | Project owner | Until a constitution amendment allows aggregating saturation refusals or the exception is reverted; reviewed at the next amendment. | Writing the pair for every busy refusal, as the constitution asks. Writing it only for the first busy refusal of a tool in a minute, which still leaves the rest uncorrelated and adds a second mechanism. |

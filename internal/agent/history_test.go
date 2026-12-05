@@ -128,12 +128,16 @@ func TestPlayerActionHistoryMapsTheAuditTrail(t *testing.T) {
 		"player.connected":                    {activity("player.connected", ""), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_CONNECTED},
 		"player.disconnected":                 {activity("player.disconnected", ""), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_DISCONNECTED},
 		"player.role_changed":                 {activity("player.role_changed", ""), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_ROLE_CHANGED},
-		"navigation-enter":                    {activity("player.action.request", "navigation-enter"), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_NAVIGATED},
-		"navigation-back":                     {activity("player.action.request", "navigation-back"), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_NAVIGATED},
-		"navigation-entry":                    {activity("player.action.request", "navigation-entry"), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_ENTRY_OPENED},
-		"navigation-command is a command.*":   {activity("player.action.request", "navigation-command"), none},
-		"hack-guess is a hack.*":              {activity("player.action.request", "hack-guess"), none},
-		"player.action.outcome":               {activity("player.action.outcome", "navigation-enter"), none},
+		"navigation-enter":                    {activity("player.action.outcome", "navigation-enter"), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_NAVIGATED},
+		"navigation-back":                     {activity("player.action.outcome", "navigation-back"), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_NAVIGATED},
+		"navigation-entry":                    {activity("player.action.outcome", "navigation-entry"), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_ENTRY_OPENED},
+		"navigation-command is a command.*":   {activity("player.action.outcome", "navigation-command"), none},
+		"hack-guess is a hack.*":              {activity("player.action.outcome", "hack-guess"), none},
+		"the request is not the action":       {activity("player.action.request", "navigation-enter"), none},
+		"a fault-blocked entry":               {decided("player.action.outcome", "navigation-entry", "fault-blocked"), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_FACILITY_REFUSED},
+		"a fault-blocked command":             {decided("player.action.outcome", "navigation-command", "fault-blocked"), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_FACILITY_REFUSED},
+		"a fault-blocked guess is a hack.*":   {decided("player.action.outcome", "hack-guess", "fault-blocked"), none},
+		"a fault-blocked pattern is a hack.*": {decided("player.action.outcome", "hack-pattern", "fault-blocked"), none},
 		"command.request_received":            {activity("command.request_received", "state-change"), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_COMMAND_REQUESTED},
 		"command.request_outcome":             {activity("command.request_outcome", "ordinary"), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_COMMAND_REQUESTED},
 		"command.decision":                    {activity("command.decision", "state-change"), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_COMMAND_DECIDED},
@@ -150,11 +154,11 @@ func TestPlayerActionHistoryMapsTheAuditTrail(t *testing.T) {
 		"facility.decision declined":          {decided("facility.decision", "", "declined"), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_FACILITY_REFUSED},
 		"facility.decision succeeded":         {decided("facility.decision", "", "succeeded"), none},
 		"facility.transition":                 {activity("facility.transition", ""), none},
-		"select-character":                    {activity("player.action.request", "select-character"), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_OTHER},
+		"select-character":                    {activity("player.action.outcome", "select-character"), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_OTHER},
 		"hack.interrupted":                    {activity("hack.interrupted", ""), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_OTHER},
 		"hack.reset":                          {activity("hack.reset", ""), agentv1.PlayerActionKind_PLAYER_ACTION_KIND_OTHER},
-		"presentation-menu is telemetry":      {activity("player.action.request", "presentation-menu"), none},
-		"presentation-hacking is telemetry":   {activity("player.action.request", "presentation-hacking"), none},
+		"presentation-menu is telemetry":      {activity("player.action.outcome", "presentation-menu"), none},
+		"presentation-hacking is telemetry":   {activity("player.action.outcome", "presentation-hacking"), none},
 		"facility.overseer_transition":        {activity("facility.overseer_transition", ""), none},
 		"facility.force":                      {activity("facility.force", ""), none},
 		"facility.fault":                      {activity("facility.fault", ""), none},
@@ -182,7 +186,7 @@ func TestPlayerActionHistoryMapsTheAuditTrail(t *testing.T) {
 func TestPlayerActionHistorySequencesStartAtOneForEachBroadcast(t *testing.T) {
 	h := newGameHarness(t)
 	for range 3 {
-		h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+		h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 	}
 	page := listActions(t, h, &agentv1.ListPlayerActionsRequest{})
 	assert.Equal(t, "b-1", page.GetBroadcastId())
@@ -207,7 +211,7 @@ func TestPlayerActionHistorySequencesStartAtOneForEachBroadcast(t *testing.T) {
 func TestListPlayerActionsPagesAndReadsAfterASequence(t *testing.T) {
 	h := newGameHarness(t)
 	for range 7 {
-		h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+		h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 	}
 
 	first := listActions(t, h, &agentv1.ListPlayerActionsRequest{PageSize: 3})
@@ -235,7 +239,7 @@ func TestListPlayerActionsPagesAndReadsAfterASequence(t *testing.T) {
 	assert.Zero(t, caughtUp.GetTruncatedBeforeSequence())
 
 	for range 60 {
-		h.svc.OnActivity(activity("player.action.request", "navigation-back"))
+		h.svc.OnActivity(activity("player.action.outcome", "navigation-back"))
 	}
 	defaults := listActions(t, h, &agentv1.ListPlayerActionsRequest{})
 	assert.Len(t, defaults.GetActions(), 50, "the default page holds 50 actions")
@@ -253,7 +257,7 @@ func TestListPlayerActionsPagesAndReadsAfterASequence(t *testing.T) {
 func TestListPlayerActionsCursorOfAnotherBroadcastSaysItEnded(t *testing.T) {
 	h := newGameHarness(t)
 	for range 3 {
-		h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+		h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 	}
 	endBroadcast(t, h, "b-2", 5)
 
@@ -281,7 +285,7 @@ func TestPlayerActionHistoryCapSetsTruncatedBefore(t *testing.T) {
 	h := newGameHarness(t)
 	const appended = historyLimit + 5
 	for range appended {
-		h.svc.OnActivity(activity("player.action.request", "navigation-enter"))
+		h.svc.OnActivity(activity("player.action.outcome", "navigation-enter"))
 	}
 
 	page := listActions(t, h, &agentv1.ListPlayerActionsRequest{PageSize: 2})
@@ -345,13 +349,173 @@ func TestPlayerActionHistoryClearsOnBroadcastStartAndEnd(t *testing.T) {
 	})
 }
 
+// T204 (FR-030a, research R9): an entry records what happened to the
+// player's action, from the outcome the coordinator commits, never the
+// «received» of its request. A fault's capability block is the facility's
+// refusal, recorded once even though the coordinator also writes the
+// command's «invalid» outcome.
+func TestPlayerActionsRecordTheOutcomeOfTheAction(t *testing.T) {
+	// batch is what one coordinator commit emits for a player action, in
+	// order: its request and outcome, then any command outcome.
+	batch := func(mode, outcome string, command bool) []ActivityEvent {
+		request := activity("player.action.request", mode)
+		request.RequestID, request.Outcome, request.NodeID = "r-9", "received", "n-target"
+		result := request
+		result.Name, result.Outcome = "player.action.outcome", outcome
+		events := []ActivityEvent{request, result}
+		if command {
+			events = append(events, ActivityEvent{
+				Name: "command.request_outcome", Outcome: "invalid", RequestID: "r-9", BroadcastID: "b-1",
+				SessionID: "ls-1", TerminalID: "t_demo1", NodeID: "n-target",
+			})
+		}
+		return events
+	}
+	tests := map[string]struct {
+		events      []ActivityEvent
+		kind        agentv1.PlayerActionKind
+		outcome     string
+		wantReason  string
+		wantEntries int
+	}{
+		"an opened entry": {
+			events: batch("navigation-entry", "accepted", false),
+			kind:   agentv1.PlayerActionKind_PLAYER_ACTION_KIND_ENTRY_OPENED, outcome: "accepted", wantEntries: 1,
+		},
+		"a navigation the controller lost": {
+			events: batch("navigation-enter", "not-controller", false),
+			kind:   agentv1.PlayerActionKind_PLAYER_ACTION_KIND_NAVIGATED, outcome: "not-controller", wantEntries: 1,
+		},
+		"an entry a fault blocks": {
+			events: batch("navigation-entry", "fault-blocked", false),
+			kind:   agentv1.PlayerActionKind_PLAYER_ACTION_KIND_FACILITY_REFUSED, outcome: "fault-blocked",
+			wantReason: "fault-blocked", wantEntries: 1,
+		},
+		"a command a fault blocks": {
+			events: batch("navigation-command", "fault-blocked", true),
+			kind:   agentv1.PlayerActionKind_PLAYER_ACTION_KIND_FACILITY_REFUSED, outcome: "fault-blocked",
+			wantReason: "fault-blocked", wantEntries: 1,
+		},
+		"an invalid command is still a command request": {
+			events: batch("navigation-command", "invalid-action", true),
+			kind:   agentv1.PlayerActionKind_PLAYER_ACTION_KIND_COMMAND_REQUESTED, outcome: "invalid", wantEntries: 1,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := newGameHarness(t)
+			for _, event := range tt.events {
+				h.svc.OnActivity(event)
+			}
+
+			actions := listActions(t, h, &agentv1.ListPlayerActionsRequest{}).GetActions()
+			require.Len(t, actions, tt.wantEntries)
+			assert.Equal(t, tt.kind, actions[0].GetKind())
+			assert.Equal(t, tt.outcome, actions[0].GetOutcome())
+			assert.Equal(t, tt.wantReason, actions[0].GetReason())
+			assert.Equal(t, "r-9", actions[0].GetRequestId())
+		})
+	}
+}
+
+// Independent check of Phase 21 (FR-030a): a «НАЗАД» return observed from a
+// published state between a fault-blocked command and the coordinator's
+// «invalid» outcome of it leaves that outcome out all the same.
+func TestPlayerActionsDropABlockedCommandsOutcomeAfterAReturn(t *testing.T) {
+	h := newGameHarness(t)
+	request := activity("player.action.request", "navigation-command")
+	request.RequestID, request.Outcome = "r-9", "received"
+	blocked := request
+	blocked.Name, blocked.Outcome = "player.action.outcome", "fault-blocked"
+	h.svc.OnActivity(request)
+	h.svc.OnActivity(blocked)
+	h.publish(withCoordination(gameSnapshot(t), func(state *domain.MasterCoordinationState) {
+		state.PendingTerminalNavigation = &domain.MasterPendingTerminalNavigation{
+			RequestID: "nav-return", BroadcastID: "b-1", Direction: domain.TerminalNavigationReturn,
+			SourceTerminalID: "t_demo1", TargetTerminalID: "t_demo2", RouteDepth: 1,
+		}
+	}))
+	h.svc.OnActivity(ActivityEvent{
+		Name: "command.request_outcome", Outcome: "invalid", RequestID: "r-9", BroadcastID: "b-1",
+		SessionID: "ls-1", TerminalID: "t_demo1",
+	})
+
+	var got []agentv1.PlayerActionKind
+	for _, action := range listActions(t, h, &agentv1.ListPlayerActionsRequest{}).GetActions() {
+		got = append(got, action.GetKind())
+	}
+
+	assert.Equal(t, []agentv1.PlayerActionKind{
+		agentv1.PlayerActionKind_PLAYER_ACTION_KIND_FACILITY_REFUSED,
+		agentv1.PlayerActionKind_PLAYER_ACTION_KIND_TERMINAL_NAVIGATION_REQUESTED,
+	}, got)
+}
+
+// Third code review (FR-030a): only a blocked command gets the
+// coordinator's «invalid» outcome, and a new broadcast forgets it, so a
+// later outcome with the same request ID is never dropped.
+func TestPlayerActionsKeepALaterOutcomeOfABlockedRequestID(t *testing.T) {
+	outcome := func(broadcast domain.BroadcastID) ActivityEvent {
+		return ActivityEvent{
+			Name: "command.request_outcome", Outcome: "invalid", RequestID: "r-9", BroadcastID: broadcast,
+			SessionID: "ls-1", TerminalID: "t_demo1",
+		}
+	}
+	tests := map[string]struct {
+		mode      string
+		broadcast domain.BroadcastID
+		want      int
+	}{
+		"after a blocked entry, which gets no outcome": {mode: "navigation-entry", broadcast: "b-1", want: 2},
+		"in a new broadcast":                           {mode: "navigation-command", broadcast: "b-2", want: 1},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := newGameHarness(t)
+			blocked := activity("player.action.outcome", tt.mode)
+			blocked.RequestID, blocked.Outcome = "r-9", "fault-blocked"
+			h.svc.OnActivity(blocked)
+			h.publish(withCoordination(gameSnapshot(t), func(state *domain.MasterCoordinationState) {
+				state.Broadcast.ID = tt.broadcast
+			}))
+			h.svc.OnActivity(outcome(tt.broadcast))
+
+			actions := listActions(t, h, &agentv1.ListPlayerActionsRequest{}).GetActions()
+
+			assert.Len(t, actions, tt.want, "the later outcome is an entry: %v", actions)
+		})
+	}
+}
+
+// T215 (FR-030a): a hack guess a fault blocks is one entry, its hack.guess
+// event's, although the coordinator also writes the player action's
+// fault-blocked outcome.
+func TestPlayerActionsRecordAFaultBlockedGuessOnce(t *testing.T) {
+	h := newGameHarness(t)
+	request := activity("player.action.request", "hack-guess")
+	request.RequestID, request.Outcome = "r-9", "received"
+	guess := activity("hack.guess", "")
+	guess.Outcome = "rejected"
+	result := request
+	result.Name, result.Outcome = "player.action.outcome", "fault-blocked"
+	for _, event := range []ActivityEvent{guess, request, result} {
+		h.svc.OnActivity(event)
+	}
+
+	actions := listActions(t, h, &agentv1.ListPlayerActionsRequest{}).GetActions()
+
+	require.Len(t, actions, 1)
+	assert.Equal(t, agentv1.PlayerActionKind_PLAYER_ACTION_KIND_HACK_GUESS, actions[0].GetKind())
+	assert.Equal(t, "rejected", actions[0].GetOutcome())
+}
+
 func TestPlayerActionsHoldIDsAndResolveNamesAtReadTime(t *testing.T) {
 	h := newGameHarness(t)
 	h.clock.Advance(90 * time.Second)
-	event := activity("player.action.request", "navigation-entry")
+	event := activity("player.action.outcome", "navigation-entry")
 	event.NodeID = "n_entry_vault_shutdown"
 	event.RequestID = "r-7"
-	event.Outcome = "received"
+	event.Outcome = "accepted"
 	event.Reason = "none"
 	h.svc.OnActivity(event)
 
@@ -368,7 +532,7 @@ func TestPlayerActionsHoldIDsAndResolveNamesAtReadTime(t *testing.T) {
 		NodeId:           "n_entry_vault_shutdown",
 		NodeName:         "СВОДКА ЭВАКУАЦИИ",
 		RequestId:        "r-7",
-		Outcome:          "received",
+		Outcome:          "accepted",
 		Reason:           "none",
 	}
 	require.Len(t, page.GetActions(), 1)
@@ -394,7 +558,7 @@ func TestPlayerActionsHoldIDsAndResolveNamesAtReadTime(t *testing.T) {
 // (FR-030a).
 func TestPlayerActionsKeepTheCharacterWhoActed(t *testing.T) {
 	h := newGameHarness(t)
-	h.svc.OnActivity(activity("player.action.request", "navigation-entry"))
+	h.svc.OnActivity(activity("player.action.outcome", "navigation-entry"))
 	connected := activity("player.connected", "")
 	connected.SessionID, connected.CharacterID = "ls-3", ""
 	h.svc.OnActivity(connected)

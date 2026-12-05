@@ -73,6 +73,13 @@
     "renameLogicalSession": {
       "$ref": "#/$defs/fallout.terminal.agent.v1.RenameLogicalSession",
       "description": "Переименовать игрока без персонажа."
+    },
+    "then": {
+      "type": "array",
+      "description": "Следующие действия того же запроса ведущего, по порядку, не больше 7. Все действия описывает одно подтверждение, и одно «Подтвердить» применяет их по очереди. Изменение, от которого зависит любое из них, пока подтверждение ждёт, отзывает его целиком. Действие, которое предыдущие сделали невозможным, останавливает остальные.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.agent.v1.LiveAction"
+      }
     }
   },
   "additionalProperties": false,
@@ -161,6 +168,85 @@
     "fallout.terminal.agent.v1.ForceHackSuccess": {
       "type": "object",
       "description": "Засчитать текущий взлом как успешный.",
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.LiveAction": {
+      "type": "object",
+      "description": "Одно действие из then: те же действия, что и у perform_live_action.\n\nРовно одно из: startBroadcast, stopBroadcast, activateTerminal, clearTerminal, decidePlayerRequest, runDeviceTransition, forceDeviceState, setFaultActive, resetDevice, resetScene, resetCommandState, resetFailedHack, forceHackSuccess, setController, assignCharacter, releaseCharacter, moveCharacter, renameLogicalSession. Ровно одно действие.",
+      "properties": {
+        "startBroadcast": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.StartBroadcast",
+          "description": "Начать трансляцию."
+        },
+        "stopBroadcast": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.StopBroadcast",
+          "description": "Закончить трансляцию."
+        },
+        "activateTerminal": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ActivateTerminal",
+          "description": "Показать игрокам терминал."
+        },
+        "clearTerminal": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ClearTerminal",
+          "description": "Убрать терминал с экранов игроков."
+        },
+        "decidePlayerRequest": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.DecidePlayerRequest",
+          "description": "Решить запрос игрока."
+        },
+        "runDeviceTransition": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.RunDeviceTransition",
+          "description": "Выполнить переход устройства."
+        },
+        "forceDeviceState": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ForceDeviceState",
+          "description": "Принудительно перевести устройство в состояние."
+        },
+        "setFaultActive": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.SetFaultActive",
+          "description": "Включить или выключить неисправность."
+        },
+        "resetDevice": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ResetDevice",
+          "description": "Вернуть устройство в начальное состояние."
+        },
+        "resetScene": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ResetScene",
+          "description": "Вернуть весь объект в начальное состояние."
+        },
+        "resetCommandState": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ResetCommandState",
+          "description": "Сбросить выполненную команду."
+        },
+        "resetFailedHack": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ResetFailedHack",
+          "description": "Снять блокировку после неудачного взлома."
+        },
+        "forceHackSuccess": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ForceHackSuccess",
+          "description": "Засчитать текущий взлом как успешный."
+        },
+        "setController": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.SetController",
+          "description": "Передать управление терминалом игроку."
+        },
+        "assignCharacter": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.AssignCharacter",
+          "description": "Назначить персонажа игроку."
+        },
+        "releaseCharacter": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ReleaseCharacter",
+          "description": "Освободить персонажа игрока."
+        },
+        "moveCharacter": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.MoveCharacter",
+          "description": "Перенести персонажа к другому игроку."
+        },
+        "renameLogicalSession": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.RenameLogicalSession",
+          "description": "Переименовать игрока без персонажа."
+        }
+      },
       "additionalProperties": false
     },
     "fallout.terminal.agent.v1.MoveCharacter": {

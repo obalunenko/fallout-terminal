@@ -464,6 +464,32 @@ func TestServiceAggregatesReads(t *testing.T) {
 	assert.Len(t, h.sink.all(), 3)
 }
 
+// TestServiceCountsBusyRefusals covers the second code review of the
+// in-flight refusal (FR-056, plan.md § Complexity Tracking): when the
+// endpoint is saturated, busy refusals of a state-changing tool are counted
+// per tool and minute as agent.busy instead of logged one by one, and those
+// of a read leave nothing.
+func TestServiceCountsBusyRefusals(t *testing.T) {
+	h := newServiceHarness(t)
+
+	h.clock.Advance(10 * time.Second) // 21:32:10
+	for range 3 {
+		h.svc.RefuseCall(t.Context(), "perform_live_action", CallBusy)
+	}
+	h.svc.RefuseCall(t.Context(), "get_status", CallBusy)
+	assert.Empty(t, h.sink.all(), "busy refusals are not logged one by one")
+	h.clock.Advance(time.Minute)
+
+	var got []map[string]any
+	for _, record := range h.sink.events(recordBusy) {
+		got = append(got, record.fields)
+	}
+	assert.Equal(t, []map[string]any{
+		{"source": "claude", "tool": "perform_live_action", "count": 3, "minute": "2026-11-30T21:32:00Z"},
+	}, got)
+	assert.Len(t, h.sink.all(), 1)
+}
+
 func TestServiceFailingSinkChangesNoOutcome(t *testing.T) {
 	run := func(t *testing.T, sink LogSink) []Complete {
 		h := newServiceHarness(t, func(opts *Options) { opts.Log = sink })

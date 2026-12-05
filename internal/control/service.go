@@ -505,6 +505,10 @@ type PlayState struct {
 	// stack order: «НАЗАД» returns to the last one first. It is empty when
 	// «НАЗАД» returns nowhere. A terminal activation or clear drops it.
 	ReturnRoute []string
+	// RuntimeTerminals lists, sorted, the terminals the broadcast keeps a
+	// runtime for: the active one and every one whose progress a switch
+	// preserved. An authoring change cannot remove them while it runs.
+	RuntimeTerminals []string
 }
 
 // SnapshotWithPlay returns Snapshot together with the PlayState, read under
@@ -518,6 +522,12 @@ func (service *Service) SnapshotWithPlay() (*domain.MasterCoordinationState, Pla
 		for _, point := range broadcast.Route {
 			play.ReturnRoute = append(play.ReturnRoute, point.TerminalID)
 		}
+		for terminalID, terminal := range broadcast.TerminalRuntimes {
+			if terminal != nil {
+				play.RuntimeTerminals = append(play.RuntimeTerminals, terminalID)
+			}
+		}
+		slices.Sort(play.RuntimeTerminals)
 	}
 	return domain.CloneMasterCoordinationState(masterSnapshot(&service.runtime)), play
 }

@@ -41,6 +41,7 @@ const (
 	recordOutcome      = "agent.outcome"
 	recordConfirmation = "agent.confirmation"
 	recordReads        = "agent.reads"
+	recordBusy         = "agent.busy"
 	sourceClaude       = "claude"
 )
 
@@ -98,7 +99,8 @@ type Service struct {
 	mu       sync.RWMutex
 	handlers map[string]Handler
 
-	reads   readCounts
+	reads   minuteCounts
+	busy    minuteCounts
 	confirm confirmationState
 	history sessionHistory
 	rosters rosterHistory
@@ -124,6 +126,7 @@ func NewService(opts Options) *Service {
 		ops:      newOperations(clock, random),
 		handlers: make(map[string]Handler),
 		confirm:  confirmationState{entries: make(map[string]*pendingConfirmation)},
+		actions:  actionHistory{clock: clock},
 	}
 }
 
@@ -565,15 +568,19 @@ const failureCancelled = "cancelled"
 // request ended: the App refuses every change of a request that ended
 // before the change held the Overseer's command lock, as it does when the
 // client cancels the call or access stops. Such a call answers with the
-// request's error, and its agent.outcome record says it was cancelled.
+// request's error, and its agent.outcome record says it was cancelled. A
+// batch of live actions that the end stopped after some of them applied
+// answers with its result instead, and its record says what applied
+// (SC-008).
 func (s *Service) completeOnRequest(ctx context.Context, tool Tool, call *Call, result proto.Message, err error) (CallResult, error) {
 	complete := s.finish(tool, call.CorrelationID, result, resolveError(result, err),
 		agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_UNSPECIFIED, nil)
-	if ended := ctx.Err(); ended != nil && !tool.Annotations.ReadOnly && !applied(complete.Result) {
+	_, partial := partlyApplied(complete.Result)
+	if ended := ctx.Err(); ended != nil && !tool.Annotations.ReadOnly && !applied(complete.Result) && !partial {
 		s.writeOutcome(context.WithoutCancel(ctx), tool, call.CorrelationID, false, failureCancelled)
 		return CallResult{}, ended
 	}
-	s.logOutcome(ctx, tool, call.CorrelationID, complete)
+	s.logOutcome(context.WithoutCancel(ctx), tool, call.CorrelationID, complete)
 	return CallResult{Complete: &complete}, nil
 }
 
@@ -657,7 +664,9 @@ func (s *Service) finish(tool Tool, correlationID string, result proto.Message, 
 		outcome := m.Mutable(fd).Message().Interface().(*agentv1.ActionOutcome)
 		asked := confirmation != agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_UNSPECIFIED
 		outcome.Applied = detail == nil && (!asked || confirmation == agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED)
-		if !asked && detail == nil {
+		// A batch that stopped part way changed state without asking, so it
+		// needed no confirmation either.
+		if _, partial := partlyApplied(result); !asked && (detail == nil || partial) {
 			confirmation = agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_NOT_REQUIRED
 		}
 		outcome.Confirmation = confirmation
@@ -829,23 +838,38 @@ func (s *Service) logOutcome(ctx context.Context, tool Tool, correlationID strin
 	if complete.Error != nil {
 		failure = enumName(complete.Error.GetCode(), "AGENT_ERROR_CODE_")
 	}
-	s.writeOutcome(ctx, tool, correlationID, applied(complete.Result), failure)
+	wasApplied := applied(complete.Result)
+	if batch, ok := complete.Result.(*agentv1.LiveActionResult); ok && !wasApplied && batch.GetAppliedActions() > 0 {
+		// A batch of live actions that stopped part way: say what applied,
+		// so the record does not deny changes that happened (SC-008).
+		s.writeOutcomeFields(ctx, tool, correlationID, "partially_applied", failure,
+			map[string]any{"applied_actions": batch.GetAppliedActions()})
+		return
+	}
+	s.writeOutcome(ctx, tool, correlationID, wasApplied, failure)
 }
 
 // writeOutcome writes the agent.outcome record of a state-changing call that
 // applied or not, with failure unless it is empty.
 func (s *Service) writeOutcome(ctx context.Context, tool Tool, correlationID string, wasApplied bool, failure string) {
-	if tool.Annotations.ReadOnly {
-		return
-	}
 	outcome := "not_applied"
 	if wasApplied {
 		outcome = "applied"
+	}
+	s.writeOutcomeFields(ctx, tool, correlationID, outcome, failure, nil)
+}
+
+// writeOutcomeFields writes the agent.outcome record of a state-changing
+// call with outcome, failure unless it is empty, and extra fields.
+func (s *Service) writeOutcomeFields(ctx context.Context, tool Tool, correlationID, outcome, failure string, extra map[string]any) {
+	if tool.Annotations.ReadOnly {
+		return
 	}
 	fields := map[string]any{
 		"correlation_id": correlationID,
 		"outcome":        outcome,
 	}
+	maps.Copy(fields, extra)
 	// The record is the log's only trace of the outcome, so it is written
 	// even when the state cannot be read.
 	survive(func() { fields["revisions_after"] = revisionFields(s.overseer.Snapshot()) })
@@ -883,56 +907,62 @@ func revisionFields(snapshot Snapshot) map[string]any {
 	return fields
 }
 
-// readCounts aggregates read calls per tool for the current minute; reads are
-// never logged one by one (FR-056).
-type readCounts struct {
+// minuteCounts aggregates calls per tool for the current minute, written as
+// one record per tool: reads, which are never logged one by one (FR-056),
+// and calls refused because the endpoint is busy.
+type minuteCounts struct {
 	mu     sync.Mutex
 	window time.Time
 	counts map[string]int
 }
 
-// countRead counts one read. The first read of a minute arms a flush at the
-// minute's end; a read in a later minute flushes a window whose timer has not
-// fired yet.
+// countRead counts one read.
 func (s *Service) countRead(tool string) {
+	s.countPerMinute(&s.reads, recordReads, tool)
+}
+
+// countPerMinute counts one call of tool in c, written as record. The first
+// call of a minute arms a flush at the minute's end; a call in a later
+// minute flushes a window whose timer has not fired yet.
+func (s *Service) countPerMinute(c *minuteCounts, record, tool string) {
 	now := s.clock.Now()
 	window := now.Truncate(time.Minute)
-	s.reads.mu.Lock()
+	c.mu.Lock()
 	var stale map[string]int
-	staleWindow := s.reads.window
-	if len(s.reads.counts) > 0 && !window.Equal(s.reads.window) {
-		stale = s.reads.counts
-		s.reads.counts = nil
+	staleWindow := c.window
+	if len(c.counts) > 0 && !window.Equal(c.window) {
+		stale = c.counts
+		c.counts = nil
 	}
-	first := len(s.reads.counts) == 0
+	first := len(c.counts) == 0
 	if first {
-		s.reads.window = window
-		s.reads.counts = make(map[string]int)
+		c.window = window
+		c.counts = make(map[string]int)
 	}
-	s.reads.counts[tool]++
-	s.reads.mu.Unlock()
+	c.counts[tool]++
+	c.mu.Unlock()
 
-	s.emitReads(staleWindow, stale)
+	s.emitCounts(record, staleWindow, stale)
 	if first {
-		s.clock.AfterFunc(window.Add(time.Minute).Sub(now), func() { s.flushReads(window) })
+		s.clock.AfterFunc(window.Add(time.Minute).Sub(now), func() { s.flushCounts(c, record, window) })
 	}
 }
 
-func (s *Service) flushReads(window time.Time) {
-	s.reads.mu.Lock()
-	if len(s.reads.counts) == 0 || !s.reads.window.Equal(window) {
-		s.reads.mu.Unlock()
+func (s *Service) flushCounts(c *minuteCounts, record string, window time.Time) {
+	c.mu.Lock()
+	if len(c.counts) == 0 || !c.window.Equal(window) {
+		c.mu.Unlock()
 		return
 	}
-	counts := s.reads.counts
-	s.reads.counts = nil
-	s.reads.mu.Unlock()
-	s.emitReads(window, counts)
+	counts := c.counts
+	c.counts = nil
+	c.mu.Unlock()
+	s.emitCounts(record, window, counts)
 }
 
-func (s *Service) emitReads(window time.Time, counts map[string]int) {
+func (s *Service) emitCounts(record string, window time.Time, counts map[string]int) {
 	for _, tool := range slices.Sorted(maps.Keys(counts)) {
-		s.emit(context.Background(), recordReads, map[string]any{
+		s.emit(context.Background(), record, map[string]any{
 			"tool":   tool,
 			"count":  counts[tool],
 			"minute": window.UTC().Format(time.RFC3339),

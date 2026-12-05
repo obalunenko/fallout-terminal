@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	controlservice "github.com/obalunenko/Fallout-Terminal/v2/internal/control"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/domain"
@@ -33,6 +35,9 @@ import (
 func PerformLiveAction(overseer Overseer) Handler {
 	return func(ctx context.Context, call *Call) (Reply, error) {
 		request := call.Request.(*agentv1.PerformLiveActionRequest)
+		if len(request.GetThen()) > 0 {
+			return performLiveBatch(ctx, overseer, call, request)
+		}
 		live := liveBuilder{overseer: overseer, snapshot: call.Snapshot, correlationID: call.CorrelationID}
 		action, err := live.prepare(request)
 		if err != nil {
@@ -70,6 +75,606 @@ func PerformLiveAction(overseer Overseer) Handler {
 	}
 }
 
+// maxLiveActions caps the actions of one perform_live_action call: the
+// action itself and up to seven in then (contracts/agent-tools.md § Size
+// limits).
+const maxLiveActions = 8
+
+// performLiveBatch serves a call that carries several actions of one GM
+// request in then (US4, FR-034). Every action is validated and described on
+// the call's snapshot as the earlier actions leave it (see
+// withoutDecidedRequest), and one confirmation names them all, in order,
+// under the guards of every one: a change any of them depends on while it
+// waits withdraws it, and nothing applies. Once the GM confirms, they apply
+// in order; see applyLiveBatch. A batch asks when any of its actions would
+// ask alone.
+func performLiveBatch(ctx context.Context, overseer Overseer, call *Call, request *agentv1.PerformLiveActionRequest) (Reply, error) {
+	requests := liveBatch(request)
+	if len(requests) > maxLiveActions {
+		return Reply{}, Refuse(&agentv1.AgentError{
+			Code: agentv1.AgentErrorCode_AGENT_ERROR_CODE_LIMIT_EXCEEDED,
+			Message: fmt.Sprintf("В одном вызове не больше %d действий: само действие и до %d в then. Ничего не изменено.",
+				maxLiveActions, maxLiveActions-1),
+			Limit: "liveActions",
+		})
+	}
+	live := liveBuilder{overseer: overseer, snapshot: call.Snapshot, correlationID: call.CorrelationID}
+	actions := make([]liveAction, len(requests))
+	names := make([]string, len(requests))
+	guards := make([]DependencyGuard, len(requests))
+	var effects []string
+	var targets []string
+	ask := call.Snapshot.Broadcasting()
+	// foreseen maps a state to the one the actions prepared so far are
+	// foreseen to leave. hackChanged is whether they change the hack App
+	// shows players or move the players away from it; hackUnknown, whether
+	// the state no longer tells which hack players then see.
+	foreseen := func(s Snapshot) Snapshot { return s }
+	hackChanged, hackUnknown := false, false
+	for index, single := range requests {
+		if index < len(requests)-1 && changesBroadcast(single) {
+			return Reply{}, batchActionError(index, len(requests), "", Errorf(agentv1.AgentErrorCode_AGENT_ERROR_CODE_INVALID_ARGUMENT,
+				"запуск или конец трансляции должен быть последним действием вызова: что после него увидят игроки, "+
+					"заранее неизвестно. Ничего не изменено."))
+		}
+		if hackAction, terminalChange := hackDependence(single); (hackChanged && hackAction) || (hackUnknown && terminalChange) {
+			return Reply{}, batchActionError(index, len(requests), "", Errorf(agentv1.AgentErrorCode_AGENT_ERROR_CODE_INVALID_ARGUMENT,
+				"оно зависит от взлома, который изменит предыдущее действие, а каким он станет, заранее неизвестно. "+
+					"Передайте это действие отдельным вызовом. Ничего не изменено."))
+		}
+		action, err := live.prepare(single)
+		if err != nil {
+			return Reply{}, batchActionError(index, len(requests), "", err)
+		}
+		actions[index], names[index], guards[index] = action, action.name, action.guard.Through(foreseen)
+		before := foreseen
+		foreseen = func(s Snapshot) Snapshot { return afterLive(before(s), single) }
+		next := afterLive(live.snapshot, single)
+		changed, unknown := hackAfter(live.snapshot, next, single)
+		hackChanged, hackUnknown = hackChanged || changed, hackUnknown || unknown
+		live.snapshot = next
+		targets = append(targets, action.targets...)
+		effects = append(effects, fmt.Sprintf("Действие %d: %s", index+1, action.headline))
+		effects = append(effects, action.effects...)
+		ask = ask || action.always
+	}
+	// The record names the actions and their targets only once every one
+	// is prepared, as one action's does.
+	call.Action, call.TargetIDs = strings.Join(names, ","), append(call.TargetIDs, targets...)
+	apply := func(ctx context.Context, current Snapshot) (proto.Message, error) {
+		return applyLiveBatch(ctx, overseer, call, requests, actions, current)
+	}
+	if !ask {
+		result, err := apply(ctx, call.Snapshot)
+		if err != nil {
+			return Reply{}, err
+		}
+		return Immediate(result), nil
+	}
+	return NeedConfirmation(Confirmation{
+		Headline: fmt.Sprintf("Выполнить действия по порядку (%d)", len(actions)),
+		Effects:  effects,
+		Guard:    guards[0].And(guards[1:]...),
+		Apply:    apply,
+		Unapplied: func(current Snapshot) proto.Message {
+			return &agentv1.LiveActionResult{Situation: buildSituation(overseer, call.actions, current)}
+		},
+	}), nil
+}
+
+// afterLive returns s as request is foreseen to leave it, for describing
+// and guarding the later actions of a batch (FR-034):
+//   - a decided player request no longer waits; approving a navigation or
+//     «НАЗАД» request moves the players along the «НАЗАД» route;
+//   - showing or clearing a terminal moves them, cancels the waiting player
+//     requests, and drops the route;
+//   - a forced hack success solves the puzzle;
+//   - the controller, the characters' holders, and the players' names change
+//     as the coordinator changes them.
+//
+// Nothing else is foreseen. What players would see of a device change is
+// App's to compute, so a later action that an earlier device change affects
+// stops when it applies; the hack players see after a move or a hack reset
+// is unknown (see hackAfter).
+func afterLive(s Snapshot, request *agentv1.PerformLiveActionRequest) Snapshot {
+	switch action := request.GetAction().(type) {
+	case *agentv1.PerformLiveActionRequest_DecidePlayerRequest:
+		requestID := strings.TrimSpace(action.DecidePlayerRequest.GetRequestId())
+		var navigation *domain.MasterPendingTerminalNavigation
+		if s.Coordination != nil && s.Coordination.PendingTerminalNavigation != nil &&
+			s.Coordination.PendingTerminalNavigation.RequestID == requestID {
+			navigation = s.Coordination.PendingTerminalNavigation
+		}
+		s = withoutDecidedRequest(s, requestID)
+		if navigation == nil || action.DecidePlayerRequest.GetDecision() != agentv1.RequestDecision_REQUEST_DECISION_APPROVE {
+			return s
+		}
+		route := slices.Clone(s.ReturnRoute)
+		if navigation.Direction == domain.TerminalNavigationReturn {
+			route = route[:max(len(route)-1, 0)]
+		} else {
+			route = append(route, navigation.SourceTerminalID)
+		}
+		s = shownTerminal(s, navigation.TargetTerminalID)
+		s.ReturnRoute = route
+	case *agentv1.PerformLiveActionRequest_ActivateTerminal:
+		s = shownTerminal(s, strings.TrimSpace(action.ActivateTerminal.GetTerminalId()))
+		s = withoutWaitingRequests(s)
+	case *agentv1.PerformLiveActionRequest_ClearTerminal:
+		s = withoutWaitingRequests(shownTerminal(s, ""))
+	case *agentv1.PerformLiveActionRequest_ForceHackSuccess:
+		if s.PuzzleID != "" {
+			s.PuzzleStage = PuzzleSolved
+		}
+	case *agentv1.PerformLiveActionRequest_SetController:
+		s = withPlayers(s, func(players *players) {
+			players.control(domain.LogicalSessionID(strings.TrimSpace(action.SetController.GetLogicalSessionId())))
+		})
+	case *agentv1.PerformLiveActionRequest_AssignCharacter:
+		s = withPlayers(s, func(players *players) {
+			players.claim(domain.CharacterID(strings.TrimSpace(action.AssignCharacter.GetCharacterId())),
+				domain.LogicalSessionID(strings.TrimSpace(action.AssignCharacter.GetLogicalSessionId())), true)
+		})
+	case *agentv1.PerformLiveActionRequest_ReleaseCharacter:
+		s = withPlayers(s, func(players *players) {
+			players.release(domain.LogicalSessionID(strings.TrimSpace(action.ReleaseCharacter.GetLogicalSessionId())))
+		})
+	case *agentv1.PerformLiveActionRequest_MoveCharacter:
+		s = withPlayers(s, func(players *players) {
+			players.claim(domain.CharacterID(strings.TrimSpace(action.MoveCharacter.GetCharacterId())),
+				domain.LogicalSessionID(strings.TrimSpace(action.MoveCharacter.GetDestinationSessionId())), false)
+		})
+	case *agentv1.PerformLiveActionRequest_RenameLogicalSession:
+		id := domain.LogicalSessionID(strings.TrimSpace(action.RenameLogicalSession.GetLogicalSessionId()))
+		if name, err := controlservice.CheckRenameLogicalSession(s.Coordination, id, action.RenameLogicalSession.GetFallbackName()); err == nil {
+			s = withPlayers(s, func(players *players) { players.rename(id, name) })
+		}
+	}
+	return s
+}
+
+// players is the coordination state of a snapshot that afterLive changes
+// for the player actions, as the coordinator changes it.
+type players struct {
+	state *domain.MasterCoordinationState
+}
+
+// withPlayers returns s with its players changed by change.
+func withPlayers(s Snapshot, change func(*players)) Snapshot {
+	s.Coordination = domain.CloneMasterCoordinationState(s.Coordination)
+	if s.Coordination != nil {
+		change(&players{state: s.Coordination})
+	}
+	return s
+}
+
+func (p *players) controller() domain.LogicalSessionID {
+	if p.state.Broadcast == nil || p.state.Broadcast.ControllerSessionID == nil {
+		return ""
+	}
+	return *p.state.Broadcast.ControllerSessionID
+}
+
+// control makes id, or nobody for "", the controller; the previous one
+// observes.
+func (p *players) control(id domain.LogicalSessionID) {
+	if p.state.Broadcast == nil {
+		return
+	}
+	for index := range p.state.Sessions {
+		session := &p.state.Sessions[index]
+		switch {
+		case session.ID == id:
+			session.Role = domain.PlayerRoleActive
+		case session.Role == domain.PlayerRoleActive:
+			session.Role = domain.PlayerRoleObserver
+		}
+	}
+	p.state.Broadcast.ControllerSessionID = nil
+	if id != "" {
+		p.state.Broadcast.ControllerSessionID = &id
+	}
+}
+
+// claim gives character id to holder: its previous holder loses it, and
+// control with it. The holder observes, or, with mayControl, controls when
+// nobody does and it is connected, as an assignment does.
+func (p *players) claim(id domain.CharacterID, holder domain.LogicalSessionID, mayControl bool) {
+	name := string(id)
+	for index := range p.state.Roster {
+		if entry := &p.state.Roster[index]; entry.ID == id {
+			name, entry.ClaimedBySessionID = entry.Name, &holder
+		}
+	}
+	controller := p.controller()
+	for index := range p.state.Sessions {
+		session := &p.state.Sessions[index]
+		switch {
+		case session.ID == holder:
+			session.Character = &domain.PlayerCharacter{ID: id, Name: name}
+			session.Role = domain.PlayerRoleObserver
+			if mayControl && controller == "" && session.Connected {
+				controller = holder
+			}
+		case session.Character != nil && session.Character.ID == id:
+			session.Character, session.Role = nil, domain.PlayerRoleUnassigned
+			if session.ID == controller {
+				controller = ""
+			}
+		}
+	}
+	p.control(controller)
+}
+
+// release frees the character of id, which loses control with it.
+func (p *players) release(id domain.LogicalSessionID) {
+	controller := p.controller()
+	for index := range p.state.Sessions {
+		session := &p.state.Sessions[index]
+		if session.ID != id || session.Character == nil {
+			continue
+		}
+		for entry := range p.state.Roster {
+			if p.state.Roster[entry].ID == session.Character.ID {
+				p.state.Roster[entry].ClaimedBySessionID = nil
+			}
+		}
+		session.Character, session.Role = nil, domain.PlayerRoleUnassigned
+		if id == controller {
+			controller = ""
+		}
+	}
+	p.control(controller)
+}
+
+func (p *players) rename(id domain.LogicalSessionID, name string) {
+	for index := range p.state.Sessions {
+		if p.state.Sessions[index].ID == id {
+			p.state.Sessions[index].FallbackName = name
+		}
+	}
+}
+
+// withoutDecidedRequest returns s without the waiting player request
+// requestID.
+func withoutDecidedRequest(s Snapshot, requestID string) Snapshot {
+	s.Coordination = domain.CloneMasterCoordinationState(s.Coordination)
+	if s.Coordination == nil {
+		return s
+	}
+	if pending := s.Coordination.PendingCommandExecution; pending != nil && pending.RequestID == requestID {
+		s.Coordination.PendingCommandExecution = nil
+	}
+	if pending := s.Coordination.PendingTerminalNavigation; pending != nil && pending.RequestID == requestID {
+		s.Coordination.PendingTerminalNavigation = nil
+	}
+	return s
+}
+
+// withoutWaitingRequests returns s as the coordinator leaves it when the GM
+// shows or clears a terminal: no player request waits and «НАЗАД» returns
+// nowhere.
+func withoutWaitingRequests(s Snapshot) Snapshot {
+	s.Coordination = domain.CloneMasterCoordinationState(s.Coordination)
+	if s.Coordination != nil {
+		s.Coordination.PendingCommandExecution = nil
+		s.Coordination.PendingTerminalNavigation = nil
+		s.Coordination.PendingSwitch = nil
+	}
+	s.ReturnRoute = nil
+	return s
+}
+
+// shownTerminal returns s with the players on terminal id, or none for "",
+// and no hack known there.
+func shownTerminal(s Snapshot, id string) Snapshot {
+	s.Coordination = domain.CloneMasterCoordinationState(s.Coordination)
+	if s.Coordination == nil || s.Coordination.Broadcast == nil {
+		return s
+	}
+	s.Coordination.Broadcast.ActiveTerminalID = nil
+	if id != "" {
+		s.Coordination.Broadcast.ActiveTerminalID = &id
+	}
+	s.Coordination.TerminalNavigationNotice = nil
+	s.PuzzleID, s.PuzzleStage = "", PuzzleInProgress
+	return s
+}
+
+// changesBroadcast reports whether request starts or ends the broadcast,
+// which afterLive does not foresee: a new broadcast's ID and terminal are
+// App's, and no terminal is shown after one ends.
+func changesBroadcast(request *agentv1.PerformLiveActionRequest) bool {
+	switch request.GetAction().(type) {
+	case *agentv1.PerformLiveActionRequest_StartBroadcast, *agentv1.PerformLiveActionRequest_StopBroadcast:
+		return true
+	}
+	return false
+}
+
+// hackDependence reports whether request depends on the hack players see:
+// hackAction when it reads the hack App shows them, as a hack action does,
+// and terminalChange when it keeps or discards the hack the state names,
+// as a terminal change does.
+func hackDependence(request *agentv1.PerformLiveActionRequest) (hackAction, terminalChange bool) {
+	switch request.GetAction().(type) {
+	case *agentv1.PerformLiveActionRequest_ResetFailedHack, *agentv1.PerformLiveActionRequest_ForceHackSuccess:
+		return true, false
+	case *agentv1.PerformLiveActionRequest_ActivateTerminal, *agentv1.PerformLiveActionRequest_ClearTerminal:
+		return false, true
+	}
+	return false, false
+}
+
+// hackAfter reports what request, which leaves before as after, leaves
+// known of the hack players see. changed: the hack App shows them is no
+// longer the one a later hack action would be described on. unknown: the
+// state no longer tells which hack they see, after a move or a reset that
+// starts a new puzzle. A forced success is foreseen (afterLive).
+func hackAfter(before, after Snapshot, request *agentv1.PerformLiveActionRequest) (changed, unknown bool) {
+	switch request.GetAction().(type) {
+	case *agentv1.PerformLiveActionRequest_ResetFailedHack:
+		return true, true
+	case *agentv1.PerformLiveActionRequest_ForceHackSuccess:
+		return true, false
+	}
+	// A cleared screen shows no hack, so nothing about it is unknown.
+	moved := after.ActiveTerminalID() != before.ActiveTerminalID()
+	return moved, moved && after.ActiveTerminalID() != ""
+}
+
+// liveBatch splits a call with then into one request per action, in order.
+func liveBatch(request *agentv1.PerformLiveActionRequest) []*agentv1.PerformLiveActionRequest {
+	first := proto.CloneOf(request)
+	first.Then = nil
+	requests := []*agentv1.PerformLiveActionRequest{first}
+	for _, next := range request.GetThen() {
+		single := &agentv1.PerformLiveActionRequest{}
+		source := next.ProtoReflect()
+		if field := source.WhichOneof(source.Descriptor().Oneofs().ByName("action")); field != nil {
+			target := single.ProtoReflect()
+			target.Set(target.Descriptor().Fields().ByName(field.Name()), source.Get(field))
+		}
+		requests = append(requests, single)
+	}
+	return requests
+}
+
+// applyLiveBatch applies the confirmed actions of a batch in order. The
+// first applies on current, where the batch's guard held. Before each later
+// one, its own guard is checked on a fresh snapshot in which the facility
+// and session revisions the earlier actions advanced read as before them,
+// so only a change someone else made fails it. The action is then prepared
+// again on that snapshot, at those revisions, and applied only when it
+// describes exactly what the GM confirmed, what players would see included.
+// An action that fails, or that the earlier ones made impossible or
+// changed, stops the batch: the
+// earlier actions stay applied, and the result reports how many did, as a
+// CONFIRMED outcome that did not apply in full (FR-036).
+func applyLiveBatch(
+	ctx context.Context, overseer Overseer, call *Call,
+	requests []*agentv1.PerformLiveActionRequest, actions []liveAction, current Snapshot,
+) (answer proto.Message, _ error) {
+	base := call.Snapshot
+	chain := batchRevisions{facility: base.FacilityRevision(), session: base.SessionRevision}
+	var effects []string
+	var last *agentv1.LiveActionResult
+	// facility is the newest facility result of the applied actions.
+	var facility *privatev1.FacilityOperationResult
+	applied := 0
+	defer func() {
+		// A later action that panics stops the batch like one that fails,
+		// or the result and its record would deny the changes that stay
+		// (SC-008). A panic before anything applied ends the call as any
+		// panic does. One after every action applied can only come from
+		// reading the situation, so the result goes without it.
+		if applied == 0 || recover() == nil {
+			return
+		}
+		if applied == len(actions) {
+			last.FacilityResult = facility
+			last.Outcome = &agentv1.ActionOutcome{Effects: effects}
+			last.AppliedActions = uint32(applied)
+			last.Situation = nil
+			answer = last
+			return
+		}
+		// The panic may have come from reading the situation, so the
+		// result goes without it.
+		answer = stoppedBatch(applied, actions, effects, facility, errPanicked)
+	}()
+	for index, action := range actions {
+		if index > 0 {
+			if ctx.Err() != nil {
+				// The request ended, access stopped, or the application
+				// quits (FR-007).
+				return partialBatch(overseer, call, index, actions, effects, facility, errBatchStopped()), nil
+			}
+			current = overseer.Snapshot()
+			if !holdsSafely(action.guard, chain.view(base, current)) {
+				return partialBatch(overseer, call, index, actions, effects, facility, errGuardStale()), nil
+			}
+			live := liveBuilder{overseer: overseer, snapshot: current, correlationID: call.CorrelationID}
+			again, err := live.prepare(rebasedLive(requests[index], current))
+			if err != nil {
+				return partialBatch(overseer, call, index, actions, effects, facility, err), nil
+			}
+			if !slices.Equal(action.confirmedLines(), again.confirmedLines()) {
+				// An earlier action of the batch changed what this one
+				// changes or what players would see, so the GM confirmed
+				// another change (FR-034, FR-036).
+				return partialBatch(overseer, call, index, actions, effects, facility, Errorf(agentv1.AgentErrorCode_AGENT_ERROR_CODE_STALE,
+					"после предыдущих действий оно изменило бы другое: %s. Само оно не применено.", strings.Join(again.effects, "; "))), nil
+			}
+			// The result reports the action as it applied: the request a
+			// terminal change cancels is the one that waits now.
+			action.run, action.effects = again.run, again.effects
+		}
+		result, err := action.run(ctx, current)
+		if err != nil {
+			if index == 0 {
+				return nil, batchActionError(0, len(actions), action.headline, err)
+			}
+			if ctx.Err() != nil {
+				// App refused it because the request ended or access stopped
+				// while it waited for the Overseer's command lock (FR-007).
+				// That is the stop, not a closed session.
+				err = errBatchStopped()
+			}
+			return partialBatch(overseer, call, index, actions, effects, facility, err), nil
+		}
+		// Counted before anything else can fail: the change is in App.
+		effects = append(effects, action.effects...)
+		last = result
+		applied++
+		if result.GetFacilityResult() != nil {
+			facility = result.GetFacilityResult()
+		}
+		var saved func() uint64
+		if action.savesSession {
+			saved = func() uint64 { return overseer.Snapshot().SessionRevision }
+		}
+		chain.advance(result, saved)
+	}
+	last.FacilityResult = facility
+	last.Outcome = &agentv1.ActionOutcome{Effects: effects}
+	last.AppliedActions = uint32(len(actions))
+	last.Situation = buildSituation(overseer, call.actions, overseer.Snapshot())
+	return last, nil
+}
+
+// errBatchStopped refuses the rest of a batch once its request ends, access
+// stops, or the application quits.
+func errBatchStopped() error {
+	return Errorf(agentv1.AgentErrorCode_AGENT_ERROR_CODE_REJECTED,
+		"запрос Claude отменён, доступ для Claude выключен или приложение закрывается, поэтому оно не применено.")
+}
+
+// partialBatch is the result of a batch that stopped at action index after
+// the earlier ones applied. Its error is never STALE, which would end the
+// confirmation STALE although the GM confirmed and changes applied.
+func partialBatch(
+	overseer Overseer, call *Call, index int, actions []liveAction, effects []string,
+	facility *privatev1.FacilityOperationResult, err error,
+) *agentv1.LiveActionResult {
+	result := stoppedBatch(index, actions, effects, facility, err)
+	result.Situation = buildSituation(overseer, call.actions, overseer.Snapshot())
+	return result
+}
+
+// stoppedBatch is partialBatch without the situation, which reads state.
+func stoppedBatch(
+	index int, actions []liveAction, effects []string, facility *privatev1.FacilityOperationResult, err error,
+) *agentv1.LiveActionResult {
+	detail := proto.CloneOf(agentErrorOf(batchActionError(index, len(actions), actions[index].headline, err)))
+	// Its earlier actions applied, so the refusal's «nothing changed» is
+	// about this action alone (SC-008).
+	detail.Message = thisActionOnly.Replace(detail.GetMessage())
+	if detail.GetCode() == agentv1.AgentErrorCode_AGENT_ERROR_CODE_STALE {
+		detail.Code = agentv1.AgentErrorCode_AGENT_ERROR_CODE_REJECTED
+	}
+	applied := "Действие 1 применено, его изменения остались"
+	if index > 1 {
+		applied = fmt.Sprintf("Действия 1–%d применены, их изменения остались", index)
+	}
+	detail.Message += " " + applied + "; следующие не применены."
+	return &agentv1.LiveActionResult{
+		Outcome:        &agentv1.ActionOutcome{Effects: effects, Error: detail},
+		FacilityResult: facility,
+		AppliedActions: uint32(index),
+	}
+}
+
+// thisActionOnly rewords a refusal's «nothing changed» for one action of a
+// batch whose earlier actions applied.
+var thisActionOnly = strings.NewReplacer(
+	"Ничего не изменено", "Само оно не применено", "ничего не изменено", "само оно не применено",
+	"Ничего не применено", "Само оно не применено", "ничего не применено", "само оно не применено",
+)
+
+// batchActionError names the action of a batch that err refused.
+func batchActionError(index, count int, headline string, err error) error {
+	detail := proto.CloneOf(agentErrorOf(err))
+	subject := fmt.Sprintf("Действие %d из %d", index+1, count)
+	if headline != "" {
+		subject += " (" + Quote(headline) + ")"
+	}
+	detail.Message = subject + ": " + detail.GetMessage()
+	return Refuse(detail)
+}
+
+// batchRevisions are the facility and session revisions a batch's own
+// applied actions have reached.
+type batchRevisions struct {
+	facility, session uint64
+}
+
+// advance takes the revisions an applied action reached: those its facility
+// result reports, and otherwise, for an action that saves the session
+// without reporting it (savedSession is not nil), the session revision read
+// right after it. Every other action leaves the session as it was, so a
+// save someone else makes meanwhile still fails a later guard.
+// simplified: a session change someone else saves between a saving action
+// and that read counts as the batch's own; the later action still applies
+// only when its effect lines are the confirmed ones. Have App report the
+// revision of every save if that window matters.
+func (r *batchRevisions) advance(result *agentv1.LiveActionResult, savedSession func() uint64) {
+	facility := result.GetFacilityResult()
+	if facility != nil && facility.GetOk() {
+		if revision := facility.GetResultingFacilityRevision(); revision != 0 {
+			r.facility = revision
+		}
+		if revision := facility.GetSessionRevision(); revision != 0 {
+			r.session = revision
+			return
+		}
+	}
+	if savedSession != nil {
+		r.session = savedSession()
+	}
+}
+
+// view is current as a guard captured on base reads it, for a later action
+// of the batch: the facility and session revisions its earlier actions
+// reached read as base's. Any other value, a revision someone else advanced
+// included, reads as it is.
+func (r batchRevisions) view(base, current Snapshot) Snapshot {
+	view := current
+	if current.Session != nil && current.Session.Facility != nil && r.facility == current.FacilityRevision() {
+		session := *current.Session
+		facility := *current.Session.Facility
+		facility.Revision = base.FacilityRevision()
+		session.Facility = &facility
+		view.Session = &session
+	}
+	if r.session == current.SessionRevision {
+		view.SessionRevision = base.SessionRevision
+	}
+	return view
+}
+
+// rebasedLive returns request with the facility and session revisions it was
+// based on moved to current's. Its guard held on the batch's view of
+// current, so they differ from the call's only by the batch's own changes.
+func rebasedLive(request *agentv1.PerformLiveActionRequest, current Snapshot) *agentv1.PerformLiveActionRequest {
+	request = proto.CloneOf(request)
+	m := request.ProtoReflect()
+	field := m.WhichOneof(m.Descriptor().Oneofs().ByName("action"))
+	if field == nil {
+		return request
+	}
+	action := m.Mutable(field).Message()
+	for name, revision := range map[protoreflect.Name]uint64{
+		"based_on_facility_revision": current.FacilityRevision(),
+		"based_on_session_revision":  current.SessionRevision,
+	} {
+		if fd := action.Descriptor().Fields().ByName(name); fd != nil {
+			action.Set(fd, protoreflect.ValueOfUint64(revision))
+		}
+	}
+	return request
+}
+
 // liveAction is one prepared live action.
 type liveAction struct {
 	// name and targets are the agent.request record's action and IDs.
@@ -78,12 +683,27 @@ type liveAction struct {
 	// headline and effects are the Russian confirmation text.
 	headline string
 	effects  []string
-	guard    DependencyGuard
+	// waiting are the lines of effects that name what waits for the GM's
+	// decision when the action is described. A request may arrive or be
+	// decided until the GM confirms (FR-029), and laterRequestEffect says
+	// the one then waiting is cancelled, so a batch does not compare them.
+	waiting []string
+	guard   DependencyGuard
 	// always is set for rules D and E, which ask even without a broadcast.
 	always bool
+	// savesSession is set for an action that can save the session without
+	// reporting its revision: a command-state reset, or a decision, which
+	// records the command's state.
+	savesSession bool
 	// run makes the App calls, with the call's context. current is the
 	// snapshot the guard holds on.
 	run func(ctx context.Context, current Snapshot) (*agentv1.LiveActionResult, error)
+}
+
+// confirmedLines are the effect lines a batch compares before it applies a
+// later action: all but those naming what waits for the GM's decision.
+func (a liveAction) confirmedLines() []string {
+	return slices.DeleteFunc(slices.Clone(a.effects), func(line string) bool { return slices.Contains(a.waiting, line) })
 }
 
 // liveBuilder prepares the live actions of one call.
@@ -161,7 +781,7 @@ func (b liveBuilder) startBroadcast() (liveAction, error) {
 			EffectLine("Трансляция", "не идёт", "идёт"),
 			"Игроки смогут подключиться и выбрать персонажей",
 		},
-		guard:  BroadcastGuard(b.snapshot),
+		guard:  BroadcastGuard(b.snapshot).And(BroadcastSourceGuard(b.snapshot)),
 		always: true,
 		run: func(ctx context.Context, _ Snapshot) (*agentv1.LiveActionResult, error) {
 			result := b.overseer.StartBroadcast(ctx)
@@ -188,6 +808,7 @@ func (b liveBuilder) stopBroadcast() liveAction {
 		name:     "stop_broadcast",
 		headline: "Закончить трансляцию",
 		effects:  effects,
+		waiting:  waitingDecisionEffects(b.snapshot),
 		guard:    BroadcastGuard(b.snapshot),
 		run: func(ctx context.Context, _ Snapshot) (*agentv1.LiveActionResult, error) {
 			return b.commandResult(b.overseer.EndBroadcast(ctx), true)
@@ -220,7 +841,8 @@ func (b liveBuilder) activateTerminal(request *agentv1.ActivateTerminal) (liveAc
 		targets:  []string{id},
 		headline: "Показать игрокам терминал " + target,
 		effects:  effects,
-		guard:    b.terminalChangeGuard(id, chosen),
+		waiting:  waitingDecisionEffects(b.snapshot),
+		guard:    b.terminalChangeGuard(id),
 		run: func(ctx context.Context, current Snapshot) (*agentv1.LiveActionResult, error) {
 			return b.terminalSwitchResult(ctx, current, b.overseer.RequestTerminalActivation(ctx, id), choice, chosen)
 		},
@@ -242,7 +864,8 @@ func (b liveBuilder) clearTerminal(request *agentv1.ClearTerminal) (liveAction, 
 		name:     "clear_terminal",
 		headline: "Убрать терминал с экранов игроков",
 		effects:  effects,
-		guard:    b.terminalChangeGuard("", chosen),
+		waiting:  waitingDecisionEffects(b.snapshot),
+		guard:    b.terminalChangeGuard(""),
 		run: func(ctx context.Context, current Snapshot) (*agentv1.LiveActionResult, error) {
 			return b.terminalSwitchResult(ctx, current, b.overseer.RequestTerminalClear(ctx), choice, chosen)
 		},
@@ -328,15 +951,18 @@ func returnRouteEffects(s Snapshot) []string {
 }
 
 // terminalChangeGuard is the guard of showing terminal targetID or, for "",
-// clearing the screen: the broadcast and its active terminal, and the
-// «НАЗАД» route the confirmation names. A change asked without a choice
-// about the unfinished hack also depends on leaving none behind.
-func (b liveBuilder) terminalChangeGuard(targetID string, chosen bool) DependencyGuard {
+// clearing the screen: the broadcast and its active terminal, the «НАЗАД»
+// route the confirmation names, and the unfinished hack it names or leaving
+// none. A choice about a hack covers only the puzzle the GM was shown: one
+// that ended, or a new puzzle the GM starts meanwhile, withdraws the change
+// (FR-036). A change asked without a choice leaves no hack, or it is refused
+// before asking.
+func (b liveBuilder) terminalChangeGuard(targetID string) DependencyGuard {
 	guard := BroadcastGuard(b.snapshot).And(ReturnRouteGuard(b.snapshot))
-	if !chosen {
-		guard = guard.And(UnfinishedHackGuard(b.snapshot, targetID))
+	if leavesUnfinishedHack(b.snapshot, targetID) {
+		return guard.And(HackGuard(b.snapshot))
 	}
-	return guard
+	return guard.And(UnfinishedHackGuard(b.snapshot, targetID))
 }
 
 // activeTerminalLabel names the active terminal in an effect line.
@@ -442,7 +1068,7 @@ func (b liveBuilder) decidePlayerRequest(request *agentv1.DecidePlayerRequest) (
 	if approve {
 		verb, pick = "Одобрить", (*agentv1.DecisionEffects).GetOnApprove
 	}
-	action := liveAction{name: "decide_player_request", targets: []string{id}, guard: RequestGuard(b.snapshot, id)}
+	action := liveAction{name: "decide_player_request", targets: []string{id}, guard: RequestGuard(b.snapshot, id), savesSession: true}
 	coordination := b.snapshot.Coordination
 	if pending := coordination.PendingCommandExecution; pending != nil && pending.RequestID == id {
 		action.headline = verb + " запрос " + Quote(pending.CommandName)
@@ -651,6 +1277,13 @@ func (b liveBuilder) resetDevice(request *agentv1.ResetDevice) (liveAction, erro
 	effects := deviceResetEffects(b.snapshot.Session.Facility, *device)
 	if len(effects) == 0 {
 		effects = []string{"Устройство " + Quote(device.Name) + " уже в начальном состоянии; ничего не изменится"}
+	} else {
+		_, active := b.activeTerminal()
+		var executed map[string]domain.CommandExecutionState
+		if active != nil {
+			executed = active.CommandStates
+		}
+		effects = appendCandidateLines(effects, b.snapshot, active, resetFacility(b.snapshot.Session.Facility, deviceID), executed)
 	}
 	guard := FacilityGuard(b.snapshot.Document, request.GetBasedOnFacilityRevision())
 	return liveAction{
@@ -704,6 +1337,10 @@ func (b liveBuilder) resetScene(request *agentv1.ResetScene) (liveAction, error)
 	}
 	if len(effects) == 0 {
 		effects = []string{"Объект уже в начальном состоянии; ничего не изменится"}
+	} else {
+		// A scene reset also clears every executed command.
+		_, active := b.activeTerminal()
+		effects = appendCandidateLines(effects, b.snapshot, active, resetFacility(facility, ""), nil)
 	}
 	guard := SceneGuard(b.snapshot.Document, basedSession, basedFacility)
 	return liveAction{
@@ -720,6 +1357,25 @@ func (b liveBuilder) resetScene(request *agentv1.ResetScene) (liveAction, error)
 			}))
 		},
 	}, nil
+}
+
+// resetFacility returns a copy of facility in which deviceID and the faults
+// scoped to it, or every device and fault when deviceID is "", are back at
+// their starting values: what App's device or scene reset leaves.
+func resetFacility(facility *domain.Facility, deviceID string) *domain.Facility {
+	reset := domain.CloneFacility(facility)
+	for index := range reset.Devices {
+		if device := &reset.Devices[index]; deviceID == "" || device.ID == deviceID {
+			device.CurrentStateID = device.InitialStateID
+		}
+	}
+	for index := range reset.Conditions {
+		condition := &reset.Conditions[index]
+		if deviceID == "" || (condition.Device != nil && condition.Device.DeviceID == deviceID) {
+			condition.CurrentActive = condition.InitialActive
+		}
+	}
+	return reset
 }
 
 // deviceResetEffects describes how a reset returns device and its faults to
@@ -765,12 +1421,13 @@ func (b liveBuilder) resetCommandState(request *agentv1.ResetCommandState) (live
 	}
 	guard := CommandStateGuard(b.snapshot, terminalID, commandID)
 	return liveAction{
-		name:     "reset_command_state",
-		targets:  []string{terminalID, commandID},
-		headline: "Сбросить " + subject,
-		effects:  []string{effect},
-		guard:    guard,
-		always:   true,
+		name:         "reset_command_state",
+		savesSession: true,
+		targets:      []string{terminalID, commandID},
+		headline:     "Сбросить " + subject,
+		effects:      []string{effect},
+		guard:        guard,
+		always:       true,
 		run: func(ctx context.Context, current Snapshot) (*agentv1.LiveActionResult, error) {
 			document := guard.AppRevisions(current).Document
 			return b.commandResult(b.overseer.ResetCommandState(ctx, terminalID, commandID, document), false)

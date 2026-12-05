@@ -149,14 +149,16 @@ func TestAgentLogSinkWritesRecordsToTheApplicationLogger(t *testing.T) {
 	sink.Log(t.Context(), "agent.access.enabled", map[string]any{"category": "new_key"})
 	sink.Log(t.Context(), "agent.auth.refused", map[string]any{"category": "key"})
 	sink.Log(t.Context(), "agent.access.listen_failed", map[string]any{"category": "address_in_use"})
+	sink.Log(t.Context(), "agent.busy", map[string]any{"tool": "perform_live_action", "count": 3})
 
 	records := logs.Records()
-	require.Len(t, records, 3)
+	require.Len(t, records, 4)
 	assert.Equal(t, "info", records[0].Level)
 	assert.Equal(t, "agent event", records[0].Message)
 	assert.Equal(t, map[string]any{"event": "agent.access.enabled", "category": "new_key"}, records[0].Fields)
 	assert.Equal(t, "warn", records[1].Level)
 	assert.Equal(t, "warn", records[2].Level)
+	assert.Equal(t, "warn", records[3].Level, "busy refusals are refusals")
 	assert.NotPanics(t, func() { agentLogSink{}.Log(t.Context(), "agent.request", map[string]any{}) })
 }
 

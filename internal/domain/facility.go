@@ -203,6 +203,60 @@ type RecoveryProgram struct {
 	Extra       map[string]json.RawMessage  `json:"-"`
 }
 
+// ContentReferencesDevice reports whether node or any of its descendants
+// refers to device deviceID: a visibility or availability condition, a
+// facility name or text variant, or a state-change command whose
+// transitions, or whose recovery program, change the device. A
+// device-scoped diagnostic condition applies to the terminals whose content
+// refers to its device.
+func ContentReferencesDevice(node ContentNode, facility *Facility, deviceID string) bool {
+	if equalityReferencesDevice(node.VisibleWhen, deviceID) || equalityReferencesDevice(node.AvailableWhen, deviceID) {
+		return true
+	}
+	for _, variant := range node.FacilityNameVariants {
+		if variant.When.DeviceID == deviceID {
+			return true
+		}
+	}
+	for _, block := range node.Blocks {
+		for _, variant := range block.FacilityTextVariants {
+			if variant.When.DeviceID == deviceID {
+				return true
+			}
+		}
+	}
+	if node.StateChange != nil && node.StateChange.FacilityAction != nil {
+		action := node.StateChange.FacilityAction
+		if action.Transitions != nil {
+			for _, request := range action.Transitions.Transitions {
+				if request.DeviceID == deviceID {
+					return true
+				}
+			}
+		}
+		if action.RecoveryProgramID != nil {
+			requests, issues := ExpandRecoveryProgram(facility, *action.RecoveryProgramID)
+			if len(issues) == 0 {
+				for _, request := range requests {
+					if request.DeviceID == deviceID {
+						return true
+					}
+				}
+			}
+		}
+	}
+	for _, child := range node.Children {
+		if ContentReferencesDevice(child, facility, deviceID) {
+			return true
+		}
+	}
+	return false
+}
+
+func equalityReferencesDevice(equality *FacilityStateEquality, deviceID string) bool {
+	return equality != nil && equality.DeviceID == deviceID
+}
+
 // ExpandRecoveryProgram resolves one authored recovery program to its finite,
 // ordered world action. The returned requests and issues are detached from the
 // facility definition.

@@ -59,15 +59,21 @@ func ApplyAuthoringChanges(overseer Overseer) Handler {
 			return Reply{}, err
 		}
 		call.TargetIDs = step.targets
+		removed := removedTerminals(canonical, step.candidate)
+		live := liveTerminalIssues(snapshot, removed)
 		rejected, err := checkAuthoringCandidate(canonical, step.candidate)
 		switch {
 		case err != nil:
 			return Reply{}, err
-		case rejected != nil:
-			return Immediate(rejected), nil
+		case rejected != nil || len(live) > 0:
+			// Every problem the step has, the live terminals first (FR-017).
+			return Immediate(rejectedStep(append(live, rejected.GetValidation()...), rejected.GetFacilityIssues())), nil
 		}
 
 		guard := AuthoringGuard(based)
+		if len(removed) > 0 {
+			guard = guard.And(liveRemovalGuard(removed))
+		}
 		save := func(ctx context.Context, current Snapshot) (proto.Message, error) {
 			result := overseer.SaveAuthoring(ctx, AuthoringSave{
 				Session:                   step.candidate,
@@ -84,6 +90,19 @@ func ApplyAuthoringChanges(overseer Overseer) Handler {
 				Guard:    guard,
 				Apply:    save,
 				Stale: func(current Snapshot) error {
+					if live := liveTerminalIssues(current, removed); len(live) > 0 {
+						// The GM showed a terminal the step removes; the
+						// step can never apply, so rereading would not help.
+						var messages []string
+						for _, issue := range live {
+							messages = append(messages, issue.GetMessage())
+						}
+						return Refuse(&agentv1.AgentError{
+							Code:    agentv1.AgentErrorCode_AGENT_ERROR_CODE_STALE,
+							Message: strings.Join(messages, " ") + " Ничего не сохранено.",
+							Issues:  live,
+						})
+					}
 					return staleStep(call, based, current.AuthoringRevision, current.Session)
 				},
 			}), nil
@@ -644,6 +663,80 @@ func crossGroupRefusal(transition sessionservice.CrossGroupTransition, candidate
 	return rejectedStep([]*agentv1.ValidationIssue{issue}, []*privatev1.FacilityIssue{facilityIssueToProto(appIssue)})
 }
 
+// liveTerminalMessage is the Overseer's refusal to delete a terminal the
+// broadcast still shows or keeps.
+const liveTerminalMessage = "АКТИВНЫЙ ИЛИ СОХРАНЁННЫЙ ТЕРМИНАЛ НЕЛЬЗЯ УДАЛИТЬ"
+
+// liveTerminalIDs are the terminals the running broadcast of s keeps, which
+// no step may remove: the active terminal and the source of a waiting
+// switch, which the Overseer refuses to delete, and every terminal with a
+// runtime, which App refuses to remove. None without a broadcast.
+func liveTerminalIDs(s Snapshot) []string {
+	if !s.Broadcasting() {
+		return nil
+	}
+	live := append(slices.Clone(s.RuntimeTerminals), s.ActiveTerminalID())
+	if pending := s.Coordination.PendingSwitch; pending != nil {
+		live = append(live, pending.SourceTerminalID)
+	}
+	return live
+}
+
+// removedTerminals lists, sorted, the terminals of canonical that candidate
+// no longer has.
+func removedTerminals(canonical, candidate domain.Session) []string {
+	var removed []string
+	for _, terminal := range canonical.Terminals {
+		if terminalByID(&candidate, terminal.ID) == nil {
+			removed = append(removed, terminal.ID)
+		}
+	}
+	slices.Sort(removed)
+	return removed
+}
+
+// liveTerminalIssues refuses, before anything is asked, the removal of a
+// terminal the running broadcast keeps (liveTerminalIDs), in the Overseer's
+// wording with that terminal as the target. App refuses such a step only
+// after the GM confirmed it, with its generic reason.
+func liveTerminalIssues(snapshot Snapshot, removed []string) []*agentv1.ValidationIssue {
+	var issues []*agentv1.ValidationIssue
+	for _, id := range removed {
+		if !slices.Contains(liveTerminalIDs(snapshot), id) {
+			continue
+		}
+		name := id
+		if snapshot.Session != nil {
+			if terminal := terminalByID(snapshot.Session, id); terminal != nil {
+				name = terminal.Name
+			}
+		}
+		issues = append(issues, &agentv1.ValidationIssue{
+			Code:       string(domain.FacilityFailureInvalidConfiguration),
+			Message:    liveTerminalMessage + ": " + Quote(name) + ".",
+			TerminalId: id,
+		})
+	}
+	return issues
+}
+
+// liveRemovalGuard holds while no terminal of removed is one the broadcast
+// keeps: the GM showing one while the step waits withdraws the step, which
+// App would refuse (FR-037).
+func liveRemovalGuard(removed []string) DependencyGuard {
+	fingerprint := func(s Snapshot) string {
+		live := liveTerminalIDs(s)
+		var kept []string
+		for _, id := range removed {
+			if slices.Contains(live, id) {
+				kept = append(kept, id)
+			}
+		}
+		return strings.Join(kept, ",")
+	}
+	return DependencyGuard{kind: GuardAuthoring, expect: "", fingerprint: fingerprint}
+}
+
 func rejectedStep(validation []*agentv1.ValidationIssue, facilityIssues []*privatev1.FacilityIssue) *agentv1.AuthoringChangeResult {
 	return &agentv1.AuthoringChangeResult{
 		Outcome: &agentv1.ActionOutcome{Error: &agentv1.AgentError{
@@ -716,7 +809,7 @@ func activeViewChanged(canonical, candidate domain.Session, activeTerminalID str
 
 // playerView is what players of one terminal see now: the intro text, the
 // hacking level, and every node they can reach, with its player name,
-// availability, and texts.
+// availability, and texts, a command's output included.
 type playerView struct {
 	introText string
 	hackLevel int
@@ -726,8 +819,11 @@ type playerView struct {
 type viewNode struct {
 	id, parentID, nodeType string
 	name, description      string
-	available              bool
-	blocks                 []string
+	// text is a command's output as players read it after running it: the
+	// frozen result of an executed state change, or the authored text.
+	text      string
+	available bool
+	blocks    []string
 }
 
 // playerViewOf computes the player view of terminalID from
@@ -756,6 +852,12 @@ func playerViewOf(session domain.Session, terminalID string) (view playerView, o
 		reached := viewNode{
 			id: node.ID, parentID: parentID, nodeType: node.Type, name: explanation.PlayerName,
 			description: node.Description, available: explanation.Available == nil || *explanation.Available,
+		}
+		if node.Type == domain.NodeCommand {
+			reached.text = node.Text
+			if state, executed := terminal.CommandStates[node.ID]; executed {
+				reached.text = state.ResultText
+			}
 		}
 		for _, block := range explanation.Blocks {
 			reached.blocks = append(reached.blocks, block.PlayerText)

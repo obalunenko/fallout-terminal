@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -115,9 +116,16 @@ type actionHistory struct {
 	// events. A state of an older revision was built before them, so it
 	// never starts or ends a broadcast.
 	lastRevision uint64
+	// faultBlocked is the request of the newest fault-blocked entry. The
+	// coordinator emits its command.request_outcome in the same commit, and
+	// an entry observed from a published state can arrive between them.
+	faultBlocked string
 	// state is the newest state observed.
 	state   Snapshot
 	waiters map[*waiter]struct{}
+	// clock times the entries observed from published states; nil reads
+	// the system clock.
+	clock Clock
 }
 
 // endNotice is the one-time, content-free notice of the end of a broadcast
@@ -202,6 +210,10 @@ func (r *entryRing) indexAfter(sequence uint64) int {
 	return min(r.len(), int(sequence-first)+1)
 }
 
+// outcomeFaultBlocked is the outcome, and the reason of its history entry,
+// of a player action a fault's capability block refused.
+const outcomeFaultBlocked = "fault-blocked"
+
 // actionKind maps an audit event to the PlayerActionKind it records, per the
 // audit-event table of data-model.md. The second result is false for events
 // that are not player actions: Overseer and Claude facility actions, which
@@ -215,7 +227,14 @@ func actionKind(event ActivityEvent) (agentv1.PlayerActionKind, bool) {
 		return agentv1.PlayerActionKind_PLAYER_ACTION_KIND_DISCONNECTED, true
 	case "player.role_changed":
 		return agentv1.PlayerActionKind_PLAYER_ACTION_KIND_ROLE_CHANGED, true
-	case "player.action.request":
+	case "player.action.outcome":
+		// The outcome, not the request, carries what happened. A fault's
+		// capability block refuses an entry or a command before anything
+		// else sees it, so it is the facility's refusal. A blocked hack
+		// guess is already its hack.guess or hack.pattern event's entry.
+		if event.Outcome == outcomeFaultBlocked && (event.Mode == "navigation-entry" || event.Mode == "navigation-command") {
+			return agentv1.PlayerActionKind_PLAYER_ACTION_KIND_FACILITY_REFUSED, true
+		}
 		switch event.Mode {
 		case "navigation-enter", "navigation-back":
 			return agentv1.PlayerActionKind_PLAYER_ACTION_KIND_NAVIGATED, true
@@ -273,11 +292,30 @@ func (h *actionHistory) append(now time.Time, event ActivityEvent) {
 	if event.BroadcastID != h.broadcastID {
 		h.switchBroadcastLocked(event.BroadcastID)
 	}
+	if event.Name == "command.request_outcome" && event.RequestID != "" && event.RequestID == h.faultBlocked {
+		// The coordinator's «invalid» outcome of the same refusal; its
+		// fault-blocked entry already says why.
+		h.faultBlocked = ""
+		return
+	}
 	entry := historyEntry{
-		sequence: h.nextSequence, occurredAt: now, kind: kind,
+		occurredAt: now, kind: kind,
 		logicalSessionID: event.SessionID, characterID: event.CharacterID, terminalID: event.TerminalID, nodeID: event.NodeID,
 		requestID: event.RequestID, outcome: event.Outcome, reason: event.Reason, puzzleID: event.PuzzleID,
 	}
+	if kind == agentv1.PlayerActionKind_PLAYER_ACTION_KIND_FACILITY_REFUSED && event.Outcome == outcomeFaultBlocked {
+		entry.reason = outcomeFaultBlocked
+		if event.Mode == "navigation-command" {
+			// Only a command gets the coordinator's «invalid» outcome too.
+			h.faultBlocked = event.RequestID
+		}
+	}
+	h.pushLocked(entry)
+}
+
+// pushLocked numbers entry, keeps it, and ends the waits it matches.
+func (h *actionHistory) pushLocked(entry historyEntry) {
+	entry.sequence = h.nextSequence
 	h.nextSequence++
 	if h.entries.push(entry) {
 		h.truncatedBefore = h.entries.at(0).sequence
@@ -289,6 +327,93 @@ func (h *actionHistory) append(now time.Time, event ActivityEvent) {
 	}
 }
 
+// The outcomes of a «НАЗАД» return request, as the coordinator names the
+// outcomes of a forward transition's decision.
+const (
+	returnApproved   = "succeeded"
+	returnRejected   = "declined"
+	returnFailed     = "failed"
+	returnSuperseded = "superseded"
+)
+
+// recordReturnsLocked records a «НАЗАД» return request that previous did
+// not hold and current does, and the end of one that previous held. The
+// coordinator audits only forward transitions, so the published state is
+// the only trace of a return: its request ID is the one the GM decides and
+// a wait's catch-up looks for (FR-031), and its end is told apart by where
+// it leaves the players.
+func (h *actionHistory) recordReturnsLocked(previous, current Snapshot) {
+	before, after := h.pendingReturn(previous), h.pendingReturn(current)
+	if before != nil && (after == nil || after.RequestID != before.RequestID) {
+		outcome, reason := returnSuperseded, ""
+		switch current.ActiveTerminalID() {
+		case before.TargetTerminalID:
+			// An approved return takes the route's last point off; the GM
+			// showing the target by hand drops the whole route. A route of
+			// one point ends empty either way, so that case reads as
+			// approved (research R9).
+			if route := previous.ReturnRoute; len(route) > 0 && slices.Equal(route[:len(route)-1], current.ReturnRoute) &&
+				previous.FacilityRevision() == current.FacilityRevision() {
+				outcome = returnApproved
+			}
+		case before.SourceTerminalID:
+			// The coordinator clears the notice when the GM rejects the
+			// return and sets one, even one like the last, when it fails.
+			// A facility replacement or the GM showing the source again
+			// also leaves players there without a notice, but changes the
+			// facility or drops the «НАЗАД» route; such an end, like any
+			// other that is not clear, is superseded, never a rejection
+			// the GM did not make.
+			notice := current.Coordination.TerminalNavigationNotice
+			switch {
+			case notice != nil && notice.SourceTerminalID == before.SourceTerminalID:
+				outcome, reason = returnFailed, string(notice.Reason)
+			case notice == nil && slices.Equal(previous.ReturnRoute, current.ReturnRoute) &&
+				previous.FacilityRevision() == current.FacilityRevision():
+				outcome = returnRejected
+			}
+		}
+		h.pushLocked(h.returnEntry(previous, before, agentv1.PlayerActionKind_PLAYER_ACTION_KIND_TERMINAL_NAVIGATION_DECIDED, outcome, reason))
+	}
+	if after != nil && (before == nil || before.RequestID != after.RequestID) {
+		h.pushLocked(h.returnEntry(current, after, agentv1.PlayerActionKind_PLAYER_ACTION_KIND_TERMINAL_NAVIGATION_REQUESTED, "accepted", ""))
+	}
+}
+
+// pendingReturn is the «НАЗАД» return request of snapshot that waits for
+// the GM in the history's broadcast, or nil.
+func (h *actionHistory) pendingReturn(snapshot Snapshot) *domain.MasterPendingTerminalNavigation {
+	if snapshot.Coordination == nil {
+		return nil
+	}
+	pending := snapshot.Coordination.PendingTerminalNavigation
+	if pending == nil || pending.Direction != domain.TerminalNavigationReturn ||
+		h.broadcastID == "" || pending.BroadcastID != h.broadcastID {
+		return nil
+	}
+	return pending
+}
+
+// returnEntry is the history entry of the return request pending as
+// snapshot holds it: the controller, who alone asks for a return, at the
+// terminal it leaves.
+func (h *actionHistory) returnEntry(
+	snapshot Snapshot, pending *domain.MasterPendingTerminalNavigation, kind agentv1.PlayerActionKind, outcome, reason string,
+) historyEntry {
+	now := time.Now()
+	if h.clock != nil {
+		now = h.clock.Now()
+	}
+	entry := historyEntry{
+		occurredAt: now, kind: kind, logicalSessionID: snapshot.ControllerSessionID(),
+		terminalID: pending.SourceTerminalID, requestID: pending.RequestID, outcome: outcome, reason: reason,
+	}
+	if session := logicalSessionByID(snapshot, entry.logicalSessionID); session != nil && session.Character != nil {
+		entry.characterID = session.Character.ID
+	}
+	return entry
+}
+
 // observe takes a published state: a broadcast that ended releases every
 // wait and clears the history, a new broadcast starts an empty one, and the
 // state ends the waits whose kind it shows. A state older than the recorded
@@ -297,11 +422,15 @@ func (h *actionHistory) observe(snapshot Snapshot) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	revision := snapshot.CoordinationRevision()
-	if revision >= h.state.CoordinationRevision() {
+	previous := h.state
+	if revision >= previous.CoordinationRevision() {
 		h.state = snapshot
 	}
 	if id := snapshot.BroadcastID(); id != h.broadcastID && revision >= h.lastRevision {
 		h.switchBroadcastLocked(id)
+	}
+	if revision > previous.CoordinationRevision() {
+		h.recordReturnsLocked(previous, snapshot)
 	}
 	for w := range h.waiters {
 		if kind, ok := w.stateEvent(snapshot); ok {
@@ -317,6 +446,7 @@ func (h *actionHistory) switchBroadcastLocked(id domain.BroadcastID) {
 		h.endBroadcastLocked()
 	}
 	h.broadcastID = id
+	h.faultBlocked = ""
 	h.entries = entryRing{}
 	h.nextSequence = 1
 	h.truncatedBefore = 0

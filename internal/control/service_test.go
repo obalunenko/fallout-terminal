@@ -2708,6 +2708,7 @@ func TestSnapshotWithPlayIdentifiesTheActiveTerminalPuzzle(t *testing.T) {
 	state, play = fixture.service.SnapshotWithPlay()
 	puzzle = play.Puzzle
 	require.Equal(t, ActivePuzzle{ID: "generation-terminal-a-1"}, puzzle, "the puzzle is in progress")
+	require.Equal(t, []string{"terminal-a"}, play.RuntimeTerminals, "the active terminal keeps a runtime")
 	require.Equal(t, fixture.service.Snapshot(), state)
 	state.Revision = 999
 	require.NotEqual(t, uint64(999), fixture.service.Snapshot().Revision, "the snapshot must be detached")
@@ -2740,6 +2741,8 @@ func TestSnapshotWithPlayIdentifiesTheActiveTerminalPuzzle(t *testing.T) {
 	state, play = fixture.service.SnapshotWithPlay()
 	puzzle = play.Puzzle
 	require.Equal(t, ActivePuzzle{ID: "generation-terminal-b-1"}, puzzle)
+	require.Equal(t, []string{"terminal-a", "terminal-b"}, play.RuntimeTerminals,
+		"the terminal left behind keeps its runtime, so an authoring change cannot remove it")
 	require.NotNil(t, state.Broadcast.ActiveTerminalID)
 	require.Equal(t, "terminal-b", *state.Broadcast.ActiveTerminalID, "the puzzle belongs to the snapshot's active terminal")
 

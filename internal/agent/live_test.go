@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -107,6 +108,23 @@ func withoutBroadcast(s Snapshot) Snapshot {
 func startedBroadcast(s Snapshot) Snapshot {
 	s = navigate(s)
 	s.Coordination.Broadcast = &domain.MasterBroadcastState{ID: "b-9"}
+	return s
+}
+
+// otherPlayerConfig loads another player configuration file in s.
+func otherPlayerConfig(s Snapshot) Snapshot {
+	s = navigate(s)
+	config := *s.Coordination.PlayerConfig
+	config.FilePath = "/Campaigns/other-players.json"
+	s.Coordination.PlayerConfig = &config
+	return s
+}
+
+// unlinkedPlayerConfig leaves s with no player configuration loaded, as a
+// new session does.
+func unlinkedPlayerConfig(s Snapshot) Snapshot {
+	s = navigate(s)
+	s.Coordination.PlayerConfig = nil
 	return s
 }
 
@@ -216,7 +234,10 @@ func liveActionCases() []liveActionCase {
 		{
 			name: "start_broadcast", args: `{"startBroadcast":{}}`, rule: "E", snapshot: noBroadcast,
 			calls: calls(call("StartBroadcast")), headline: "Начать трансляцию", guard: GuardBroadcast,
-			stale: []func(Snapshot) Snapshot{startedBroadcast}, holds: []func(Snapshot) Snapshot{navigate, authoringEdit, facilityChange},
+			// T212 (FR-037): the session and player configuration it would
+			// start with are its state too.
+			stale:   []func(Snapshot) Snapshot{startedBroadcast, openCopy, otherPlayerConfig, unlinkedPlayerConfig},
+			holds:   []func(Snapshot) Snapshot{navigate, authoringEdit, facilityChange},
 			offline: offAsks,
 		},
 		{
@@ -972,6 +993,61 @@ func TestPerformLiveActionTerminalChangeWithoutAProgressChoice(t *testing.T) {
 			assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_WITHDRAWN, h.svc.outcomeOf(p))
 			assert.Empty(t, h.overseer.recordedLiveCalls(), "nothing reaches App")
 		})
+
+		// T211 (FR-036, FR-034): a choice about the hack covers only the
+		// hack the confirmation names.
+		t.Run(name+" with a choice withdrawn when a hack it did not name starts", func(t *testing.T) {
+			h := liveHarness(t, finished())
+			var withChoice map[string]map[string]any
+			require.NoError(t, json.Unmarshal([]byte(args), &withChoice))
+			for _, action := range withChoice {
+				action["onExistingProgress"] = "PROGRESS_CHOICE_DISCARD"
+			}
+			encoded, err := json.Marshal(withChoice)
+			require.NoError(t, err)
+			asked := h.call(t, "perform_live_action", string(encoded), dialogOnly)
+			require.NotNil(t, asked.InputRequired)
+			assert.NotContains(t, asked.InputRequired.Message, "Незавершённый взлом", "the puzzle had ended")
+
+			restarted := restartPuzzle(finished())
+			h.overseer.set(restarted)
+			h.svc.OnState(restarted)
+
+			p := h.svc.confirmation(asked.InputRequired.ConfirmationID)
+			assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_WITHDRAWN, h.svc.outcomeOf(p))
+			assert.Empty(t, h.overseer.recordedLiveCalls(), "nothing reaches App")
+		})
+
+		// Code review (FR-036): a choice covers only the hack the
+		// confirmation names, not one that replaced it or that ended.
+		for meanwhile, change := range map[string]func(Snapshot) Snapshot{
+			"replaced by another": restartPuzzle,
+			"solved":              solvePuzzle,
+		} {
+			t.Run(name+" with a choice withdrawn when the hack it names is "+meanwhile, func(t *testing.T) {
+				h := liveHarness(t, liveActionSnapshot())
+				var withChoice map[string]map[string]any
+				require.NoError(t, json.Unmarshal([]byte(args), &withChoice))
+				for _, action := range withChoice {
+					action["onExistingProgress"] = "PROGRESS_CHOICE_DISCARD"
+				}
+				encoded, err := json.Marshal(withChoice)
+				require.NoError(t, err)
+				asked := h.call(t, "perform_live_action", string(encoded), dialogOnly)
+				require.NotNil(t, asked.InputRequired)
+				require.Contains(t, asked.InputRequired.Message, "Незавершённый взлом")
+
+				changed := change(liveActionSnapshot())
+				require.NotEqual(t, liveActionSnapshot().PuzzleID+"/"+strconv.Itoa(int(liveActionSnapshot().PuzzleStage)),
+					changed.PuzzleID+"/"+strconv.Itoa(int(changed.PuzzleStage)))
+				h.overseer.set(changed)
+				h.svc.OnState(changed)
+
+				p := h.svc.confirmation(asked.InputRequired.ConfirmationID)
+				assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_WITHDRAWN, h.svc.outcomeOf(p))
+				assert.Empty(t, h.overseer.recordedLiveCalls(), "nothing reaches App")
+			})
+		}
 
 		t.Run(name+" App still asks about the hack", func(t *testing.T) {
 			h := liveHarness(t, finished())
@@ -1760,4 +1836,772 @@ func TestPerformLiveActionLogsSafeTargets(t *testing.T) {
 		assert.NotContains(t, string(encoded), name)
 	}
 	assert.True(t, slices.ContainsFunc(h.sink.all(), func(record logRecord) bool { return record.event == recordRequest }))
+}
+
+// T203 (US4, FR-034, FR-036): the actions of one GM request share one
+// confirmation and apply in order, each at the revisions the earlier ones
+// reached.
+func TestPerformLiveActionBatchAsksOnceAndAppliesInOrder(t *testing.T) {
+	const batch = `{"decidePlayerRequest":{"requestId":"req-1","decision":"REQUEST_DECISION_APPROVE"},` +
+		`"then":[{"forceDeviceState":{"deviceId":"turret","stateId":"alert","basedOnFacilityRevision":"7"}}]}`
+	// approvalMoves answers the approval as App does: the facility moves on
+	// to revision 8, plus extra changes someone else makes meanwhile.
+	approvalMoves := func(h *serviceHarness, extra int) {
+		h.overseer.liveAnswer = func(liveCall) LiveResult {
+			next := facilityChange(h.overseer.Snapshot())
+			for range extra {
+				next = facilityChange(next)
+			}
+			h.overseer.set(next)
+			return LiveResult{OK: true, Facility: &domain.FacilityOperationResult{
+				OK: true, Changed: true, PreviousFacilityRevision: 7, ResultingFacilityRevision: 8, SessionRevision: 13,
+			}}
+		}
+	}
+
+	t.Run("one confirmation names every action", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+
+		result := h.call(t, "perform_live_action", batch, dialogOnly)
+
+		require.NotNil(t, result.InputRequired)
+		for _, line := range []string{
+			"Действие 1: Одобрить запрос «Открыть гермодверь»",
+			"Действие 2: Перевести устройство «Турель Т-3» в состояние «Тревога»",
+			"Турель Т-3: Дежурство → Тревога",
+		} {
+			assert.Contains(t, result.InputRequired.Message, line)
+		}
+		assert.Empty(t, h.overseer.recordedLiveCalls(), "nothing applies before the GM confirms")
+		assert.Len(t, h.svc.waitingConfirmations(), 1, "one confirmation")
+	})
+
+	t.Run("confirmed, they apply in order", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		approvalMoves(h, 0)
+
+		_, complete := h.confirmCall(t, "perform_live_action", batch, DecisionConfirm)
+
+		require.False(t, complete.IsError(), "%v", complete.Error)
+		calls := h.overseer.recordedLiveCalls()
+		require.Len(t, calls, 2)
+		assert.Equal(t, call("ResolveCommandExecution", "req-1", domain.CommandExecutionApprove), calls[0])
+		require.Equal(t, "ForceFacilityDeviceState", calls[1].method)
+		assert.Equal(t, uint64(8), calls[1].args[0].(FacilityPlay).ExpectedFacilityRevision,
+			"the second action applies at the revision the first reached")
+		result := complete.Result.(*agentv1.LiveActionResult)
+		assert.True(t, result.GetOutcome().GetApplied())
+		assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED, result.GetOutcome().GetConfirmation())
+		assert.Equal(t, uint32(2), result.GetAppliedActions())
+		assert.Contains(t, result.GetOutcome().GetEffects(), "Турель Т-3: Дежурство → Тревога")
+	})
+
+	t.Run("declined, nothing applies", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+
+		_, complete := h.confirmCall(t, "perform_live_action", batch, DecisionDecline)
+
+		assert.Empty(t, h.overseer.recordedLiveCalls())
+		assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_DECLINED, outcomeOf(t, complete.Result).GetConfirmation())
+	})
+
+	t.Run("a change while it waits withdraws every action", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		asked := h.call(t, "perform_live_action", batch, dialogOnly)
+		require.NotNil(t, asked.InputRequired)
+
+		changed := facilityChange(liveActionSnapshot())
+		h.overseer.set(changed)
+		h.svc.OnState(changed)
+
+		p := h.svc.confirmation(asked.InputRequired.ConfirmationID)
+		assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_WITHDRAWN, h.svc.outcomeOf(p))
+		assert.Empty(t, h.overseer.recordedLiveCalls())
+	})
+
+	t.Run("someone else changing what a later action depends on stops it", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		approvalMoves(h, 1)
+
+		_, complete := h.confirmCall(t, "perform_live_action", batch, DecisionConfirm)
+
+		assert.Len(t, h.overseer.recordedLiveCalls(), 1, "only the first action applied")
+		result := complete.Result.(*agentv1.LiveActionResult)
+		outcome := result.GetOutcome()
+		assert.False(t, outcome.GetApplied())
+		assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED, outcome.GetConfirmation(),
+			"the GM confirmed and a change applied, so the outcome is never STALE")
+		assert.Equal(t, agentv1.AgentErrorCode_AGENT_ERROR_CODE_REJECTED, outcome.GetError().GetCode())
+		assert.Contains(t, outcome.GetError().GetMessage(), "Действие 2 из 2")
+		assert.Contains(t, outcome.GetError().GetMessage(), "Действие 1 применено, его изменения остались; следующие не применены.")
+		// Fourth code review (SC-008): the stopped action's refusal does
+		// not say that nothing changed.
+		assert.Contains(t, outcome.GetError().GetMessage(), "само оно не применено")
+		assert.NotContains(t, strings.ToLower(outcome.GetError().GetMessage()), "ничего не")
+		assert.Equal(t, uint32(1), result.GetAppliedActions())
+		records := h.sink.events("agent.outcome")
+		require.NotEmpty(t, records)
+		last := records[len(records)-1].fields
+		assert.Equal(t, "partially_applied", last["outcome"], "the record never denies a change that happened (SC-008)")
+		assert.Equal(t, uint32(1), last["applied_actions"])
+	})
+
+	// Independent check of Phase 20 (FR-007, FR-036, FR-056): a stop while
+	// the batch applies ends it CONFIRMED with what applied, never
+	// WITHDRAWN, which would deny the change that happened.
+	t.Run("a stop part way leaves the applied actions reported", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		h.overseer.liveAnswer = func(liveCall) LiveResult {
+			h.svc.HaltApplies()
+			return LiveResult{OK: true}
+		}
+
+		_, complete := h.confirmCall(t, "perform_live_action", batch, DecisionConfirm)
+
+		assert.Len(t, h.overseer.recordedLiveCalls(), 1, "nothing applies after the stop")
+		result := complete.Result.(*agentv1.LiveActionResult)
+		outcome := result.GetOutcome()
+		assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED, outcome.GetConfirmation())
+		assert.False(t, outcome.GetApplied())
+		assert.Equal(t, uint32(1), result.GetAppliedActions())
+		assert.Contains(t, outcome.GetError().GetMessage(), "доступ для Claude выключен")
+		assert.NotContains(t, outcome.GetEffects(), "Турель Т-3: Дежурство → Тревога", "the effects are those that applied")
+		records := h.sink.events("agent.outcome")
+		require.NotEmpty(t, records)
+		assert.Equal(t, "partially_applied", records[len(records)-1].fields["outcome"])
+	})
+
+	// T214 (FR-034, US4): a later action is described on the state the
+	// earlier ones leave, so showing a terminal after approving the waiting
+	// request does not say it cancels that request, and it applies.
+	t.Run("a decision, then a terminal change, applies in full", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		h.overseer.liveAnswer = func(call liveCall) LiveResult {
+			if call.method == "ResolveCommandExecution" {
+				decided := h.overseer.Snapshot()
+				decided.Coordination = domain.CloneMasterCoordinationState(decided.Coordination)
+				decided.Coordination.PendingCommandExecution = nil
+				h.overseer.set(decided)
+			}
+			return LiveResult{OK: true}
+		}
+		const approveThenShow = `{"decidePlayerRequest":{"requestId":"req-1","decision":"REQUEST_DECISION_APPROVE"},` +
+			`"then":[{"activateTerminal":{"terminalId":"t-archive","onExistingProgress":"PROGRESS_CHOICE_PRESERVE"}}]}`
+
+		message, complete := h.confirmCall(t, "perform_live_action", approveThenShow, DecisionConfirm)
+
+		assert.Contains(t, message, "Действие 2: Показать игрокам терминал «Архив смотрителя»")
+		assert.NotContains(t, message, "Запрос игрока «Открыть гермодверь»: ждёт решения → отменён",
+			"the first action decides the request, so the second does not cancel it")
+		assert.Equal(t, []liveCall{
+			call("ResolveCommandExecution", "req-1", domain.CommandExecutionApprove),
+			call("RequestTerminalActivation", "t-archive"),
+		}, h.overseer.recordedLiveCalls())
+		result := complete.Result.(*agentv1.LiveActionResult)
+		assert.True(t, result.GetOutcome().GetApplied(), "%v", result.GetOutcome().GetError())
+		assert.Equal(t, uint32(2), result.GetAppliedActions())
+	})
+
+	t.Run("an action the batch already took is refused before asking", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		const twice = `{"decidePlayerRequest":{"requestId":"req-1","decision":"REQUEST_DECISION_APPROVE"},` +
+			`"then":[{"decidePlayerRequest":{"requestId":"req-1","decision":"REQUEST_DECISION_REJECT"}}]}`
+
+		complete := h.complete(t, "perform_live_action", twice)
+
+		require.True(t, complete.IsError())
+		assert.Equal(t, agentv1.AgentErrorCode_AGENT_ERROR_CODE_NOT_FOUND, complete.Error.GetCode())
+		assert.True(t, strings.HasPrefix(complete.Error.GetMessage(), "Действие 2 из 2: "), complete.Error.GetMessage())
+		assert.Empty(t, h.overseer.recordedLiveCalls())
+	})
+
+	// T213 (FR-056, SC-008): a batch that applies without asking and whose
+	// request ends after its first action answers with what applied, and its
+	// record never says the call was cancelled.
+	t.Run("a request that ends part way reports what applied", func(t *testing.T) {
+		h := liveHarness(t, withoutBroadcast(liveActionSnapshot()))
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		h.overseer.playAnswer = func(liveCall) domain.FacilityOperationResult {
+			cancel()
+			return domain.FacilityOperationResult{OK: true, Changed: true}
+		}
+		const both = `{"forceDeviceState":{"deviceId":"turret","stateId":"alert","basedOnFacilityRevision":"7"},` +
+			`"then":[{"forceDeviceState":{"deviceId":"lamp","stateId":"off","basedOnFacilityRevision":"7"}}]}`
+
+		answer, err := h.svc.CallTool(ctx, ToolCall{Tool: "perform_live_action", Arguments: json.RawMessage(both)})
+
+		require.NoError(t, err, "a change applied, so the call answers with its result")
+		require.NotNil(t, answer.Complete)
+		assert.Len(t, h.overseer.recordedLiveCalls(), 1, "nothing applies after the request ends")
+		result := answer.Complete.Result.(*agentv1.LiveActionResult)
+		assert.Equal(t, uint32(1), result.GetAppliedActions())
+		assert.False(t, result.GetOutcome().GetApplied())
+		assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_NOT_REQUIRED, result.GetOutcome().GetConfirmation(),
+			"the change applied without asking")
+		assert.Contains(t, result.GetOutcome().GetError().GetMessage(), "запрос Claude отменён")
+		assert.Contains(t, result.GetOutcome().GetEffects(), "Турель Т-3: Дежурство → Тревога")
+		records := h.sink.events("agent.outcome")
+		require.Len(t, records, 1)
+		assert.Equal(t, "partially_applied", records[0].fields["outcome"])
+		assert.Equal(t, uint32(1), records[0].fields["applied_actions"])
+		assert.Equal(t, "rejected", records[0].fields["failure"], "not cancelled: its change stays")
+	})
+
+	// Code review (FR-036): a command-state reset saves the session without
+	// a facility result; the scene reset after it is not stopped by the
+	// batch's own session change.
+	t.Run("a command-state reset, then a scene reset, applies in full", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		h.overseer.liveAnswer = func(liveCall) LiveResult {
+			saved := h.overseer.Snapshot()
+			saved.SessionRevision++
+			h.overseer.set(saved)
+			return LiveResult{OK: true}
+		}
+		const resets = `{"resetCommandState":{"terminalId":"t-gate","commandId":"cmd-open"},` +
+			`"then":[{"resetScene":{"basedOnSessionRevision":"12","basedOnFacilityRevision":"7"}}]}`
+
+		_, complete := h.confirmCall(t, "perform_live_action", resets, DecisionConfirm)
+
+		require.Nil(t, complete.Error)
+		result := complete.Result.(*agentv1.LiveActionResult)
+		assert.True(t, result.GetOutcome().GetApplied())
+		assert.Equal(t, uint32(2), result.GetAppliedActions())
+		assert.Len(t, h.overseer.recordedLiveCalls(), 2)
+	})
+
+	// Code review (FR-034): a later action is described and guarded on the
+	// state the earlier ones leave. Stopping the broadcast after showing
+	// another terminal waits for the GM and applies, rather than reading
+	// the terminal the players leave.
+	const showArchive = `{"activateTerminal":{"terminalId":"t-archive","onExistingProgress":"PROGRESS_CHOICE_PRESERVE"},`
+	t.Run("a terminal change, then stopping the broadcast, applies in full", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		h.overseer.liveAnswer = func(call liveCall) LiveResult {
+			if call.method == "RequestTerminalActivation" {
+				shown := h.overseer.Snapshot()
+				shown.Coordination = domain.CloneMasterCoordinationState(shown.Coordination)
+				archive := "t-archive"
+				shown.Coordination.Broadcast.ActiveTerminalID = &archive
+				shown.Coordination.PendingCommandExecution = nil
+				shown.PuzzleID = ""
+				h.overseer.set(shown)
+			}
+			return LiveResult{OK: true}
+		}
+
+		message, complete := h.confirmCall(t, "perform_live_action", showArchive+`"then":[{"stopBroadcast":{}}]}`, DecisionConfirm)
+
+		require.Nil(t, complete.Error, "asked: %s", message)
+		result := complete.Result.(*agentv1.LiveActionResult)
+		assert.True(t, result.GetOutcome().GetApplied())
+		assert.Equal(t, uint32(2), result.GetAppliedActions())
+		calls := h.overseer.recordedLiveCalls()
+		require.Len(t, calls, 2)
+		assert.Equal(t, "EndBroadcast", calls[1].method)
+	})
+
+	// Code review (FR-034): approving a «НАЗАД» return moves the players, so
+	// the action after it is described and guarded on the terminal they
+	// return to.
+	t.Run("an approved return, then stopping the broadcast, applies in full", func(t *testing.T) {
+		returning := liveActionSnapshot()
+		returning.Coordination = domain.CloneMasterCoordinationState(returning.Coordination)
+		returning.Coordination.PendingCommandExecution = nil
+		returning.Coordination.PendingTerminalNavigation = &domain.MasterPendingTerminalNavigation{
+			RequestID: "nav-1", BroadcastID: returning.Coordination.Broadcast.ID, Direction: domain.TerminalNavigationReturn,
+			SourceTerminalID: "t-gate", TargetTerminalID: "t-archive", RouteDepth: 1,
+		}
+		returning.ReturnRoute = []string{"t-archive"}
+		h := liveHarness(t, returning)
+		h.overseer.liveAnswer = func(call liveCall) LiveResult {
+			if call.method == "ResolveTerminalNavigation" {
+				returned := h.overseer.Snapshot()
+				returned.Coordination = domain.CloneMasterCoordinationState(returned.Coordination)
+				archive := "t-archive"
+				returned.Coordination.Broadcast.ActiveTerminalID = &archive
+				returned.Coordination.PendingTerminalNavigation = nil
+				returned.ReturnRoute = nil
+				returned.PuzzleID = ""
+				h.overseer.set(returned)
+			}
+			return LiveResult{OK: true}
+		}
+		const approveThenStop = `{"decidePlayerRequest":{"requestId":"nav-1","decision":"REQUEST_DECISION_APPROVE"},` +
+			`"then":[{"stopBroadcast":{}}]}`
+
+		message, complete := h.confirmCall(t, "perform_live_action", approveThenStop, DecisionConfirm)
+
+		require.Nil(t, complete.Error, "asked: %s", message)
+		result := complete.Result.(*agentv1.LiveActionResult)
+		assert.True(t, result.GetOutcome().GetApplied())
+		assert.Equal(t, uint32(2), result.GetAppliedActions())
+	})
+
+	// Second code review (FR-029, FR-036): a player request that arrives
+	// while the batch waits keeps it valid, as it keeps one action valid; the
+	// terminal change then cancels it, as its confirmation says.
+	t.Run("a player request that arrives while it waits does not stop it", func(t *testing.T) {
+		quiet := liveActionSnapshot()
+		quiet.Coordination = domain.CloneMasterCoordinationState(quiet.Coordination)
+		quiet.Coordination.PendingCommandExecution = nil
+		h := liveHarness(t, quiet)
+		const forceThenShow = `{"forceDeviceState":{"deviceId":"turret","stateId":"alert","basedOnFacilityRevision":"7"},` +
+			`"then":[{"activateTerminal":{"terminalId":"t-archive","onExistingProgress":"PROGRESS_CHOICE_PRESERVE"}}]}`
+		first := h.call(t, "perform_live_action", forceThenShow, dialogOnly)
+		require.NotNil(t, first.InputRequired)
+
+		arrived := liveActionSnapshot()
+		h.overseer.set(arrived)
+		h.svc.OnState(arrived)
+		answer, err := h.svc.CallTool(t.Context(), ToolCall{
+			Tool: "perform_live_action", Arguments: json.RawMessage(forceThenShow), Capabilities: dialogOnly,
+			Continuation: &Continuation{ConfirmationID: first.InputRequired.ConfirmationID, Decision: DecisionConfirm},
+		})
+
+		require.NoError(t, err)
+		require.NotNil(t, answer.Complete)
+		require.Nil(t, answer.Complete.Error)
+		result := answer.Complete.Result.(*agentv1.LiveActionResult)
+		assert.True(t, result.GetOutcome().GetApplied())
+		assert.Equal(t, uint32(2), result.GetAppliedActions())
+		// Third code review: the result says what applied, the request the
+		// terminal change cancelled included.
+		assert.Contains(t, result.GetOutcome().GetEffects(), "Запрос игрока «Открыть гермодверь»: ждёт решения → отменён")
+	})
+
+	// Third code review (FR-036, SC-008): a panic after the batch stopped
+	// part way, or after every action applied, does not make the result
+	// deny the changes that stay.
+	t.Run("a panic after the batch stopped part way reports what applied", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		calls := 0
+		h.overseer.playAnswer = func(liveCall) domain.FacilityOperationResult {
+			calls++
+			if calls == 1 {
+				return domain.FacilityOperationResult{OK: true, Changed: true}
+			}
+			// The batch reads the situation once, then its result's
+			// revisions fail.
+			h.overseer.changeAfterNextSnapshot(func() {
+				h.overseer.changeAfterNextSnapshot(func() { panic("the state failed unexpectedly") })
+			})
+			return domain.FacilityOperationResult{Failure: domain.FacilityFailurePreconditionFailed, PreviousFacilityRevision: 7, ResultingFacilityRevision: 7}
+		}
+		const both = `{"forceDeviceState":{"deviceId":"turret","stateId":"alert","basedOnFacilityRevision":"7"},` +
+			`"then":[{"forceDeviceState":{"deviceId":"lamp","stateId":"off","basedOnFacilityRevision":"7"}}]}`
+
+		_, complete := h.confirmCall(t, "perform_live_action", both, DecisionConfirm)
+
+		result := complete.Result.(*agentv1.LiveActionResult)
+		assert.Equal(t, agentv1.AgentErrorCode_AGENT_ERROR_CODE_INTERNAL, result.GetOutcome().GetError().GetCode())
+		assert.Equal(t, uint32(1), result.GetAppliedActions())
+		assert.Equal(t, []string{"Турель Т-3: Дежурство → Тревога"}, result.GetOutcome().GetEffects())
+		records := h.sink.events("agent.outcome")
+		require.Len(t, records, 1)
+		assert.Equal(t, "partially_applied", records[0].fields["outcome"])
+	})
+
+	// Fourth code review (SC-008): an action counts as applied as soon as
+	// App applied it, so a panic reading the state right after it still
+	// reports it.
+	t.Run("a panic right after the first action applied reports it", func(t *testing.T) {
+		h := liveHarness(t, withoutBroadcast(liveActionSnapshot()))
+		calls := 0
+		h.overseer.playAnswer = func(liveCall) domain.FacilityOperationResult {
+			calls++
+			if calls == 1 {
+				h.overseer.changeAfterNextSnapshot(func() { panic("the state failed unexpectedly") })
+			}
+			return domain.FacilityOperationResult{OK: true, Changed: true}
+		}
+		const both = `{"forceDeviceState":{"deviceId":"turret","stateId":"alert","basedOnFacilityRevision":"7"},` +
+			`"then":[{"forceDeviceState":{"deviceId":"lamp","stateId":"off","basedOnFacilityRevision":"7"}}]}`
+
+		answer, err := h.svc.CallTool(t.Context(), ToolCall{Tool: "perform_live_action", Arguments: json.RawMessage(both)})
+
+		require.NoError(t, err)
+		require.NotNil(t, answer.Complete)
+		result := answer.Complete.Result.(*agentv1.LiveActionResult)
+		assert.Equal(t, uint32(1), result.GetAppliedActions())
+		assert.Equal(t, []string{"Турель Т-3: Дежурство → Тревога"}, result.GetOutcome().GetEffects())
+		records := h.sink.events("agent.outcome")
+		require.Len(t, records, 1)
+		assert.Equal(t, "partially_applied", records[0].fields["outcome"])
+	})
+
+	// Fourth code review: the result carries the facility result of the
+	// newest action that had one, not only the last action's.
+	t.Run("the result keeps the newest facility result", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		h.overseer.playAnswer = func(liveCall) domain.FacilityOperationResult {
+			return domain.FacilityOperationResult{OK: true, Changed: true, PreviousFacilityRevision: 7, ResultingFacilityRevision: 8}
+		}
+		const forceThenReset = `{"forceDeviceState":{"deviceId":"turret","stateId":"alert","basedOnFacilityRevision":"7"},` +
+			`"then":[{"resetCommandState":{"terminalId":"t-gate","commandId":"cmd-open"}}]}`
+
+		_, complete := h.confirmCall(t, "perform_live_action", forceThenReset, DecisionConfirm)
+
+		require.Nil(t, complete.Error)
+		result := complete.Result.(*agentv1.LiveActionResult)
+		assert.Equal(t, uint32(2), result.GetAppliedActions())
+		assert.Equal(t, uint64(8), result.GetFacilityResult().GetResultingFacilityRevision())
+	})
+
+	// Fifth code review (FR-029, FR-036): only an action that saves the
+	// session moves the batch's session revision on, so a save someone else
+	// makes while a controller change applies stops the scene reset after it.
+	t.Run("someone else's session save during a controller change stops a scene reset", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		h.overseer.liveAnswer = func(liveCall) LiveResult {
+			saved := h.overseer.Snapshot()
+			saved.SessionRevision++
+			h.overseer.set(saved)
+			return LiveResult{OK: true}
+		}
+		const controlThenReset = `{"setController":{"logicalSessionId":"ls-2"},` +
+			`"then":[{"resetScene":{"basedOnSessionRevision":"12","basedOnFacilityRevision":"7"}}]}`
+
+		message, complete := h.confirmCall(t, "perform_live_action", controlThenReset, DecisionConfirm)
+
+		result, ok := complete.Result.(*agentv1.LiveActionResult)
+		require.True(t, ok, "asked: %s", message)
+		assert.Equal(t, uint32(1), result.GetAppliedActions())
+		assert.Contains(t, result.GetOutcome().GetError().GetMessage(), "Действие 2 из 2")
+		assert.Len(t, h.overseer.recordedLiveCalls(), 1, "the scene reset never reaches App")
+	})
+
+	// Fifth code review (SC-008): a panic reading the situation of a stopped
+	// batch still reports what applied.
+	t.Run("a panic reading a stopped batch's situation reports what applied", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		calls := 0
+		h.overseer.playAnswer = func(liveCall) domain.FacilityOperationResult {
+			calls++
+			if calls == 1 {
+				return domain.FacilityOperationResult{OK: true, Changed: true}
+			}
+			// The situation fails, and so does reading it again.
+			h.overseer.changeAfterNextSnapshot(func() {
+				h.overseer.changeAfterNextSnapshot(func() { panic("the state failed again") })
+				panic("the state failed unexpectedly")
+			})
+			return domain.FacilityOperationResult{Failure: domain.FacilityFailurePreconditionFailed, PreviousFacilityRevision: 7, ResultingFacilityRevision: 7}
+		}
+		const both = `{"forceDeviceState":{"deviceId":"turret","stateId":"alert","basedOnFacilityRevision":"7"},` +
+			`"then":[{"forceDeviceState":{"deviceId":"lamp","stateId":"off","basedOnFacilityRevision":"7"}}]}`
+
+		_, complete := h.confirmCall(t, "perform_live_action", both, DecisionConfirm)
+
+		result := complete.Result.(*agentv1.LiveActionResult)
+		assert.Equal(t, uint32(1), result.GetAppliedActions())
+		records := h.sink.events("agent.outcome")
+		require.Len(t, records, 1)
+		assert.Equal(t, "partially_applied", records[0].fields["outcome"])
+	})
+
+	// Fifth code review: a first action App refuses is named as any other.
+	t.Run("a first action App refuses is named", func(t *testing.T) {
+		h := liveHarness(t, withoutBroadcast(liveActionSnapshot()))
+		h.overseer.playAnswer = func(liveCall) domain.FacilityOperationResult {
+			return domain.FacilityOperationResult{Failure: domain.FacilityFailurePreconditionFailed, PreviousFacilityRevision: 7, ResultingFacilityRevision: 7}
+		}
+		const both = `{"forceDeviceState":{"deviceId":"turret","stateId":"alert","basedOnFacilityRevision":"7"},` +
+			`"then":[{"forceDeviceState":{"deviceId":"lamp","stateId":"off","basedOnFacilityRevision":"7"}}]}`
+
+		complete := h.complete(t, "perform_live_action", both)
+
+		require.NotNil(t, complete.Error)
+		assert.True(t, strings.HasPrefix(complete.Error.GetMessage(), "Действие 1 из 2 («"), complete.Error.GetMessage())
+	})
+
+	// Fifth code review (FR-034): a cleared screen shows no hack, so showing
+	// a terminal after clearing it is not refused.
+	t.Run("clearing the screen, then showing a terminal, applies in full", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		h.overseer.liveAnswer = func(call liveCall) LiveResult {
+			shown := h.overseer.Snapshot()
+			shown.Coordination = domain.CloneMasterCoordinationState(shown.Coordination)
+			shown.Coordination.PendingCommandExecution = nil
+			shown.PuzzleID = ""
+			shown.Coordination.Broadcast.ActiveTerminalID = nil
+			if call.method == "RequestTerminalActivation" {
+				archive := "t-archive"
+				shown.Coordination.Broadcast.ActiveTerminalID = &archive
+			}
+			h.overseer.set(shown)
+			return LiveResult{OK: true}
+		}
+		const clearThenShow = `{"clearTerminal":{"onExistingProgress":"PROGRESS_CHOICE_DISCARD"},` +
+			`"then":[{"activateTerminal":{"terminalId":"t-archive"}}]}`
+
+		message, complete := h.confirmCall(t, "perform_live_action", clearThenShow, DecisionConfirm)
+
+		require.Nil(t, complete.Error, "asked: %s", message)
+		result := complete.Result.(*agentv1.LiveActionResult)
+		assert.True(t, result.GetOutcome().GetApplied())
+		assert.Equal(t, uint32(2), result.GetAppliedActions())
+	})
+
+	t.Run("a panic after every action applied still reports them", func(t *testing.T) {
+		h := liveHarness(t, withoutBroadcast(liveActionSnapshot()))
+		calls := 0
+		h.overseer.playAnswer = func(liveCall) domain.FacilityOperationResult {
+			calls++
+			if calls == 2 {
+				// The batch then reads the situation, which fails.
+				h.overseer.changeAfterNextSnapshot(func() { panic("the state failed unexpectedly") })
+			}
+			return domain.FacilityOperationResult{OK: true, Changed: true}
+		}
+		const both = `{"forceDeviceState":{"deviceId":"turret","stateId":"alert","basedOnFacilityRevision":"7"},` +
+			`"then":[{"forceDeviceState":{"deviceId":"lamp","stateId":"off","basedOnFacilityRevision":"7"}}]}`
+
+		answer, err := h.svc.CallTool(t.Context(), ToolCall{Tool: "perform_live_action", Arguments: json.RawMessage(both)})
+
+		require.NoError(t, err)
+		require.NotNil(t, answer.Complete)
+		result := answer.Complete.Result.(*agentv1.LiveActionResult)
+		assert.True(t, result.GetOutcome().GetApplied())
+		assert.Equal(t, uint32(2), result.GetAppliedActions())
+		records := h.sink.events("agent.outcome")
+		require.Len(t, records, 1)
+		assert.Equal(t, "applied", records[0].fields["outcome"])
+	})
+
+	// Third code review (FR-034, FR-036): a forced hack success is foreseen,
+	// so a terminal change after it no longer names the hack and applies.
+	inPlay := func(h *serviceHarness) {
+		hack := runningHack
+		h.overseer.setPlay(PlayView{TerminalID: "t-gate", Hack: &hack})
+	}
+	t.Run("a forced hack success, then a terminal change, applies in full", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		inPlay(h)
+		h.overseer.liveAnswer = func(call liveCall) LiveResult {
+			if call.method == "ForceHackSuccess" {
+				solved := h.overseer.Snapshot()
+				solved.PuzzleStage = PuzzleSolved
+				h.overseer.set(solved)
+				hack := runningHack
+				hack.Solved = true
+				h.overseer.setPlay(PlayView{TerminalID: "t-gate", Hack: &hack})
+			}
+			return LiveResult{OK: true}
+		}
+		const solveThenShow = `{"forceHackSuccess":{},` +
+			`"then":[{"activateTerminal":{"terminalId":"t-archive","onExistingProgress":"PROGRESS_CHOICE_PRESERVE"}}]}`
+
+		message, complete := h.confirmCall(t, "perform_live_action", solveThenShow, DecisionConfirm)
+
+		assert.NotContains(t, message, "Незавершённый взлом", "the hack is solved by then")
+		require.Nil(t, complete.Error, "asked: %s", message)
+		result := complete.Result.(*agentv1.LiveActionResult)
+		assert.True(t, result.GetOutcome().GetApplied())
+		assert.Equal(t, uint32(2), result.GetAppliedActions())
+	})
+
+	t.Run("a hack action after a forced hack success is refused before asking", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		inPlay(h)
+
+		result := h.call(t, "perform_live_action", `{"forceHackSuccess":{},"then":[{"forceHackSuccess":{}}]}`, dialogOnly)
+
+		require.NotNil(t, result.Complete, "the GM is never asked")
+		require.NotNil(t, result.Complete.Error)
+		assert.Contains(t, result.Complete.Error.GetMessage(), "Действие 2 из 2")
+		assert.Contains(t, result.Complete.Error.GetMessage(), "Передайте это действие отдельным вызовом")
+		assert.Empty(t, h.overseer.recordedLiveCalls())
+	})
+
+	// Second code review (FR-034): what follows the start or the end of the
+	// broadcast is not foreseen, so that change must come last.
+	for name, args := range map[string]struct {
+		snapshot Snapshot
+		batch    string
+	}{
+		"a broadcast start before a terminal change": {
+			snapshot: withoutBroadcast(liveActionSnapshot()),
+			batch:    `{"startBroadcast":{},"then":[{"activateTerminal":{"terminalId":"t-archive"}}]}`,
+		},
+		"a broadcast end before a scene reset": {
+			snapshot: liveActionSnapshot(),
+			batch:    `{"stopBroadcast":{},"then":[{"resetScene":{"basedOnSessionRevision":"12","basedOnFacilityRevision":"7"}}]}`,
+		},
+	} {
+		t.Run(name+" is refused before asking", func(t *testing.T) {
+			h := liveHarness(t, args.snapshot)
+
+			result := h.call(t, "perform_live_action", args.batch, dialogOnly)
+
+			require.NotNil(t, result.Complete, "the GM is never asked")
+			require.NotNil(t, result.Complete.Error)
+			assert.Contains(t, result.Complete.Error.GetMessage(), "Действие 1 из 2")
+			assert.Contains(t, result.Complete.Error.GetMessage(), "последним действием")
+			assert.Empty(t, h.overseer.recordedLiveCalls())
+			assert.Empty(t, h.svc.waitingConfirmations())
+		})
+	}
+
+	// Code review (FR-034, FR-017): what a terminal change makes impossible
+	// is refused before the GM is asked.
+	refusedAfterAMove := map[string]struct {
+		then string
+		want string
+	}{
+		"a decision about the request it cancels": {
+			then: `{"decidePlayerRequest":{"requestId":"req-1","decision":"REQUEST_DECISION_APPROVE"}}`,
+		},
+		"a hack action on the terminal it shows": {
+			then: `{"forceHackSuccess":{}}`, want: "Передайте это действие отдельным вызовом",
+		},
+		"another terminal change": {
+			then: `{"clearTerminal":{"onExistingProgress":"PROGRESS_CHOICE_DISCARD"}}`, want: "Передайте это действие отдельным вызовом",
+		},
+	}
+	for name, tt := range refusedAfterAMove {
+		t.Run("a terminal change, then "+name+", is refused before asking", func(t *testing.T) {
+			h := liveHarness(t, liveActionSnapshot())
+
+			result := h.call(t, "perform_live_action", showArchive+`"then":[`+tt.then+`]}`, dialogOnly)
+
+			require.NotNil(t, result.Complete, "the GM is never asked")
+			require.NotNil(t, result.Complete.Error)
+			assert.Contains(t, result.Complete.Error.GetMessage(), "Действие 2 из 2")
+			assert.Contains(t, result.Complete.Error.GetMessage(), tt.want)
+			assert.Empty(t, h.overseer.recordedLiveCalls())
+			assert.Empty(t, h.svc.waitingConfirmations())
+			// Fourth code review: the record names no target of a call
+			// refused before its actions were all prepared.
+			requests := h.sink.events(recordRequest)
+			require.Len(t, requests, 1)
+			assert.Empty(t, requests[0].fields["target_ids"])
+		})
+	}
+
+	// Independent check of Phase 22 (FR-036, FR-056): App refuses an action
+	// whose request ended while it waited for the Overseer's command lock
+	// as a context that ended; the batch reports the stop, not a closed
+	// session.
+	t.Run("a request that ends while a later action waits reports the stop", func(t *testing.T) {
+		h := liveHarness(t, withoutBroadcast(liveActionSnapshot()))
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		calls := 0
+		h.overseer.playAnswer = func(liveCall) domain.FacilityOperationResult {
+			calls++
+			if calls == 1 {
+				return domain.FacilityOperationResult{OK: true, Changed: true}
+			}
+			cancel()
+			return domain.FacilityOperationResult{
+				Failure: domain.FacilityFailureRuntimeContextEnded, PreviousFacilityRevision: 7, ResultingFacilityRevision: 7,
+			}
+		}
+		const both = `{"forceDeviceState":{"deviceId":"turret","stateId":"alert","basedOnFacilityRevision":"7"},` +
+			`"then":[{"forceDeviceState":{"deviceId":"lamp","stateId":"off","basedOnFacilityRevision":"7"}}]}`
+
+		answer, err := h.svc.CallTool(ctx, ToolCall{Tool: "perform_live_action", Arguments: json.RawMessage(both)})
+
+		require.NoError(t, err)
+		require.NotNil(t, answer.Complete)
+		result := answer.Complete.Result.(*agentv1.LiveActionResult)
+		assert.Equal(t, uint32(1), result.GetAppliedActions())
+		assert.Equal(t, agentv1.AgentErrorCode_AGENT_ERROR_CODE_REJECTED, result.GetOutcome().GetError().GetCode())
+		assert.Contains(t, result.GetOutcome().GetError().GetMessage(), "запрос Claude отменён")
+		records := h.sink.events("agent.outcome")
+		require.Len(t, records, 1)
+		assert.Equal(t, "partially_applied", records[0].fields["outcome"])
+		assert.Equal(t, "rejected", records[0].fields["failure"])
+	})
+
+	// Independent check of Phase 22 (FR-036, SC-008): a later action that
+	// panics must not make the result and the record deny the change that
+	// stays.
+	t.Run("a later action that panics reports what applied", func(t *testing.T) {
+		h := liveHarness(t, withoutBroadcast(liveActionSnapshot()))
+		calls := 0
+		h.overseer.playAnswer = func(liveCall) domain.FacilityOperationResult {
+			calls++
+			if calls == 2 {
+				panic("App bug")
+			}
+			return domain.FacilityOperationResult{OK: true, Changed: true}
+		}
+		const both = `{"forceDeviceState":{"deviceId":"turret","stateId":"alert","basedOnFacilityRevision":"7"},` +
+			`"then":[{"forceDeviceState":{"deviceId":"lamp","stateId":"off","basedOnFacilityRevision":"7"}}]}`
+
+		answer, err := h.svc.CallTool(t.Context(), ToolCall{Tool: "perform_live_action", Arguments: json.RawMessage(both)})
+
+		require.NoError(t, err)
+		require.NotNil(t, answer.Complete)
+		result := answer.Complete.Result.(*agentv1.LiveActionResult)
+		assert.Equal(t, uint32(1), result.GetAppliedActions())
+		assert.Equal(t, []string{"Турель Т-3: Дежурство → Тревога"}, result.GetOutcome().GetEffects())
+		assert.Equal(t, agentv1.AgentErrorCode_AGENT_ERROR_CODE_INTERNAL, result.GetOutcome().GetError().GetCode())
+		records := h.sink.events("agent.outcome")
+		require.Len(t, records, 1)
+		assert.Equal(t, "partially_applied", records[0].fields["outcome"])
+		assert.Equal(t, uint32(1), records[0].fields["applied_actions"])
+	})
+
+	// Independent check of Phase 20 (FR-034, FR-036): an action an earlier
+	// one of the batch changed would make another change than the GM
+	// confirmed, so it does not apply.
+	t.Run("an action whose described change no longer holds stops", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		h.overseer.playAnswer = func(call liveCall) domain.FacilityOperationResult {
+			play := call.args[0].(FacilityPlay)
+			next := facilityChange(h.overseer.Snapshot())
+			facility := domain.CloneFacility(next.Session.Facility)
+			for index := range facility.Devices {
+				if facility.Devices[index].ID == play.DeviceID {
+					facility.Devices[index].CurrentStateID = play.StateID
+				}
+			}
+			session := *next.Session
+			session.Facility = facility
+			next.Session = &session
+			h.overseer.set(next)
+			return domain.FacilityOperationResult{
+				OK: true, Changed: true, PreviousFacilityRevision: 7, ResultingFacilityRevision: facility.Revision,
+				SessionRevision: next.SessionRevision,
+			}
+		}
+		const twice = `{"forceDeviceState":{"deviceId":"turret","stateId":"alert","basedOnFacilityRevision":"7"},` +
+			`"then":[{"forceDeviceState":{"deviceId":"turret","stateId":"standby","basedOnFacilityRevision":"7"}}]}`
+
+		message, complete := h.confirmCall(t, "perform_live_action", twice, DecisionConfirm)
+
+		assert.Contains(t, message, "Турель Т-3: Дежурство → Тревога")
+		assert.Len(t, h.overseer.recordedLiveCalls(), 1, "the second change is not the one confirmed")
+		result := complete.Result.(*agentv1.LiveActionResult)
+		assert.Equal(t, uint32(1), result.GetAppliedActions())
+		assert.Contains(t, result.GetOutcome().GetError().GetMessage(), "Турель Т-3: Тревога → Дежурство")
+	})
+
+	t.Run("an invalid action refuses the batch before asking", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		const invalid = `{"decidePlayerRequest":{"requestId":"req-1","decision":"REQUEST_DECISION_APPROVE"},` +
+			`"then":[{"forceDeviceState":{"deviceId":"nowhere","stateId":"alert","basedOnFacilityRevision":"7"}}]}`
+
+		complete := h.complete(t, "perform_live_action", invalid)
+
+		require.True(t, complete.IsError())
+		assert.True(t, strings.HasPrefix(complete.Error.GetMessage(), "Действие 2 из 2: "), complete.Error.GetMessage())
+		assert.Empty(t, h.overseer.recordedLiveCalls())
+	})
+
+	t.Run("more than eight actions are refused", func(t *testing.T) {
+		h := liveHarness(t, liveActionSnapshot())
+		more := strings.Repeat(`{"forceHackSuccess":{}},`, maxLiveActions)
+		arguments := `{"stopBroadcast":{},"then":[` + strings.TrimSuffix(more, ",") + `]}`
+
+		complete := h.complete(t, "perform_live_action", arguments)
+
+		require.True(t, complete.IsError())
+		assert.Equal(t, agentv1.AgentErrorCode_AGENT_ERROR_CODE_LIMIT_EXCEEDED, complete.Error.GetCode())
+		assert.Equal(t, "liveActions", complete.Error.GetLimit())
+	})
 }

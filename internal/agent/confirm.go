@@ -407,14 +407,16 @@ func (s *Service) applyConfirmed(ctx context.Context, p *pendingConfirmation, kn
 	// task would stay working and every later answer would wait for it
 	// (FR-036); a panicking long operation ends the same way (see
 	// Operations.start).
-	run, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	// The stop cancels run at once, as a child of the apply context, not
+	// later from a callback: a batch checks it between its actions.
+	run, cancel := context.WithCancel(valuesOf{Context: s.applyContext(p.generation), values: ctx})
 	defer cancel()
-	defer context.AfterFunc(s.applyContext(p.generation), cancel)()
 	result, err := recovering(func() (proto.Message, error) {
 		return p.action.Apply(run, current)
 	})
 	detail := resolveError(result, err)
-	if detail != nil && run.Err() != nil {
+	batch, partial := partlyApplied(result)
+	if detail != nil && run.Err() != nil && !partial {
 		withdrawn := agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_WITHDRAWN
 		known.outcome = withdrawn
 		return s.unappliedOutcome(p, withdrawn)
@@ -434,7 +436,42 @@ func (s *Service) applyConfirmed(ctx context.Context, p *pendingConfirmation, kn
 		}
 	}
 	known.applied = detail == nil
-	return s.finish(p.tool, p.correlationID, result, detail, known.outcome, p.description.GetEffects())
+	if partial {
+		known.partly = batch
+	}
+	effects := p.description.GetEffects()
+	if applied, ok := result.(*agentv1.LiveActionResult); ok && applied.GetAppliedActions() > 0 {
+		// A batch reports what its actions did as they applied, each
+		// described on the state it applied on.
+		effects = applied.GetOutcome().GetEffects()
+	}
+	return s.finish(p.tool, p.correlationID, result, detail, known.outcome, effects)
+}
+
+// valuesOf is a context that ends with its Context and carries the values
+// of values: the answering request's values on the apply context's lifetime.
+type valuesOf struct {
+	context.Context
+	values context.Context
+}
+
+// Value looks in Context first. The apply context holds no request values,
+// only what context.WithCancel finds there to cancel its children at once
+// rather than from a goroutine.
+func (c valuesOf) Value(key any) any {
+	if value := c.Context.Value(key); value != nil {
+		return value
+	}
+	return c.values.Value(key)
+}
+
+// partlyApplied reports whether result is a batch of live actions that
+// stopped after some of them applied (contracts/agent-tools.md § Live
+// actions). The GM confirmed it and changes happened, so it ends CONFIRMED,
+// never WITHDRAWN, with the effects that applied.
+func partlyApplied(result proto.Message) (*agentv1.LiveActionResult, bool) {
+	batch, ok := result.(*agentv1.LiveActionResult)
+	return batch, ok && batch.GetAppliedActions() > 0 && batch.GetOutcome().GetError() != nil
 }
 
 // settle ends a waiting p with an outcome that applies nothing: DECLINED,
@@ -457,6 +494,9 @@ func (s *Service) settle(ctx context.Context, p *pendingConfirmation, outcome ag
 type settling struct {
 	outcome agentv1.ConfirmationOutcome
 	applied bool
+	// partly is the result of a batch that stopped after some of its
+	// actions applied.
+	partly *agentv1.LiveActionResult
 }
 
 // settleClaimed ends p, which the caller claimed, with the result produce
@@ -483,6 +523,18 @@ func (s *Service) settleClaimed(ctx context.Context, p *pendingConfirmation, kno
 // errors), so only one that did not is.
 func internalOutcome(p *pendingConfirmation, known settling) Complete {
 	detail := agentErrorOf(errPanicked)
+	if known.partly != nil {
+		// The batch's applied changes stay: report them, not that nothing
+		// applied (SC-008).
+		return Complete{Result: &agentv1.LiveActionResult{
+			Outcome: &agentv1.ActionOutcome{
+				Confirmation: known.outcome, Error: detail, CorrelationId: p.correlationID,
+				Effects: slices.Clone(known.partly.GetOutcome().GetEffects()),
+			},
+			FacilityResult: known.partly.GetFacilityResult(),
+			AppliedActions: known.partly.GetAppliedActions(),
+		}, Error: detail}
+	}
 	result := p.tool.resultType.New().Interface()
 	m := result.ProtoReflect()
 	fd := messageField(m, "outcome", actionOutcomeName)
@@ -682,27 +734,77 @@ const retryAction = "confirmation_retry"
 // an answer it refuses; the agent records the retries it refuses itself.
 // The records never carry the requestState.
 func (s *Service) RefuseRetry(ctx context.Context, tool string, failure RetryFailure) {
-	t, ok := lookupTool(tool)
-	if !ok {
-		return
+	if t, ok := lookupTool(tool); ok {
+		s.logRefused(ctx, t, retryAction, string(failure))
 	}
+}
+
+// CallFailure is the safe category of a tools/call the MCP adapter refused
+// before the call reached its tool: the failure of its agent.outcome record
+// (FR-056).
+type CallFailure string
+
+// The call failures.
+const (
+	// CallBusy: the endpoint already serves its limit of requests.
+	CallBusy CallFailure = "busy"
+	// CallRequestTooLarge: the body exceeds the request size limit.
+	CallRequestTooLarge CallFailure = "request_too_large"
+	// CallInvalidRequest: the HTTP request or its JSON-RPC envelope is not
+	// one the endpoint accepts: media type, Accept, protocol version,
+	// routing headers, or JSON-RPC shape.
+	CallInvalidRequest CallFailure = "invalid_request"
+	// CallInvalidParams: the call's params or _meta cannot be used.
+	CallInvalidParams CallFailure = "invalid_params"
+)
+
+// RefuseCall writes the correlated agent.request and agent.outcome records
+// of a call to tool that the MCP adapter refused with failure before it
+// reached the tool, so an attempt to change state leaves its trace even when
+// the protocol refused it (constitution Local Agent Access, Observability;
+// SC-008). A busy refusal is counted as agent.busy instead. Calls of
+// read-only or unknown tools leave no record, because reads are aggregated
+// and an unknown tool changes nothing.
+func (s *Service) RefuseCall(ctx context.Context, tool string, failure CallFailure) {
+	t, ok := lookupTool(tool)
+	switch {
+	case !ok || t.Annotations.ReadOnly:
+	case failure == CallBusy:
+		// A busy refusal comes when the endpoint is saturated, so it is
+		// counted per tool and minute, as agent.busy, instead of logged
+		// one by one (plan.md § Complexity Tracking).
+		s.countPerMinute(&s.busy, recordBusy, t.Name)
+	default:
+		s.logRefused(ctx, t, "", string(failure))
+	}
+}
+
+// logRefused writes the agent.request and agent.outcome records of a call of
+// tool refused with failure before its handler ran. action is omitted when
+// empty.
+func (s *Service) logRefused(ctx context.Context, tool Tool, action, failure string) {
 	correlationID, err := newID(s.random, "a_")
 	if err != nil {
-		// Without an ID the records cannot be correlated, and the retry is
+		// Without an ID the records cannot be correlated, and the call is
 		// refused either way.
 		return
 	}
-	s.emit(ctx, recordRequest, map[string]any{
+	// The call changed nothing, so one reading serves before and after.
+	revisions := s.overseer.Snapshot()
+	request := map[string]any{
 		"correlation_id":   correlationID,
-		"tool":             t.Name,
-		"action":           retryAction,
-		"revisions_before": revisionFields(s.overseer.Snapshot()),
-	})
+		"tool":             tool.Name,
+		"revisions_before": revisionFields(revisions),
+	}
+	if action != "" {
+		request["action"] = action
+	}
+	s.emit(ctx, recordRequest, request)
 	s.emit(ctx, recordOutcome, map[string]any{
 		"correlation_id":  correlationID,
 		"outcome":         "not_applied",
-		"failure":         string(failure),
-		"revisions_after": revisionFields(s.overseer.Snapshot()),
+		"failure":         failure,
+		"revisions_after": revisionFields(revisions),
 	})
 }
 

@@ -248,6 +248,7 @@ func (o *agentOverseer) Snapshot() agent.Snapshot {
 		snapshot.PuzzleID = play.Puzzle.ID
 		snapshot.PuzzleStage = agentPuzzleStage(play.Puzzle)
 		snapshot.ReturnRoute = slices.Clone(play.ReturnRoute)
+		snapshot.RuntimeTerminals = slices.Clone(play.RuntimeTerminals)
 	default:
 		snapshot.Coordination = domain.CloneMasterCoordinationState(coordination.Snapshot())
 	}

@@ -199,12 +199,20 @@ func decodeElicitResult(raw json.RawMessage) (elicitResult, error) {
 func (h *Handler) callTool(req *request) (result, error) {
 	var params callToolParams
 	if err := decodeParams(req, &params); err != nil {
+		// Check 8 matched the body's tool name to Mcp-Name, so it is a
+		// string even when the other params are unusable.
+		var named struct {
+			Name string `json:"name"`
+		}
+		_ = json.Unmarshal(req.params, &named)
+		h.service.RefuseCall(req.ctx, named.Name, agent.CallInvalidParams)
 		return nil, err
 	}
 	if params.Name == "" {
 		return nil, invalidParams("Invalid params: missing tool name")
 	}
 	if a := bytes.TrimSpace(params.Arguments); len(a) > 0 && a[0] != '{' && !bytes.Equal(a, []byte("null")) {
+		h.service.RefuseCall(req.ctx, params.Name, agent.CallInvalidParams)
 		return nil, invalidParams("Invalid params: arguments must be an object")
 	}
 	call := agent.ToolCall{

@@ -7018,7 +7018,13 @@ type PerformLiveActionRequest struct {
 	//	*PerformLiveActionRequest_ReleaseCharacter
 	//	*PerformLiveActionRequest_MoveCharacter
 	//	*PerformLiveActionRequest_RenameLogicalSession
-	Action        isPerformLiveActionRequest_Action `protobuf_oneof:"action"`
+	Action isPerformLiveActionRequest_Action `protobuf_oneof:"action"`
+	// Следующие действия того же запроса ведущего, по порядку, не больше 7.
+	// Все действия описывает одно подтверждение, и одно «Подтвердить»
+	// применяет их по очереди. Изменение, от которого зависит любое из них,
+	// пока подтверждение ждёт, отзывает его целиком. Действие, которое
+	// предыдущие сделали невозможным, останавливает остальные.
+	Then          []*LiveAction `protobuf:"bytes,19,rep,name=then,proto3" json:"then,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7222,6 +7228,13 @@ func (x *PerformLiveActionRequest) GetRenameLogicalSession() *RenameLogicalSessi
 	return nil
 }
 
+func (x *PerformLiveActionRequest) GetThen() []*LiveAction {
+	if x != nil {
+		return x.Then
+	}
+	return nil
+}
+
 type isPerformLiveActionRequest_Action interface {
 	isPerformLiveActionRequest_Action()
 }
@@ -7352,6 +7365,365 @@ func (*PerformLiveActionRequest_MoveCharacter) isPerformLiveActionRequest_Action
 
 func (*PerformLiveActionRequest_RenameLogicalSession) isPerformLiveActionRequest_Action() {}
 
+// Одно действие из then: те же действия, что и у perform_live_action.
+type LiveAction struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Ровно одно действие.
+	//
+	// Types that are valid to be assigned to Action:
+	//
+	//	*LiveAction_StartBroadcast
+	//	*LiveAction_StopBroadcast
+	//	*LiveAction_ActivateTerminal
+	//	*LiveAction_ClearTerminal
+	//	*LiveAction_DecidePlayerRequest
+	//	*LiveAction_RunDeviceTransition
+	//	*LiveAction_ForceDeviceState
+	//	*LiveAction_SetFaultActive
+	//	*LiveAction_ResetDevice
+	//	*LiveAction_ResetScene
+	//	*LiveAction_ResetCommandState
+	//	*LiveAction_ResetFailedHack
+	//	*LiveAction_ForceHackSuccess
+	//	*LiveAction_SetController
+	//	*LiveAction_AssignCharacter
+	//	*LiveAction_ReleaseCharacter
+	//	*LiveAction_MoveCharacter
+	//	*LiveAction_RenameLogicalSession
+	Action        isLiveAction_Action `protobuf_oneof:"action"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LiveAction) Reset() {
+	*x = LiveAction{}
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[85]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LiveAction) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LiveAction) ProtoMessage() {}
+
+func (x *LiveAction) ProtoReflect() protoreflect.Message {
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[85]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LiveAction.ProtoReflect.Descriptor instead.
+func (*LiveAction) Descriptor() ([]byte, []int) {
+	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{85}
+}
+
+func (x *LiveAction) GetAction() isLiveAction_Action {
+	if x != nil {
+		return x.Action
+	}
+	return nil
+}
+
+func (x *LiveAction) GetStartBroadcast() *StartBroadcast {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_StartBroadcast); ok {
+			return x.StartBroadcast
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetStopBroadcast() *StopBroadcast {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_StopBroadcast); ok {
+			return x.StopBroadcast
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetActivateTerminal() *ActivateTerminal {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_ActivateTerminal); ok {
+			return x.ActivateTerminal
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetClearTerminal() *ClearTerminal {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_ClearTerminal); ok {
+			return x.ClearTerminal
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetDecidePlayerRequest() *DecidePlayerRequest {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_DecidePlayerRequest); ok {
+			return x.DecidePlayerRequest
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetRunDeviceTransition() *RunDeviceTransition {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_RunDeviceTransition); ok {
+			return x.RunDeviceTransition
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetForceDeviceState() *ForceDeviceState {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_ForceDeviceState); ok {
+			return x.ForceDeviceState
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetSetFaultActive() *SetFaultActive {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_SetFaultActive); ok {
+			return x.SetFaultActive
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetResetDevice() *ResetDevice {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_ResetDevice); ok {
+			return x.ResetDevice
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetResetScene() *ResetScene {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_ResetScene); ok {
+			return x.ResetScene
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetResetCommandState() *ResetCommandState {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_ResetCommandState); ok {
+			return x.ResetCommandState
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetResetFailedHack() *ResetFailedHack {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_ResetFailedHack); ok {
+			return x.ResetFailedHack
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetForceHackSuccess() *ForceHackSuccess {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_ForceHackSuccess); ok {
+			return x.ForceHackSuccess
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetSetController() *SetController {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_SetController); ok {
+			return x.SetController
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetAssignCharacter() *AssignCharacter {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_AssignCharacter); ok {
+			return x.AssignCharacter
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetReleaseCharacter() *ReleaseCharacter {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_ReleaseCharacter); ok {
+			return x.ReleaseCharacter
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetMoveCharacter() *MoveCharacter {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_MoveCharacter); ok {
+			return x.MoveCharacter
+		}
+	}
+	return nil
+}
+
+func (x *LiveAction) GetRenameLogicalSession() *RenameLogicalSession {
+	if x != nil {
+		if x, ok := x.Action.(*LiveAction_RenameLogicalSession); ok {
+			return x.RenameLogicalSession
+		}
+	}
+	return nil
+}
+
+type isLiveAction_Action interface {
+	isLiveAction_Action()
+}
+
+type LiveAction_StartBroadcast struct {
+	// Начать трансляцию.
+	StartBroadcast *StartBroadcast `protobuf:"bytes,1,opt,name=start_broadcast,json=startBroadcast,proto3,oneof"`
+}
+
+type LiveAction_StopBroadcast struct {
+	// Закончить трансляцию.
+	StopBroadcast *StopBroadcast `protobuf:"bytes,2,opt,name=stop_broadcast,json=stopBroadcast,proto3,oneof"`
+}
+
+type LiveAction_ActivateTerminal struct {
+	// Показать игрокам терминал.
+	ActivateTerminal *ActivateTerminal `protobuf:"bytes,3,opt,name=activate_terminal,json=activateTerminal,proto3,oneof"`
+}
+
+type LiveAction_ClearTerminal struct {
+	// Убрать терминал с экранов игроков.
+	ClearTerminal *ClearTerminal `protobuf:"bytes,4,opt,name=clear_terminal,json=clearTerminal,proto3,oneof"`
+}
+
+type LiveAction_DecidePlayerRequest struct {
+	// Решить запрос игрока.
+	DecidePlayerRequest *DecidePlayerRequest `protobuf:"bytes,5,opt,name=decide_player_request,json=decidePlayerRequest,proto3,oneof"`
+}
+
+type LiveAction_RunDeviceTransition struct {
+	// Выполнить переход устройства.
+	RunDeviceTransition *RunDeviceTransition `protobuf:"bytes,6,opt,name=run_device_transition,json=runDeviceTransition,proto3,oneof"`
+}
+
+type LiveAction_ForceDeviceState struct {
+	// Принудительно перевести устройство в состояние.
+	ForceDeviceState *ForceDeviceState `protobuf:"bytes,7,opt,name=force_device_state,json=forceDeviceState,proto3,oneof"`
+}
+
+type LiveAction_SetFaultActive struct {
+	// Включить или выключить неисправность.
+	SetFaultActive *SetFaultActive `protobuf:"bytes,8,opt,name=set_fault_active,json=setFaultActive,proto3,oneof"`
+}
+
+type LiveAction_ResetDevice struct {
+	// Вернуть устройство в начальное состояние.
+	ResetDevice *ResetDevice `protobuf:"bytes,9,opt,name=reset_device,json=resetDevice,proto3,oneof"`
+}
+
+type LiveAction_ResetScene struct {
+	// Вернуть весь объект в начальное состояние.
+	ResetScene *ResetScene `protobuf:"bytes,10,opt,name=reset_scene,json=resetScene,proto3,oneof"`
+}
+
+type LiveAction_ResetCommandState struct {
+	// Сбросить выполненную команду.
+	ResetCommandState *ResetCommandState `protobuf:"bytes,11,opt,name=reset_command_state,json=resetCommandState,proto3,oneof"`
+}
+
+type LiveAction_ResetFailedHack struct {
+	// Снять блокировку после неудачного взлома.
+	ResetFailedHack *ResetFailedHack `protobuf:"bytes,12,opt,name=reset_failed_hack,json=resetFailedHack,proto3,oneof"`
+}
+
+type LiveAction_ForceHackSuccess struct {
+	// Засчитать текущий взлом как успешный.
+	ForceHackSuccess *ForceHackSuccess `protobuf:"bytes,13,opt,name=force_hack_success,json=forceHackSuccess,proto3,oneof"`
+}
+
+type LiveAction_SetController struct {
+	// Передать управление терминалом игроку.
+	SetController *SetController `protobuf:"bytes,14,opt,name=set_controller,json=setController,proto3,oneof"`
+}
+
+type LiveAction_AssignCharacter struct {
+	// Назначить персонажа игроку.
+	AssignCharacter *AssignCharacter `protobuf:"bytes,15,opt,name=assign_character,json=assignCharacter,proto3,oneof"`
+}
+
+type LiveAction_ReleaseCharacter struct {
+	// Освободить персонажа игрока.
+	ReleaseCharacter *ReleaseCharacter `protobuf:"bytes,16,opt,name=release_character,json=releaseCharacter,proto3,oneof"`
+}
+
+type LiveAction_MoveCharacter struct {
+	// Перенести персонажа к другому игроку.
+	MoveCharacter *MoveCharacter `protobuf:"bytes,17,opt,name=move_character,json=moveCharacter,proto3,oneof"`
+}
+
+type LiveAction_RenameLogicalSession struct {
+	// Переименовать игрока без персонажа.
+	RenameLogicalSession *RenameLogicalSession `protobuf:"bytes,18,opt,name=rename_logical_session,json=renameLogicalSession,proto3,oneof"`
+}
+
+func (*LiveAction_StartBroadcast) isLiveAction_Action() {}
+
+func (*LiveAction_StopBroadcast) isLiveAction_Action() {}
+
+func (*LiveAction_ActivateTerminal) isLiveAction_Action() {}
+
+func (*LiveAction_ClearTerminal) isLiveAction_Action() {}
+
+func (*LiveAction_DecidePlayerRequest) isLiveAction_Action() {}
+
+func (*LiveAction_RunDeviceTransition) isLiveAction_Action() {}
+
+func (*LiveAction_ForceDeviceState) isLiveAction_Action() {}
+
+func (*LiveAction_SetFaultActive) isLiveAction_Action() {}
+
+func (*LiveAction_ResetDevice) isLiveAction_Action() {}
+
+func (*LiveAction_ResetScene) isLiveAction_Action() {}
+
+func (*LiveAction_ResetCommandState) isLiveAction_Action() {}
+
+func (*LiveAction_ResetFailedHack) isLiveAction_Action() {}
+
+func (*LiveAction_ForceHackSuccess) isLiveAction_Action() {}
+
+func (*LiveAction_SetController) isLiveAction_Action() {}
+
+func (*LiveAction_AssignCharacter) isLiveAction_Action() {}
+
+func (*LiveAction_ReleaseCharacter) isLiveAction_Action() {}
+
+func (*LiveAction_MoveCharacter) isLiveAction_Action() {}
+
+func (*LiveAction_RenameLogicalSession) isLiveAction_Action() {}
+
 // Результат perform_live_action.
 type LiveActionResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -7362,14 +7734,17 @@ type LiveActionResult struct {
 	// Результат действия с объектом, если действие его касалось.
 	FacilityResult *v1.FacilityOperationResult `protobuf:"bytes,3,opt,name=facility_result,json=facilityResult,proto3" json:"facility_result,omitempty"`
 	// Игровая ситуация после вызова.
-	Situation     *GameSituation `protobuf:"bytes,4,opt,name=situation,proto3" json:"situation,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Situation *GameSituation `protobuf:"bytes,4,opt,name=situation,proto3" json:"situation,omitempty"`
+	// Сколько действий запроса применено, по порядку, когда в нём есть then;
+	// иначе 0.
+	AppliedActions uint32 `protobuf:"varint,5,opt,name=applied_actions,json=appliedActions,proto3" json:"applied_actions,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *LiveActionResult) Reset() {
 	*x = LiveActionResult{}
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[85]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7381,7 +7756,7 @@ func (x *LiveActionResult) String() string {
 func (*LiveActionResult) ProtoMessage() {}
 
 func (x *LiveActionResult) ProtoReflect() protoreflect.Message {
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[85]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7394,7 +7769,7 @@ func (x *LiveActionResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LiveActionResult.ProtoReflect.Descriptor instead.
 func (*LiveActionResult) Descriptor() ([]byte, []int) {
-	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{85}
+	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *LiveActionResult) GetOutcome() *ActionOutcome {
@@ -7425,6 +7800,13 @@ func (x *LiveActionResult) GetSituation() *GameSituation {
 	return nil
 }
 
+func (x *LiveActionResult) GetAppliedActions() uint32 {
+	if x != nil {
+		return x.AppliedActions
+	}
+	return 0
+}
+
 // Аргументы list_characters: без полей.
 type ListCharactersRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -7434,7 +7816,7 @@ type ListCharactersRequest struct {
 
 func (x *ListCharactersRequest) Reset() {
 	*x = ListCharactersRequest{}
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[86]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7446,7 +7828,7 @@ func (x *ListCharactersRequest) String() string {
 func (*ListCharactersRequest) ProtoMessage() {}
 
 func (x *ListCharactersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[86]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7459,7 +7841,7 @@ func (x *ListCharactersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCharactersRequest.ProtoReflect.Descriptor instead.
 func (*ListCharactersRequest) Descriptor() ([]byte, []int) {
-	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{86}
+	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{87}
 }
 
 // Персонажи и игроки.
@@ -7479,7 +7861,7 @@ type CharacterList struct {
 
 func (x *CharacterList) Reset() {
 	*x = CharacterList{}
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[87]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7491,7 +7873,7 @@ func (x *CharacterList) String() string {
 func (*CharacterList) ProtoMessage() {}
 
 func (x *CharacterList) ProtoReflect() protoreflect.Message {
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[87]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7504,7 +7886,7 @@ func (x *CharacterList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CharacterList.ProtoReflect.Descriptor instead.
 func (*CharacterList) Descriptor() ([]byte, []int) {
-	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{87}
+	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *CharacterList) GetPlayerConfigPath() string {
@@ -7550,7 +7932,7 @@ type AddCharacter struct {
 
 func (x *AddCharacter) Reset() {
 	*x = AddCharacter{}
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[88]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7562,7 +7944,7 @@ func (x *AddCharacter) String() string {
 func (*AddCharacter) ProtoMessage() {}
 
 func (x *AddCharacter) ProtoReflect() protoreflect.Message {
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[88]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7575,7 +7957,7 @@ func (x *AddCharacter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddCharacter.ProtoReflect.Descriptor instead.
 func (*AddCharacter) Descriptor() ([]byte, []int) {
-	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{88}
+	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *AddCharacter) GetDisplayName() string {
@@ -7616,7 +7998,7 @@ type UpdateCharacter struct {
 
 func (x *UpdateCharacter) Reset() {
 	*x = UpdateCharacter{}
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[89]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7628,7 +8010,7 @@ func (x *UpdateCharacter) String() string {
 func (*UpdateCharacter) ProtoMessage() {}
 
 func (x *UpdateCharacter) ProtoReflect() protoreflect.Message {
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[89]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7641,7 +8023,7 @@ func (x *UpdateCharacter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateCharacter.ProtoReflect.Descriptor instead.
 func (*UpdateCharacter) Descriptor() ([]byte, []int) {
-	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{89}
+	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *UpdateCharacter) GetCharacterId() string {
@@ -7683,7 +8065,7 @@ type DeleteCharacter struct {
 
 func (x *DeleteCharacter) Reset() {
 	*x = DeleteCharacter{}
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[90]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7695,7 +8077,7 @@ func (x *DeleteCharacter) String() string {
 func (*DeleteCharacter) ProtoMessage() {}
 
 func (x *DeleteCharacter) ProtoReflect() protoreflect.Message {
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[90]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7708,7 +8090,7 @@ func (x *DeleteCharacter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteCharacter.ProtoReflect.Descriptor instead.
 func (*DeleteCharacter) Descriptor() ([]byte, []int) {
-	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{90}
+	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *DeleteCharacter) GetCharacterId() string {
@@ -7737,7 +8119,7 @@ type ChangeCharacterRequest struct {
 
 func (x *ChangeCharacterRequest) Reset() {
 	*x = ChangeCharacterRequest{}
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[91]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7749,7 +8131,7 @@ func (x *ChangeCharacterRequest) String() string {
 func (*ChangeCharacterRequest) ProtoMessage() {}
 
 func (x *ChangeCharacterRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[91]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7762,7 +8144,7 @@ func (x *ChangeCharacterRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeCharacterRequest.ProtoReflect.Descriptor instead.
 func (*ChangeCharacterRequest) Descriptor() ([]byte, []int) {
-	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{91}
+	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *ChangeCharacterRequest) GetBasedOnRosterDigest() string {
@@ -7848,7 +8230,7 @@ type ChangeCharacterResult struct {
 
 func (x *ChangeCharacterResult) Reset() {
 	*x = ChangeCharacterResult{}
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[92]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7860,7 +8242,7 @@ func (x *ChangeCharacterResult) String() string {
 func (*ChangeCharacterResult) ProtoMessage() {}
 
 func (x *ChangeCharacterResult) ProtoReflect() protoreflect.Message {
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[92]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7873,7 +8255,7 @@ func (x *ChangeCharacterResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeCharacterResult.ProtoReflect.Descriptor instead.
 func (*ChangeCharacterResult) Descriptor() ([]byte, []int) {
-	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{92}
+	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *ChangeCharacterResult) GetOutcome() *ActionOutcome {
@@ -7919,7 +8301,7 @@ type ConfirmationDescription struct {
 
 func (x *ConfirmationDescription) Reset() {
 	*x = ConfirmationDescription{}
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[93]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7931,7 +8313,7 @@ func (x *ConfirmationDescription) String() string {
 func (*ConfirmationDescription) ProtoMessage() {}
 
 func (x *ConfirmationDescription) ProtoReflect() protoreflect.Message {
-	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[93]
+	mi := &file_fallout_terminal_agent_v1_agent_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7944,7 +8326,7 @@ func (x *ConfirmationDescription) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmationDescription.ProtoReflect.Descriptor instead.
 func (*ConfirmationDescription) Descriptor() ([]byte, []int) {
-	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{93}
+	return file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *ConfirmationDescription) GetTitle() string {
@@ -8443,7 +8825,7 @@ const file_fallout_terminal_agent_v1_agent_proto_rawDesc = "" +
 	"\x16destination_session_id\x18\x02 \x01(\tR\x14destinationSessionId\"i\n" +
 	"\x14RenameLogicalSession\x12,\n" +
 	"\x12logical_session_id\x18\x01 \x01(\tR\x10logicalSessionId\x12#\n" +
-	"\rfallback_name\x18\x02 \x01(\tR\ffallbackName\"\xee\f\n" +
+	"\rfallback_name\x18\x02 \x01(\tR\ffallbackName\"\xa9\r\n" +
 	"\x18PerformLiveActionRequest\x12T\n" +
 	"\x0fstart_broadcast\x18\x01 \x01(\v2).fallout.terminal.agent.v1.StartBroadcastH\x00R\x0estartBroadcast\x12Q\n" +
 	"\x0estop_broadcast\x18\x02 \x01(\v2(.fallout.terminal.agent.v1.StopBroadcastH\x00R\rstopBroadcast\x12Z\n" +
@@ -8464,13 +8846,38 @@ const file_fallout_terminal_agent_v1_agent_proto_rawDesc = "" +
 	"\x10assign_character\x18\x0f \x01(\v2*.fallout.terminal.agent.v1.AssignCharacterH\x00R\x0fassignCharacter\x12Z\n" +
 	"\x11release_character\x18\x10 \x01(\v2+.fallout.terminal.agent.v1.ReleaseCharacterH\x00R\x10releaseCharacter\x12Q\n" +
 	"\x0emove_character\x18\x11 \x01(\v2(.fallout.terminal.agent.v1.MoveCharacterH\x00R\rmoveCharacter\x12g\n" +
+	"\x16rename_logical_session\x18\x12 \x01(\v2/.fallout.terminal.agent.v1.RenameLogicalSessionH\x00R\x14renameLogicalSession\x129\n" +
+	"\x04then\x18\x13 \x03(\v2%.fallout.terminal.agent.v1.LiveActionR\x04thenB\b\n" +
+	"\x06action\"\xe0\f\n" +
+	"\n" +
+	"LiveAction\x12T\n" +
+	"\x0fstart_broadcast\x18\x01 \x01(\v2).fallout.terminal.agent.v1.StartBroadcastH\x00R\x0estartBroadcast\x12Q\n" +
+	"\x0estop_broadcast\x18\x02 \x01(\v2(.fallout.terminal.agent.v1.StopBroadcastH\x00R\rstopBroadcast\x12Z\n" +
+	"\x11activate_terminal\x18\x03 \x01(\v2+.fallout.terminal.agent.v1.ActivateTerminalH\x00R\x10activateTerminal\x12Q\n" +
+	"\x0eclear_terminal\x18\x04 \x01(\v2(.fallout.terminal.agent.v1.ClearTerminalH\x00R\rclearTerminal\x12d\n" +
+	"\x15decide_player_request\x18\x05 \x01(\v2..fallout.terminal.agent.v1.DecidePlayerRequestH\x00R\x13decidePlayerRequest\x12d\n" +
+	"\x15run_device_transition\x18\x06 \x01(\v2..fallout.terminal.agent.v1.RunDeviceTransitionH\x00R\x13runDeviceTransition\x12[\n" +
+	"\x12force_device_state\x18\a \x01(\v2+.fallout.terminal.agent.v1.ForceDeviceStateH\x00R\x10forceDeviceState\x12U\n" +
+	"\x10set_fault_active\x18\b \x01(\v2).fallout.terminal.agent.v1.SetFaultActiveH\x00R\x0esetFaultActive\x12K\n" +
+	"\freset_device\x18\t \x01(\v2&.fallout.terminal.agent.v1.ResetDeviceH\x00R\vresetDevice\x12H\n" +
+	"\vreset_scene\x18\n" +
+	" \x01(\v2%.fallout.terminal.agent.v1.ResetSceneH\x00R\n" +
+	"resetScene\x12^\n" +
+	"\x13reset_command_state\x18\v \x01(\v2,.fallout.terminal.agent.v1.ResetCommandStateH\x00R\x11resetCommandState\x12X\n" +
+	"\x11reset_failed_hack\x18\f \x01(\v2*.fallout.terminal.agent.v1.ResetFailedHackH\x00R\x0fresetFailedHack\x12[\n" +
+	"\x12force_hack_success\x18\r \x01(\v2+.fallout.terminal.agent.v1.ForceHackSuccessH\x00R\x10forceHackSuccess\x12Q\n" +
+	"\x0eset_controller\x18\x0e \x01(\v2(.fallout.terminal.agent.v1.SetControllerH\x00R\rsetController\x12W\n" +
+	"\x10assign_character\x18\x0f \x01(\v2*.fallout.terminal.agent.v1.AssignCharacterH\x00R\x0fassignCharacter\x12Z\n" +
+	"\x11release_character\x18\x10 \x01(\v2+.fallout.terminal.agent.v1.ReleaseCharacterH\x00R\x10releaseCharacter\x12Q\n" +
+	"\x0emove_character\x18\x11 \x01(\v2(.fallout.terminal.agent.v1.MoveCharacterH\x00R\rmoveCharacter\x12g\n" +
 	"\x16rename_logical_session\x18\x12 \x01(\v2/.fallout.terminal.agent.v1.RenameLogicalSessionH\x00R\x14renameLogicalSessionB\b\n" +
-	"\x06action\"\xc1\x02\n" +
+	"\x06action\"\xea\x02\n" +
 	"\x10LiveActionResult\x12B\n" +
 	"\aoutcome\x18\x01 \x01(\v2(.fallout.terminal.agent.v1.ActionOutcomeR\aoutcome\x12B\n" +
 	"\trevisions\x18\x02 \x01(\v2$.fallout.terminal.agent.v1.RevisionsR\trevisions\x12]\n" +
 	"\x0ffacility_result\x18\x03 \x01(\v24.fallout.terminal.private.v1.FacilityOperationResultR\x0efacilityResult\x12F\n" +
-	"\tsituation\x18\x04 \x01(\v2(.fallout.terminal.agent.v1.GameSituationR\tsituation\"\x17\n" +
+	"\tsituation\x18\x04 \x01(\v2(.fallout.terminal.agent.v1.GameSituationR\tsituation\x12'\n" +
+	"\x0fapplied_actions\x18\x05 \x01(\rR\x0eappliedActions\"\x17\n" +
 	"\x15ListCharactersRequest\"\xa3\x02\n" +
 	"\rCharacterList\x12,\n" +
 	"\x12player_config_path\x18\x01 \x01(\tR\x10playerConfigPath\x12B\n" +
@@ -8613,7 +9020,7 @@ func file_fallout_terminal_agent_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_fallout_terminal_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
-var file_fallout_terminal_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 94)
+var file_fallout_terminal_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 95)
 var file_fallout_terminal_agent_v1_agent_proto_goTypes = []any{
 	(AgentErrorCode)(0),                     // 0: fallout.terminal.agent.v1.AgentErrorCode
 	(ConfirmationOutcome)(0),                // 1: fallout.terminal.agent.v1.ConfirmationOutcome
@@ -8712,86 +9119,87 @@ var file_fallout_terminal_agent_v1_agent_proto_goTypes = []any{
 	(*MoveCharacter)(nil),                   // 94: fallout.terminal.agent.v1.MoveCharacter
 	(*RenameLogicalSession)(nil),            // 95: fallout.terminal.agent.v1.RenameLogicalSession
 	(*PerformLiveActionRequest)(nil),        // 96: fallout.terminal.agent.v1.PerformLiveActionRequest
-	(*LiveActionResult)(nil),                // 97: fallout.terminal.agent.v1.LiveActionResult
-	(*ListCharactersRequest)(nil),           // 98: fallout.terminal.agent.v1.ListCharactersRequest
-	(*CharacterList)(nil),                   // 99: fallout.terminal.agent.v1.CharacterList
-	(*AddCharacter)(nil),                    // 100: fallout.terminal.agent.v1.AddCharacter
-	(*UpdateCharacter)(nil),                 // 101: fallout.terminal.agent.v1.UpdateCharacter
-	(*DeleteCharacter)(nil),                 // 102: fallout.terminal.agent.v1.DeleteCharacter
-	(*ChangeCharacterRequest)(nil),          // 103: fallout.terminal.agent.v1.ChangeCharacterRequest
-	(*ChangeCharacterResult)(nil),           // 104: fallout.terminal.agent.v1.ChangeCharacterResult
-	(*ConfirmationDescription)(nil),         // 105: fallout.terminal.agent.v1.ConfirmationDescription
-	(*v1.FacilityIssue)(nil),                // 106: fallout.terminal.private.v1.FacilityIssue
-	(v1.FacilityDependencyKind)(0),          // 107: fallout.terminal.private.v1.FacilityDependencyKind
-	(*v11.DiagnosticRecoveryReference)(nil), // 108: fallout.terminal.persistence.v1.DiagnosticRecoveryReference
-	(*v11.FacilityTransitionRequest)(nil),   // 109: fallout.terminal.persistence.v1.FacilityTransitionRequest
-	(v11.FacilityDeviceKind)(0),             // 110: fallout.terminal.persistence.v1.FacilityDeviceKind
-	(*v11.FacilityDeviceState)(nil),         // 111: fallout.terminal.persistence.v1.FacilityDeviceState
-	(*v11.TerminalGroup)(nil),               // 112: fallout.terminal.persistence.v1.TerminalGroup
-	(*v11.Terminal)(nil),                    // 113: fallout.terminal.persistence.v1.Terminal
-	(*v11.Facility)(nil),                    // 114: fallout.terminal.persistence.v1.Facility
-	(*v1.PreviewFacilityDeviceState)(nil),   // 115: fallout.terminal.private.v1.PreviewFacilityDeviceState
-	(*v1.PreviewFacilityCondition)(nil),     // 116: fallout.terminal.private.v1.PreviewFacilityCondition
-	(*v1.TerminalPresentation)(nil),         // 117: fallout.terminal.private.v1.TerminalPresentation
-	(*v1.PreviewFacilityResult)(nil),        // 118: fallout.terminal.private.v1.PreviewFacilityResult
-	(*v1.FacilityEntityReference)(nil),      // 119: fallout.terminal.private.v1.FacilityEntityReference
-	(*v1.FacilityDependencyReport)(nil),     // 120: fallout.terminal.private.v1.FacilityDependencyReport
-	(*v1.LogicalSessionState)(nil),          // 121: fallout.terminal.private.v1.LogicalSessionState
-	(*v1.PendingCommandExecution)(nil),      // 122: fallout.terminal.private.v1.PendingCommandExecution
-	(*v1.PendingTerminalNavigation)(nil),    // 123: fallout.terminal.private.v1.PendingTerminalNavigation
-	(*v1.PendingTerminalSwitch)(nil),        // 124: fallout.terminal.private.v1.PendingTerminalSwitch
-	(*v11.ContentNode)(nil),                 // 125: fallout.terminal.persistence.v1.ContentNode
-	(*v11.FacilityDevice)(nil),              // 126: fallout.terminal.persistence.v1.FacilityDevice
-	(*v11.DiagnosticCondition)(nil),         // 127: fallout.terminal.persistence.v1.DiagnosticCondition
-	(*v11.RecoveryProgram)(nil),             // 128: fallout.terminal.persistence.v1.RecoveryProgram
-	(*v1.CharacterState)(nil),               // 129: fallout.terminal.private.v1.CharacterState
-	(*v1.FacilityOperationResult)(nil),      // 130: fallout.terminal.private.v1.FacilityOperationResult
+	(*LiveAction)(nil),                      // 97: fallout.terminal.agent.v1.LiveAction
+	(*LiveActionResult)(nil),                // 98: fallout.terminal.agent.v1.LiveActionResult
+	(*ListCharactersRequest)(nil),           // 99: fallout.terminal.agent.v1.ListCharactersRequest
+	(*CharacterList)(nil),                   // 100: fallout.terminal.agent.v1.CharacterList
+	(*AddCharacter)(nil),                    // 101: fallout.terminal.agent.v1.AddCharacter
+	(*UpdateCharacter)(nil),                 // 102: fallout.terminal.agent.v1.UpdateCharacter
+	(*DeleteCharacter)(nil),                 // 103: fallout.terminal.agent.v1.DeleteCharacter
+	(*ChangeCharacterRequest)(nil),          // 104: fallout.terminal.agent.v1.ChangeCharacterRequest
+	(*ChangeCharacterResult)(nil),           // 105: fallout.terminal.agent.v1.ChangeCharacterResult
+	(*ConfirmationDescription)(nil),         // 106: fallout.terminal.agent.v1.ConfirmationDescription
+	(*v1.FacilityIssue)(nil),                // 107: fallout.terminal.private.v1.FacilityIssue
+	(v1.FacilityDependencyKind)(0),          // 108: fallout.terminal.private.v1.FacilityDependencyKind
+	(*v11.DiagnosticRecoveryReference)(nil), // 109: fallout.terminal.persistence.v1.DiagnosticRecoveryReference
+	(*v11.FacilityTransitionRequest)(nil),   // 110: fallout.terminal.persistence.v1.FacilityTransitionRequest
+	(v11.FacilityDeviceKind)(0),             // 111: fallout.terminal.persistence.v1.FacilityDeviceKind
+	(*v11.FacilityDeviceState)(nil),         // 112: fallout.terminal.persistence.v1.FacilityDeviceState
+	(*v11.TerminalGroup)(nil),               // 113: fallout.terminal.persistence.v1.TerminalGroup
+	(*v11.Terminal)(nil),                    // 114: fallout.terminal.persistence.v1.Terminal
+	(*v11.Facility)(nil),                    // 115: fallout.terminal.persistence.v1.Facility
+	(*v1.PreviewFacilityDeviceState)(nil),   // 116: fallout.terminal.private.v1.PreviewFacilityDeviceState
+	(*v1.PreviewFacilityCondition)(nil),     // 117: fallout.terminal.private.v1.PreviewFacilityCondition
+	(*v1.TerminalPresentation)(nil),         // 118: fallout.terminal.private.v1.TerminalPresentation
+	(*v1.PreviewFacilityResult)(nil),        // 119: fallout.terminal.private.v1.PreviewFacilityResult
+	(*v1.FacilityEntityReference)(nil),      // 120: fallout.terminal.private.v1.FacilityEntityReference
+	(*v1.FacilityDependencyReport)(nil),     // 121: fallout.terminal.private.v1.FacilityDependencyReport
+	(*v1.LogicalSessionState)(nil),          // 122: fallout.terminal.private.v1.LogicalSessionState
+	(*v1.PendingCommandExecution)(nil),      // 123: fallout.terminal.private.v1.PendingCommandExecution
+	(*v1.PendingTerminalNavigation)(nil),    // 124: fallout.terminal.private.v1.PendingTerminalNavigation
+	(*v1.PendingTerminalSwitch)(nil),        // 125: fallout.terminal.private.v1.PendingTerminalSwitch
+	(*v11.ContentNode)(nil),                 // 126: fallout.terminal.persistence.v1.ContentNode
+	(*v11.FacilityDevice)(nil),              // 127: fallout.terminal.persistence.v1.FacilityDevice
+	(*v11.DiagnosticCondition)(nil),         // 128: fallout.terminal.persistence.v1.DiagnosticCondition
+	(*v11.RecoveryProgram)(nil),             // 129: fallout.terminal.persistence.v1.RecoveryProgram
+	(*v1.CharacterState)(nil),               // 130: fallout.terminal.private.v1.CharacterState
+	(*v1.FacilityOperationResult)(nil),      // 131: fallout.terminal.private.v1.FacilityOperationResult
 }
 var file_fallout_terminal_agent_v1_agent_proto_depIdxs = []int32{
 	0,   // 0: fallout.terminal.agent.v1.AgentError.code:type_name -> fallout.terminal.agent.v1.AgentErrorCode
 	12,  // 1: fallout.terminal.agent.v1.AgentError.issues:type_name -> fallout.terminal.agent.v1.ValidationIssue
-	106, // 2: fallout.terminal.agent.v1.AgentError.facility_issues:type_name -> fallout.terminal.private.v1.FacilityIssue
+	107, // 2: fallout.terminal.agent.v1.AgentError.facility_issues:type_name -> fallout.terminal.private.v1.FacilityIssue
 	1,   // 3: fallout.terminal.agent.v1.ActionOutcome.confirmation:type_name -> fallout.terminal.agent.v1.ConfirmationOutcome
 	13,  // 4: fallout.terminal.agent.v1.ActionOutcome.error:type_name -> fallout.terminal.agent.v1.AgentError
 	14,  // 5: fallout.terminal.agent.v1.StatusResult.revisions:type_name -> fallout.terminal.agent.v1.Revisions
 	2,   // 6: fallout.terminal.agent.v1.MenuNodeSummary.kind:type_name -> fallout.terminal.agent.v1.MenuNodeKind
 	3,   // 7: fallout.terminal.agent.v1.MenuNodeSummary.command_mode:type_name -> fallout.terminal.agent.v1.CommandMode
-	107, // 8: fallout.terminal.agent.v1.FacilityBinding.kind:type_name -> fallout.terminal.private.v1.FacilityDependencyKind
-	108, // 9: fallout.terminal.agent.v1.ConditionSummary.recovery:type_name -> fallout.terminal.persistence.v1.DiagnosticRecoveryReference
-	109, // 10: fallout.terminal.agent.v1.RecoveryProgramSummary.transitions:type_name -> fallout.terminal.persistence.v1.FacilityTransitionRequest
+	108, // 8: fallout.terminal.agent.v1.FacilityBinding.kind:type_name -> fallout.terminal.private.v1.FacilityDependencyKind
+	109, // 9: fallout.terminal.agent.v1.ConditionSummary.recovery:type_name -> fallout.terminal.persistence.v1.DiagnosticRecoveryReference
+	110, // 10: fallout.terminal.agent.v1.RecoveryProgramSummary.transitions:type_name -> fallout.terminal.persistence.v1.FacilityTransitionRequest
 	20,  // 11: fallout.terminal.agent.v1.RecoveryProgramSummary.bindings:type_name -> fallout.terminal.agent.v1.FacilityBinding
 	19,  // 12: fallout.terminal.agent.v1.TerminalSummary.nodes:type_name -> fallout.terminal.agent.v1.MenuNodeSummary
-	110, // 13: fallout.terminal.agent.v1.DeviceSummary.kind:type_name -> fallout.terminal.persistence.v1.FacilityDeviceKind
-	111, // 14: fallout.terminal.agent.v1.DeviceSummary.states:type_name -> fallout.terminal.persistence.v1.FacilityDeviceState
+	111, // 13: fallout.terminal.agent.v1.DeviceSummary.kind:type_name -> fallout.terminal.persistence.v1.FacilityDeviceKind
+	112, // 14: fallout.terminal.agent.v1.DeviceSummary.states:type_name -> fallout.terminal.persistence.v1.FacilityDeviceState
 	21,  // 15: fallout.terminal.agent.v1.DeviceSummary.transitions:type_name -> fallout.terminal.agent.v1.DeviceTransitionSummary
 	20,  // 16: fallout.terminal.agent.v1.DeviceSummary.bindings:type_name -> fallout.terminal.agent.v1.FacilityBinding
 	14,  // 17: fallout.terminal.agent.v1.SessionOverview.revisions:type_name -> fallout.terminal.agent.v1.Revisions
 	25,  // 18: fallout.terminal.agent.v1.SessionOverview.terminals:type_name -> fallout.terminal.agent.v1.TerminalSummary
-	112, // 19: fallout.terminal.agent.v1.SessionOverview.terminal_groups:type_name -> fallout.terminal.persistence.v1.TerminalGroup
+	113, // 19: fallout.terminal.agent.v1.SessionOverview.terminal_groups:type_name -> fallout.terminal.persistence.v1.TerminalGroup
 	26,  // 20: fallout.terminal.agent.v1.SessionOverview.devices:type_name -> fallout.terminal.agent.v1.DeviceSummary
 	12,  // 21: fallout.terminal.agent.v1.SessionOverview.validation:type_name -> fallout.terminal.agent.v1.ValidationIssue
 	22,  // 22: fallout.terminal.agent.v1.SessionOverview.conditions:type_name -> fallout.terminal.agent.v1.ConditionSummary
 	23,  // 23: fallout.terminal.agent.v1.SessionOverview.recovery_programs:type_name -> fallout.terminal.agent.v1.RecoveryProgramSummary
 	24,  // 24: fallout.terminal.agent.v1.SessionOverview.characters:type_name -> fallout.terminal.agent.v1.CharacterSummary
 	14,  // 25: fallout.terminal.agent.v1.TerminalDetail.revisions:type_name -> fallout.terminal.agent.v1.Revisions
-	113, // 26: fallout.terminal.agent.v1.TerminalDetail.terminal:type_name -> fallout.terminal.persistence.v1.Terminal
+	114, // 26: fallout.terminal.agent.v1.TerminalDetail.terminal:type_name -> fallout.terminal.persistence.v1.Terminal
 	14,  // 27: fallout.terminal.agent.v1.FacilityDetail.revisions:type_name -> fallout.terminal.agent.v1.Revisions
-	114, // 28: fallout.terminal.agent.v1.FacilityDetail.facility:type_name -> fallout.terminal.persistence.v1.Facility
-	115, // 29: fallout.terminal.agent.v1.PreviewTerminalRequest.device_state:type_name -> fallout.terminal.private.v1.PreviewFacilityDeviceState
-	116, // 30: fallout.terminal.agent.v1.PreviewTerminalRequest.condition:type_name -> fallout.terminal.private.v1.PreviewFacilityCondition
+	115, // 28: fallout.terminal.agent.v1.FacilityDetail.facility:type_name -> fallout.terminal.persistence.v1.Facility
+	116, // 29: fallout.terminal.agent.v1.PreviewTerminalRequest.device_state:type_name -> fallout.terminal.private.v1.PreviewFacilityDeviceState
+	117, // 30: fallout.terminal.agent.v1.PreviewTerminalRequest.condition:type_name -> fallout.terminal.private.v1.PreviewFacilityCondition
 	14,  // 31: fallout.terminal.agent.v1.PreviewTerminalResult.revisions:type_name -> fallout.terminal.agent.v1.Revisions
-	117, // 32: fallout.terminal.agent.v1.PreviewTerminalResult.current:type_name -> fallout.terminal.private.v1.TerminalPresentation
-	118, // 33: fallout.terminal.agent.v1.PreviewTerminalResult.preview:type_name -> fallout.terminal.private.v1.PreviewFacilityResult
+	118, // 32: fallout.terminal.agent.v1.PreviewTerminalResult.current:type_name -> fallout.terminal.private.v1.TerminalPresentation
+	119, // 33: fallout.terminal.agent.v1.PreviewTerminalResult.preview:type_name -> fallout.terminal.private.v1.PreviewFacilityResult
 	13,  // 34: fallout.terminal.agent.v1.PreviewTerminalResult.error:type_name -> fallout.terminal.agent.v1.AgentError
-	119, // 35: fallout.terminal.agent.v1.InspectDependenciesRequest.target:type_name -> fallout.terminal.private.v1.FacilityEntityReference
+	120, // 35: fallout.terminal.agent.v1.InspectDependenciesRequest.target:type_name -> fallout.terminal.private.v1.FacilityEntityReference
 	14,  // 36: fallout.terminal.agent.v1.InspectDependenciesResult.revisions:type_name -> fallout.terminal.agent.v1.Revisions
-	120, // 37: fallout.terminal.agent.v1.InspectDependenciesResult.report:type_name -> fallout.terminal.private.v1.FacilityDependencyReport
+	121, // 37: fallout.terminal.agent.v1.InspectDependenciesResult.report:type_name -> fallout.terminal.private.v1.FacilityDependencyReport
 	13,  // 38: fallout.terminal.agent.v1.InspectDependenciesResult.error:type_name -> fallout.terminal.agent.v1.AgentError
 	4,   // 39: fallout.terminal.agent.v1.HackingSituation.stage:type_name -> fallout.terminal.agent.v1.HackingStage
-	121, // 40: fallout.terminal.agent.v1.PlayerSituation.session:type_name -> fallout.terminal.private.v1.LogicalSessionState
-	122, // 41: fallout.terminal.agent.v1.PendingDecision.command_execution:type_name -> fallout.terminal.private.v1.PendingCommandExecution
-	123, // 42: fallout.terminal.agent.v1.PendingDecision.terminal_navigation:type_name -> fallout.terminal.private.v1.PendingTerminalNavigation
-	124, // 43: fallout.terminal.agent.v1.PendingDecision.terminal_switch:type_name -> fallout.terminal.private.v1.PendingTerminalSwitch
+	122, // 40: fallout.terminal.agent.v1.PlayerSituation.session:type_name -> fallout.terminal.private.v1.LogicalSessionState
+	123, // 41: fallout.terminal.agent.v1.PendingDecision.command_execution:type_name -> fallout.terminal.private.v1.PendingCommandExecution
+	124, // 42: fallout.terminal.agent.v1.PendingDecision.terminal_navigation:type_name -> fallout.terminal.private.v1.PendingTerminalNavigation
+	125, // 43: fallout.terminal.agent.v1.PendingDecision.terminal_switch:type_name -> fallout.terminal.private.v1.PendingTerminalSwitch
 	38,  // 44: fallout.terminal.agent.v1.PendingDecision.effects:type_name -> fallout.terminal.agent.v1.DecisionEffects
 	14,  // 45: fallout.terminal.agent.v1.GameSituation.revisions:type_name -> fallout.terminal.agent.v1.Revisions
 	36,  // 46: fallout.terminal.agent.v1.GameSituation.hacking:type_name -> fallout.terminal.agent.v1.HackingSituation
@@ -8813,10 +9221,10 @@ var file_fallout_terminal_agent_v1_agent_proto_depIdxs = []int32{
 	49,  // 62: fallout.terminal.agent.v1.SessionCheckReport.problems:type_name -> fallout.terminal.agent.v1.SessionFinding
 	49,  // 63: fallout.terminal.agent.v1.SessionCheckReport.notes:type_name -> fallout.terminal.agent.v1.SessionFinding
 	52,  // 64: fallout.terminal.agent.v1.PutTerminal.terminal:type_name -> fallout.terminal.agent.v1.TerminalSettings
-	125, // 65: fallout.terminal.agent.v1.PutNode.node:type_name -> fallout.terminal.persistence.v1.ContentNode
-	126, // 66: fallout.terminal.agent.v1.PutDevice.device:type_name -> fallout.terminal.persistence.v1.FacilityDevice
-	127, // 67: fallout.terminal.agent.v1.PutCondition.condition:type_name -> fallout.terminal.persistence.v1.DiagnosticCondition
-	128, // 68: fallout.terminal.agent.v1.PutRecoveryProgram.program:type_name -> fallout.terminal.persistence.v1.RecoveryProgram
+	126, // 65: fallout.terminal.agent.v1.PutNode.node:type_name -> fallout.terminal.persistence.v1.ContentNode
+	127, // 66: fallout.terminal.agent.v1.PutDevice.device:type_name -> fallout.terminal.persistence.v1.FacilityDevice
+	128, // 67: fallout.terminal.agent.v1.PutCondition.condition:type_name -> fallout.terminal.persistence.v1.DiagnosticCondition
+	129, // 68: fallout.terminal.agent.v1.PutRecoveryProgram.program:type_name -> fallout.terminal.persistence.v1.RecoveryProgram
 	53,  // 69: fallout.terminal.agent.v1.AuthoringChange.put_terminal:type_name -> fallout.terminal.agent.v1.PutTerminal
 	54,  // 70: fallout.terminal.agent.v1.AuthoringChange.delete_terminal:type_name -> fallout.terminal.agent.v1.DeleteTerminal
 	55,  // 71: fallout.terminal.agent.v1.AuthoringChange.put_node:type_name -> fallout.terminal.agent.v1.PutNode
@@ -8831,16 +9239,16 @@ var file_fallout_terminal_agent_v1_agent_proto_depIdxs = []int32{
 	15,  // 80: fallout.terminal.agent.v1.AuthoringChangeResult.outcome:type_name -> fallout.terminal.agent.v1.ActionOutcome
 	14,  // 81: fallout.terminal.agent.v1.AuthoringChangeResult.revisions:type_name -> fallout.terminal.agent.v1.Revisions
 	12,  // 82: fallout.terminal.agent.v1.AuthoringChangeResult.validation:type_name -> fallout.terminal.agent.v1.ValidationIssue
-	106, // 83: fallout.terminal.agent.v1.AuthoringChangeResult.facility_issues:type_name -> fallout.terminal.private.v1.FacilityIssue
-	112, // 84: fallout.terminal.agent.v1.ReplaceTerminalGroupsRequest.terminal_groups:type_name -> fallout.terminal.persistence.v1.TerminalGroup
+	107, // 83: fallout.terminal.agent.v1.AuthoringChangeResult.facility_issues:type_name -> fallout.terminal.private.v1.FacilityIssue
+	113, // 84: fallout.terminal.agent.v1.ReplaceTerminalGroupsRequest.terminal_groups:type_name -> fallout.terminal.persistence.v1.TerminalGroup
 	15,  // 85: fallout.terminal.agent.v1.TerminalGroupsResult.outcome:type_name -> fallout.terminal.agent.v1.ActionOutcome
 	14,  // 86: fallout.terminal.agent.v1.TerminalGroupsResult.revisions:type_name -> fallout.terminal.agent.v1.Revisions
-	112, // 87: fallout.terminal.agent.v1.TerminalGroupsResult.terminal_groups:type_name -> fallout.terminal.persistence.v1.TerminalGroup
+	113, // 87: fallout.terminal.agent.v1.TerminalGroupsResult.terminal_groups:type_name -> fallout.terminal.persistence.v1.TerminalGroup
 	15,  // 88: fallout.terminal.agent.v1.SessionFileResult.outcome:type_name -> fallout.terminal.agent.v1.ActionOutcome
 	14,  // 89: fallout.terminal.agent.v1.SessionFileResult.revisions:type_name -> fallout.terminal.agent.v1.Revisions
 	12,  // 90: fallout.terminal.agent.v1.SessionFileResult.validation:type_name -> fallout.terminal.agent.v1.ValidationIssue
 	15,  // 91: fallout.terminal.agent.v1.PlayerConfigFileResult.outcome:type_name -> fallout.terminal.agent.v1.ActionOutcome
-	129, // 92: fallout.terminal.agent.v1.PlayerConfigFileResult.roster:type_name -> fallout.terminal.private.v1.CharacterState
+	130, // 92: fallout.terminal.agent.v1.PlayerConfigFileResult.roster:type_name -> fallout.terminal.private.v1.CharacterState
 	14,  // 93: fallout.terminal.agent.v1.PlayerConfigFileResult.revisions:type_name -> fallout.terminal.agent.v1.Revisions
 	74,  // 94: fallout.terminal.agent.v1.WriteHandoutPackRequest.run_card_notes:type_name -> fallout.terminal.agent.v1.RunCardNote
 	9,   // 95: fallout.terminal.agent.v1.WrittenFile.kind:type_name -> fallout.terminal.agent.v1.WrittenFileKind
@@ -8869,24 +9277,43 @@ var file_fallout_terminal_agent_v1_agent_proto_depIdxs = []int32{
 	93,  // 118: fallout.terminal.agent.v1.PerformLiveActionRequest.release_character:type_name -> fallout.terminal.agent.v1.ReleaseCharacter
 	94,  // 119: fallout.terminal.agent.v1.PerformLiveActionRequest.move_character:type_name -> fallout.terminal.agent.v1.MoveCharacter
 	95,  // 120: fallout.terminal.agent.v1.PerformLiveActionRequest.rename_logical_session:type_name -> fallout.terminal.agent.v1.RenameLogicalSession
-	15,  // 121: fallout.terminal.agent.v1.LiveActionResult.outcome:type_name -> fallout.terminal.agent.v1.ActionOutcome
-	14,  // 122: fallout.terminal.agent.v1.LiveActionResult.revisions:type_name -> fallout.terminal.agent.v1.Revisions
-	130, // 123: fallout.terminal.agent.v1.LiveActionResult.facility_result:type_name -> fallout.terminal.private.v1.FacilityOperationResult
-	42,  // 124: fallout.terminal.agent.v1.LiveActionResult.situation:type_name -> fallout.terminal.agent.v1.GameSituation
-	14,  // 125: fallout.terminal.agent.v1.CharacterList.revisions:type_name -> fallout.terminal.agent.v1.Revisions
-	129, // 126: fallout.terminal.agent.v1.CharacterList.roster:type_name -> fallout.terminal.private.v1.CharacterState
-	121, // 127: fallout.terminal.agent.v1.CharacterList.logical_sessions:type_name -> fallout.terminal.private.v1.LogicalSessionState
-	100, // 128: fallout.terminal.agent.v1.ChangeCharacterRequest.add:type_name -> fallout.terminal.agent.v1.AddCharacter
-	101, // 129: fallout.terminal.agent.v1.ChangeCharacterRequest.update:type_name -> fallout.terminal.agent.v1.UpdateCharacter
-	102, // 130: fallout.terminal.agent.v1.ChangeCharacterRequest.delete:type_name -> fallout.terminal.agent.v1.DeleteCharacter
-	15,  // 131: fallout.terminal.agent.v1.ChangeCharacterResult.outcome:type_name -> fallout.terminal.agent.v1.ActionOutcome
-	14,  // 132: fallout.terminal.agent.v1.ChangeCharacterResult.revisions:type_name -> fallout.terminal.agent.v1.Revisions
-	129, // 133: fallout.terminal.agent.v1.ChangeCharacterResult.roster:type_name -> fallout.terminal.private.v1.CharacterState
-	134, // [134:134] is the sub-list for method output_type
-	134, // [134:134] is the sub-list for method input_type
-	134, // [134:134] is the sub-list for extension type_name
-	134, // [134:134] is the sub-list for extension extendee
-	0,   // [0:134] is the sub-list for field type_name
+	97,  // 121: fallout.terminal.agent.v1.PerformLiveActionRequest.then:type_name -> fallout.terminal.agent.v1.LiveAction
+	78,  // 122: fallout.terminal.agent.v1.LiveAction.start_broadcast:type_name -> fallout.terminal.agent.v1.StartBroadcast
+	79,  // 123: fallout.terminal.agent.v1.LiveAction.stop_broadcast:type_name -> fallout.terminal.agent.v1.StopBroadcast
+	80,  // 124: fallout.terminal.agent.v1.LiveAction.activate_terminal:type_name -> fallout.terminal.agent.v1.ActivateTerminal
+	81,  // 125: fallout.terminal.agent.v1.LiveAction.clear_terminal:type_name -> fallout.terminal.agent.v1.ClearTerminal
+	82,  // 126: fallout.terminal.agent.v1.LiveAction.decide_player_request:type_name -> fallout.terminal.agent.v1.DecidePlayerRequest
+	83,  // 127: fallout.terminal.agent.v1.LiveAction.run_device_transition:type_name -> fallout.terminal.agent.v1.RunDeviceTransition
+	84,  // 128: fallout.terminal.agent.v1.LiveAction.force_device_state:type_name -> fallout.terminal.agent.v1.ForceDeviceState
+	85,  // 129: fallout.terminal.agent.v1.LiveAction.set_fault_active:type_name -> fallout.terminal.agent.v1.SetFaultActive
+	86,  // 130: fallout.terminal.agent.v1.LiveAction.reset_device:type_name -> fallout.terminal.agent.v1.ResetDevice
+	87,  // 131: fallout.terminal.agent.v1.LiveAction.reset_scene:type_name -> fallout.terminal.agent.v1.ResetScene
+	88,  // 132: fallout.terminal.agent.v1.LiveAction.reset_command_state:type_name -> fallout.terminal.agent.v1.ResetCommandState
+	89,  // 133: fallout.terminal.agent.v1.LiveAction.reset_failed_hack:type_name -> fallout.terminal.agent.v1.ResetFailedHack
+	90,  // 134: fallout.terminal.agent.v1.LiveAction.force_hack_success:type_name -> fallout.terminal.agent.v1.ForceHackSuccess
+	91,  // 135: fallout.terminal.agent.v1.LiveAction.set_controller:type_name -> fallout.terminal.agent.v1.SetController
+	92,  // 136: fallout.terminal.agent.v1.LiveAction.assign_character:type_name -> fallout.terminal.agent.v1.AssignCharacter
+	93,  // 137: fallout.terminal.agent.v1.LiveAction.release_character:type_name -> fallout.terminal.agent.v1.ReleaseCharacter
+	94,  // 138: fallout.terminal.agent.v1.LiveAction.move_character:type_name -> fallout.terminal.agent.v1.MoveCharacter
+	95,  // 139: fallout.terminal.agent.v1.LiveAction.rename_logical_session:type_name -> fallout.terminal.agent.v1.RenameLogicalSession
+	15,  // 140: fallout.terminal.agent.v1.LiveActionResult.outcome:type_name -> fallout.terminal.agent.v1.ActionOutcome
+	14,  // 141: fallout.terminal.agent.v1.LiveActionResult.revisions:type_name -> fallout.terminal.agent.v1.Revisions
+	131, // 142: fallout.terminal.agent.v1.LiveActionResult.facility_result:type_name -> fallout.terminal.private.v1.FacilityOperationResult
+	42,  // 143: fallout.terminal.agent.v1.LiveActionResult.situation:type_name -> fallout.terminal.agent.v1.GameSituation
+	14,  // 144: fallout.terminal.agent.v1.CharacterList.revisions:type_name -> fallout.terminal.agent.v1.Revisions
+	130, // 145: fallout.terminal.agent.v1.CharacterList.roster:type_name -> fallout.terminal.private.v1.CharacterState
+	122, // 146: fallout.terminal.agent.v1.CharacterList.logical_sessions:type_name -> fallout.terminal.private.v1.LogicalSessionState
+	101, // 147: fallout.terminal.agent.v1.ChangeCharacterRequest.add:type_name -> fallout.terminal.agent.v1.AddCharacter
+	102, // 148: fallout.terminal.agent.v1.ChangeCharacterRequest.update:type_name -> fallout.terminal.agent.v1.UpdateCharacter
+	103, // 149: fallout.terminal.agent.v1.ChangeCharacterRequest.delete:type_name -> fallout.terminal.agent.v1.DeleteCharacter
+	15,  // 150: fallout.terminal.agent.v1.ChangeCharacterResult.outcome:type_name -> fallout.terminal.agent.v1.ActionOutcome
+	14,  // 151: fallout.terminal.agent.v1.ChangeCharacterResult.revisions:type_name -> fallout.terminal.agent.v1.Revisions
+	130, // 152: fallout.terminal.agent.v1.ChangeCharacterResult.roster:type_name -> fallout.terminal.private.v1.CharacterState
+	153, // [153:153] is the sub-list for method output_type
+	153, // [153:153] is the sub-list for method input_type
+	153, // [153:153] is the sub-list for extension type_name
+	153, // [153:153] is the sub-list for extension extendee
+	0,   // [0:153] is the sub-list for field type_name
 }
 
 func init() { file_fallout_terminal_agent_v1_agent_proto_init() }
@@ -8945,7 +9372,27 @@ func file_fallout_terminal_agent_v1_agent_proto_init() {
 		(*PerformLiveActionRequest_MoveCharacter)(nil),
 		(*PerformLiveActionRequest_RenameLogicalSession)(nil),
 	}
-	file_fallout_terminal_agent_v1_agent_proto_msgTypes[91].OneofWrappers = []any{
+	file_fallout_terminal_agent_v1_agent_proto_msgTypes[85].OneofWrappers = []any{
+		(*LiveAction_StartBroadcast)(nil),
+		(*LiveAction_StopBroadcast)(nil),
+		(*LiveAction_ActivateTerminal)(nil),
+		(*LiveAction_ClearTerminal)(nil),
+		(*LiveAction_DecidePlayerRequest)(nil),
+		(*LiveAction_RunDeviceTransition)(nil),
+		(*LiveAction_ForceDeviceState)(nil),
+		(*LiveAction_SetFaultActive)(nil),
+		(*LiveAction_ResetDevice)(nil),
+		(*LiveAction_ResetScene)(nil),
+		(*LiveAction_ResetCommandState)(nil),
+		(*LiveAction_ResetFailedHack)(nil),
+		(*LiveAction_ForceHackSuccess)(nil),
+		(*LiveAction_SetController)(nil),
+		(*LiveAction_AssignCharacter)(nil),
+		(*LiveAction_ReleaseCharacter)(nil),
+		(*LiveAction_MoveCharacter)(nil),
+		(*LiveAction_RenameLogicalSession)(nil),
+	}
+	file_fallout_terminal_agent_v1_agent_proto_msgTypes[92].OneofWrappers = []any{
 		(*ChangeCharacterRequest_Add)(nil),
 		(*ChangeCharacterRequest_Update)(nil),
 		(*ChangeCharacterRequest_Delete)(nil),
@@ -8956,7 +9403,7 @@ func file_fallout_terminal_agent_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_fallout_terminal_agent_v1_agent_proto_rawDesc), len(file_fallout_terminal_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      12,
-			NumMessages:   94,
+			NumMessages:   95,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

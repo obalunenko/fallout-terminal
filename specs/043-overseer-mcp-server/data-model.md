@@ -108,7 +108,7 @@ DependencyGuard {
 | FACILITY | the open document, `facility_revision` | both equal | document and `expected_facility_revision` = captured |
 | SCENE | the open document, `session_revision`, `facility_revision` | all equal | all captured |
 | REQUEST | `request_id`, `broadcast_id` | the request is still pending | — |
-| BROADCAST | `broadcast_id` or none, `active_terminal_id`; for `activate_terminal` and `clear_terminal` also the players' «НАЗАД» return route, which they drop, and, without `on_existing_progress`, whether the change leaves the active terminal's hack unfinished (it never does when asked) | equal | — |
+| BROADCAST | `broadcast_id` or none, `active_terminal_id`; for `start_broadcast` also the session's document and the player configuration's file and load status; for `activate_terminal` and `clear_terminal` also the players' «НАЗАД» return route, which they drop, and, when the confirmation names no unfinished hack (with or without `on_existing_progress`), whether the change leaves the active terminal's hack unfinished (it does not when asked) | equal | — |
 | SESSIONS | the logical session IDs involved, their `connected`, `character_id`, and `fallback_name`, and the controller; for `assign_character` and `move_character` also the character's holder (none when free), from either side of the claim; for `rename_logical_session` also whether another logical session goes by the new name (none when asked) | equal | — |
 | ROSTER | the loaded player configuration's file and `roster_digest` (SHA-256 of sorted `{id, name, int, perk}`) | both equal | coordination = current (≤3 retries) |
 | COMMAND_STATE | the open document, `terminal_id`, `command_id`, and the presence of its state | all equal | document = captured |
@@ -191,18 +191,20 @@ Audit events map to `PlayerActionKind` as follows:
 | `player.connected` | CONNECTED |
 | `player.disconnected` | DISCONNECTED |
 | `player.role_changed` | ROLE_CHANGED |
-| `player.action.request`, mode `navigation-enter` or `navigation-back` | NAVIGATED |
-| `player.action.request`, mode `navigation-entry` | ENTRY_OPENED |
+| `player.action.outcome`, mode `navigation-enter` or `navigation-back` | NAVIGATED, with the action's committed outcome |
+| `player.action.outcome`, mode `navigation-entry` | ENTRY_OPENED, with the action's committed outcome |
+| `player.action.outcome` with outcome `fault-blocked`, mode `navigation-entry` or `navigation-command` (an entry or command a fault's capability block refuses) | FACILITY_REFUSED, reason `fault-blocked`. The same request's `command.request_outcome` (`invalid`) that follows it is not recorded. A blocked hack guess or pattern (mode `hack-guess` or `hack-pattern`) is not recorded from this event: its `hack.guess` or `hack.pattern` event (outcome `rejected`) is its one entry. |
 | `command.request_received` and `command.request_outcome` for a non-transition mode | COMMAND_REQUESTED |
 | `command.decision` for a non-transition mode | COMMAND_DECIDED |
 | `command.*`, mode `terminal-transition` | TERMINAL_NAVIGATION_REQUESTED or TERMINAL_NAVIGATION_DECIDED |
+| A published state that gains a «НАЗАД» return request (`PendingTerminalNavigation` with direction `return`), which the coordinator does not audit as `command.*` | TERMINAL_NAVIGATION_REQUESTED under the request ID the GM decides, for the controller at the terminal it leaves. When a later state no longer holds it: TERMINAL_NAVIGATION_DECIDED with outcome `succeeded` (the players are on its target, the «НАЗАД» route lost only its last point, and the facility revision is the same), `failed` with the navigation notice's reason (still on its source, with a notice for it), `declined` (still on its source, without a notice, with the same «НАЗАД» route and facility revision, as a GM rejection leaves them), or `superseded` (any other end, such as a facility replacement, the GM showing the source again, or the GM showing the target by hand on a longer route). |
 | `hack.started` | HACK_STARTED |
 | `hack.guess` and `hack.pattern` | HACK_GUESS |
 | `hack.succeeded` | HACK_SOLVED |
 | `hack.failed` | HACK_LOCKED_OUT |
 | `facility.request_received` | FACILITY_REQUEST |
 | `facility.failure`, and `facility.decision` with a decline outcome | FACILITY_REFUSED |
-| `player.action.request` with modes `presentation-*` or `select-character`, `hack.interrupted`, `hack.reset` | OTHER (select-character, hack) or not recorded (`presentation-*`, which is non-semantic telemetry) |
+| `player.action.outcome` with modes `presentation-*` or `select-character`, `hack.interrupted`, `hack.reset` | OTHER (select-character, hack) or not recorded (`presentation-*`, which is non-semantic telemetry). `player.action.request` is never recorded: its outcome is always `received`. |
 | `facility.overseer_transition`, `facility.force`, `facility.fault`, `facility.reset` | not recorded. These are Overseer or Claude actions, and they reach `wait_for_game_event` as FACILITY_CHANGED through the state observer. |
 
 `GameEventKind` matching:

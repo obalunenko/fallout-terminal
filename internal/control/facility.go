@@ -1050,60 +1050,7 @@ func diagnosticConditionAppliesToTerminal(
 	if condition.Terminal != nil {
 		return condition.Terminal.TerminalID == terminalID
 	}
-	return controlContentReferencesDevice(authored, facility, condition.Device.DeviceID)
-}
-
-func controlContentReferencesDevice(
-	node domain.ContentNode,
-	facility *domain.Facility,
-	deviceID string,
-) bool {
-	if controlEqualityReferencesDevice(node.VisibleWhen, deviceID) ||
-		controlEqualityReferencesDevice(node.AvailableWhen, deviceID) {
-		return true
-	}
-	for _, variant := range node.FacilityNameVariants {
-		if variant.When.DeviceID == deviceID {
-			return true
-		}
-	}
-	for _, block := range node.Blocks {
-		for _, variant := range block.FacilityTextVariants {
-			if variant.When.DeviceID == deviceID {
-				return true
-			}
-		}
-	}
-	if node.StateChange != nil && node.StateChange.FacilityAction != nil {
-		action := node.StateChange.FacilityAction
-		if action.Transitions != nil {
-			for _, request := range action.Transitions.Transitions {
-				if request.DeviceID == deviceID {
-					return true
-				}
-			}
-		}
-		if action.RecoveryProgramID != nil {
-			requests, issues := domain.ExpandRecoveryProgram(facility, *action.RecoveryProgramID)
-			if len(issues) == 0 {
-				for _, request := range requests {
-					if request.DeviceID == deviceID {
-						return true
-					}
-				}
-			}
-		}
-	}
-	for _, child := range node.Children {
-		if controlContentReferencesDevice(child, facility, deviceID) {
-			return true
-		}
-	}
-	return false
-}
-
-func controlEqualityReferencesDevice(equality *domain.FacilityStateEquality, deviceID string) bool {
-	return equality != nil && equality.DeviceID == deviceID
+	return domain.ContentReferencesDevice(authored, facility, condition.Device.DeviceID)
 }
 
 func (service *Service) currentFacilityRevision() uint64 {

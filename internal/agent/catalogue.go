@@ -18,7 +18,7 @@ const MetaMaxResultSizeChars = "anthropic/maxResultSizeChars"
 // 4 096-character limit.
 const maxDescriptionRunes = 1500
 
-// ConfirmationRule names one rule A–H of contracts/agent-tools.md
+// ConfirmationRule names one rule A–G of contracts/agent-tools.md
 // § Confirmation rules. A call needs the GM's confirmation when any rule its
 // tool lists holds for that call.
 type ConfirmationRule string
@@ -322,7 +322,9 @@ var catalogue = []Tool{
 			"переход устройства, задать его состояние, включить или выключить неисправность, сбросить "+
 			"устройство, сцену, состояние команды или неудачный взлом, засчитать взлом, передать управление, "+
 			"назначить, освободить или перенести персонажа, переименовать игрока. Каждое действие опирается "+
-			"на своё состояние; если оно изменилось, действие отклоняется с кодом STALE. Подтверждение "+
+			"на своё состояние; если оно изменилось, действие отклоняется с кодом STALE. Несколько действий "+
+			"одного запроса ведущего передайте в then: одно подтверждение назовёт их все, и они применятся "+
+			"по порядку; ставьте раньше те, от которых не зависят следующие. Подтверждение "+
 			"ведущего: любое действие во время трансляции (правило C); сбросы — всегда (правило D); "+
 			"начало трансляции — всегда (правило E).",
 		&agentv1.PerformLiveActionRequest{}, &agentv1.LiveActionResult{}).

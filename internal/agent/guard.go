@@ -133,6 +133,21 @@ func (g DependencyGuard) And(others ...DependencyGuard) DependencyGuard {
 	return g
 }
 
+// Through returns g read through view: it holds on a state while g holds on
+// view of it. A later action of a batch is described and guarded on the
+// state the earlier ones are foreseen to leave, so while the batch waits its
+// guard reads the current state as they would leave it.
+func (g DependencyGuard) Through(view func(Snapshot) Snapshot) DependencyGuard {
+	if fingerprint := g.fingerprint; fingerprint != nil {
+		g.fingerprint = func(s Snapshot) string { return fingerprint(view(s)) }
+	}
+	g.also = slices.Clone(g.also)
+	for index := range g.also {
+		g.also[index] = g.also[index].Through(view)
+	}
+	return g
+}
+
 // AppRevisions returns the revision arguments for the App call at apply time
 // (data-model.md DependencyGuard table): the captured authoring, session, and
 // facility revisions, and the current coordination revision for GROUPS and
@@ -258,6 +273,24 @@ func pendingRequest(s Snapshot, requestID string) bool {
 func BroadcastGuard(captured Snapshot) DependencyGuard {
 	fingerprint := func(s Snapshot) string {
 		return string(s.BroadcastID()) + "/" + s.ActiveTerminalID()
+	}
+	return DependencyGuard{kind: GuardBroadcast, expect: fingerprint(captured), fingerprint: fingerprint}
+}
+
+// BroadcastSourceGuard holds while the document and the player
+// configuration a broadcast would start with are the ones in captured: the
+// same opening of the session, and the same player configuration file with
+// the same load status. It joins a BROADCAST guard (see And) for starting
+// the broadcast, so a session or player configuration the GM opens, creates,
+// or unlinks meanwhile withdraws the confirmation (FR-037). It has the
+// BROADCAST kind.
+func BroadcastSourceGuard(captured Snapshot) DependencyGuard {
+	fingerprint := func(s Snapshot) string {
+		status := ""
+		if s.Coordination != nil && s.Coordination.PlayerConfig != nil {
+			status = s.Coordination.PlayerConfig.Status
+		}
+		return fmt.Sprintf("%d/%q/%q", s.Document, s.PlayerConfigPath(), status)
 	}
 	return DependencyGuard{kind: GuardBroadcast, expect: fingerprint(captured), fingerprint: fingerprint}
 }
