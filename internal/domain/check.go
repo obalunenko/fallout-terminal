@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // FindingKind is the closed category of one session-check finding.
@@ -207,9 +208,12 @@ func (check *sessionCheck) checkUnrecoverableBlocks() {
 	}
 }
 
+// blocksPlayers reports whether condition blocks a capability: a command,
+// an entry, or a transition (FR-047). A diagnostic path only shows a node,
+// so a condition with nothing else never stops play.
 func blocksPlayers(condition DiagnosticCondition) bool {
 	return slices.ContainsFunc(condition.Effects, func(effect DiagnosticEffect) bool {
-		return effect.CapabilityBlock != nil || effect.DiagnosticPath != nil
+		return effect.CapabilityBlock != nil
 	})
 }
 
@@ -290,8 +294,17 @@ func (check *sessionCheck) checkRoster(cfg *PlayerConfig) {
 	seen := make(map[CharacterID]struct{}, len(cfg.Roster))
 	for _, entry := range cfg.Roster {
 		var faults []string
-		if isBlank(entry.Name) {
+		switch {
+		case isBlank(string(entry.ID)):
+			faults = append(faults, "не указан идентификатор")
+		case len(entry.ID) > maxNameBytes:
+			faults = append(faults, fmt.Sprintf("идентификатор длиннее %d байт", maxNameBytes))
+		}
+		switch {
+		case isBlank(entry.Name):
 			faults = append(faults, "не указано имя")
+		case utf8.RuneCountInString(entry.Name) > MaxCharacterNameRunes:
+			faults = append(faults, fmt.Sprintf("имя длиннее %d символов", MaxCharacterNameRunes))
 		}
 		if ValidateCharacterIntelligence(entry.Intelligence) != nil {
 			faults = append(faults, fmt.Sprintf("интеллект %d вне диапазона 1–10", entry.Intelligence))

@@ -38,7 +38,8 @@ func PerformLiveAction(overseer Overseer) Handler {
 		if len(request.GetThen()) > 0 {
 			return performLiveBatch(ctx, overseer, call, request)
 		}
-		live := liveBuilder{overseer: overseer, snapshot: call.Snapshot, correlationID: call.CorrelationID}
+		basis := new(Basis)
+		live := liveBuilder{overseer: overseer, snapshot: call.Snapshot, correlationID: call.CorrelationID, basis: basis}
 		action, err := live.prepare(request)
 		if err != nil {
 			return Reply{}, err
@@ -67,8 +68,13 @@ func PerformLiveAction(overseer Overseer) Handler {
 				},
 			}), nil
 		}
+		*basis = NoBroadcastBasis(call.Snapshot)
 		result, err := apply(ctx, call.Snapshot)
-		if err != nil {
+		switch {
+		case basis.Moved():
+			// A broadcast started before App applied it: nothing applied.
+			return Reply{}, errDecideAgain
+		case err != nil:
 			return Reply{}, err
 		}
 		return Immediate(result), nil
@@ -98,7 +104,8 @@ func performLiveBatch(ctx context.Context, overseer Overseer, call *Call, reques
 			Limit: "liveActions",
 		})
 	}
-	live := liveBuilder{overseer: overseer, snapshot: call.Snapshot, correlationID: call.CorrelationID}
+	basis := new(Basis)
+	live := liveBuilder{overseer: overseer, snapshot: call.Snapshot, correlationID: call.CorrelationID, basis: basis}
 	actions := make([]liveAction, len(requests))
 	names := make([]string, len(requests))
 	guards := make([]DependencyGuard, len(requests))
@@ -142,11 +149,18 @@ func performLiveBatch(ctx context.Context, overseer Overseer, call *Call, reques
 	// is prepared, as one action's does.
 	call.Action, call.TargetIDs = strings.Join(names, ","), append(call.TargetIDs, targets...)
 	apply := func(ctx context.Context, current Snapshot) (proto.Message, error) {
-		return applyLiveBatch(ctx, overseer, call, requests, actions, current)
+		return applyLiveBatch(ctx, overseer, call, requests, actions, current, basis)
 	}
 	if !ask {
+		*basis = NoBroadcastBasis(call.Snapshot)
 		result, err := apply(ctx, call.Snapshot)
-		if err != nil {
+		switch {
+		case err != nil && basis.Moved():
+			// A broadcast started before App applied the first action:
+			// nothing applied. One that starts later stops the batch, as
+			// a change someone else makes does.
+			return Reply{}, errDecideAgain
+		case err != nil:
 			return Reply{}, err
 		}
 		return Immediate(result), nil
@@ -453,7 +467,7 @@ func liveBatch(request *agentv1.PerformLiveActionRequest) []*agentv1.PerformLive
 // CONFIRMED outcome that did not apply in full (FR-036).
 func applyLiveBatch(
 	ctx context.Context, overseer Overseer, call *Call,
-	requests []*agentv1.PerformLiveActionRequest, actions []liveAction, current Snapshot,
+	requests []*agentv1.PerformLiveActionRequest, actions []liveAction, current Snapshot, basis *Basis,
 ) (answer proto.Message, _ error) {
 	base := call.Snapshot
 	chain := batchRevisions{facility: base.FacilityRevision(), session: base.SessionRevision}
@@ -494,7 +508,7 @@ func applyLiveBatch(
 			if !holdsSafely(action.guard, chain.view(base, current)) {
 				return partialBatch(overseer, call, index, actions, effects, facility, errGuardStale()), nil
 			}
-			live := liveBuilder{overseer: overseer, snapshot: current, correlationID: call.CorrelationID}
+			live := liveBuilder{overseer: overseer, snapshot: current, correlationID: call.CorrelationID, basis: basis}
 			again, err := live.prepare(rebasedLive(requests[index], current))
 			if err != nil {
 				return partialBatch(overseer, call, index, actions, effects, facility, err), nil
@@ -711,6 +725,19 @@ type liveBuilder struct {
 	overseer      Overseer
 	snapshot      Snapshot
 	correlationID string
+	// basis, when set, is what the actions apply on without asking the GM
+	// (rule C). Its zero value, and a nil basis, always hold. The actions'
+	// run functions read it when they run, so a handler sets it once it has
+	// decided not to ask.
+	basis *Basis
+}
+
+// decided returns the basis the actions apply on.
+func (b liveBuilder) decided() Basis {
+	if b.basis == nil {
+		return Basis{}
+	}
+	return *b.basis
 }
 
 func (b liveBuilder) prepare(request *agentv1.PerformLiveActionRequest) (liveAction, error) {
@@ -725,7 +752,7 @@ func (b liveBuilder) prepare(request *agentv1.PerformLiveActionRequest) (liveAct
 	case *agentv1.PerformLiveActionRequest_StartBroadcast:
 		return b.startBroadcast()
 	case *agentv1.PerformLiveActionRequest_StopBroadcast:
-		return b.stopBroadcast(), nil
+		return b.stopBroadcast()
 	case *agentv1.PerformLiveActionRequest_ActivateTerminal:
 		return b.activateTerminal(action.ActivateTerminal)
 	case *agentv1.PerformLiveActionRequest_ClearTerminal:
@@ -797,7 +824,14 @@ func (b liveBuilder) startBroadcast() (liveAction, error) {
 	}, nil
 }
 
-func (b liveBuilder) stopBroadcast() liveAction {
+// stopBroadcast, activateTerminal, and clearTerminal refuse before asking
+// when no broadcast runs: the coordinator refuses them then, and one applied
+// without asking could otherwise meet a broadcast the GM started meanwhile
+// (rule C).
+func (b liveBuilder) stopBroadcast() (liveAction, error) {
+	if !b.snapshot.Broadcasting() {
+		return liveAction{}, errNoBroadcast("заканчивать нечего")
+	}
 	effects := []string{EffectLine("Трансляция", "идёт", "не идёт")}
 	if id := b.snapshot.ActiveTerminalID(); id != "" {
 		effects = append(effects, "Игроки перестанут видеть терминал "+Quote(terminalName(b.snapshot, id)))
@@ -813,10 +847,13 @@ func (b liveBuilder) stopBroadcast() liveAction {
 		run: func(ctx context.Context, _ Snapshot) (*agentv1.LiveActionResult, error) {
 			return b.commandResult(b.overseer.EndBroadcast(ctx), true)
 		},
-	}
+	}, nil
 }
 
 func (b liveBuilder) activateTerminal(request *agentv1.ActivateTerminal) (liveAction, error) {
+	if !b.snapshot.Broadcasting() {
+		return liveAction{}, errNoBroadcast("игроки видят терминал только во время трансляции")
+	}
 	id := strings.TrimSpace(request.GetTerminalId())
 	if id == "" {
 		return liveAction{}, errMissingArgument("terminalId")
@@ -850,6 +887,9 @@ func (b liveBuilder) activateTerminal(request *agentv1.ActivateTerminal) (liveAc
 }
 
 func (b liveBuilder) clearTerminal(request *agentv1.ClearTerminal) (liveAction, error) {
+	if !b.snapshot.Broadcasting() {
+		return liveAction{}, errNoBroadcast("игроки видят терминал только во время трансляции")
+	}
 	choice, chosen := progressChoice(request.GetOnExistingProgress())
 	if !chosen && leavesUnfinishedHack(b.snapshot, "") {
 		return liveAction{}, errProgressChoiceNeeded("Ничего не изменено.")
@@ -1148,6 +1188,7 @@ func (b liveBuilder) runDeviceTransition(request *agentv1.RunDeviceTransition) (
 			return facilityPlayResult(b.overseer.ApplyFacilityDeviceTransition(ctx, FacilityPlay{
 				DeviceID: deviceID, TransitionID: transitionID,
 				ExpectedFacilityRevision: revisions.Facility, CorrelationID: b.correlationID, ExpectedDocument: revisions.Document,
+				Basis: b.decided(),
 			}))
 		},
 	}, nil
@@ -1200,6 +1241,7 @@ func (b liveBuilder) forceDeviceState(request *agentv1.ForceDeviceState) (liveAc
 			return facilityPlayResult(b.overseer.ForceFacilityDeviceState(ctx, FacilityPlay{
 				DeviceID: deviceID, StateID: stateID,
 				ExpectedFacilityRevision: revisions.Facility, CorrelationID: b.correlationID, ExpectedDocument: revisions.Document,
+				Basis: b.decided(),
 			}))
 		},
 	}, nil
@@ -1254,6 +1296,7 @@ func (b liveBuilder) setFaultActive(request *agentv1.SetFaultActive) (liveAction
 			return facilityPlayResult(b.overseer.SetFacilityConditionActive(ctx, FacilityPlay{
 				ConditionID: conditionID, Active: active,
 				ExpectedFacilityRevision: revisions.Facility, CorrelationID: b.correlationID, ExpectedDocument: revisions.Document,
+				Basis: b.decided(),
 			}))
 		},
 	}, nil
@@ -1415,9 +1458,15 @@ func (b liveBuilder) resetCommandState(request *agentv1.ResetCommandState) (live
 			"На терминале %q нет команды %q.", terminalID, commandID)
 	}
 	subject := "команду " + Quote(command.Name) + " терминала " + Quote(terminal.Name)
-	effect := commandResetEffect(*terminal, commandID)
+	effects := []string{commandResetEffect(*terminal, commandID)}
 	if _, executed := terminal.CommandStates[commandID]; !executed {
-		effect = "Команда " + Quote(command.Name) + " терминала " + Quote(terminal.Name) + " не выполнена; ничего не изменится"
+		effects = []string{"Команда " + Quote(command.Name) + " терминала " + Quote(terminal.Name) + " не выполнена; ничего не изменится"}
+	} else if _, active := b.activeTerminal(); active != nil && active.ID == terminalID {
+		// Players of the active terminal see the command's name and the
+		// entry text it changed go back (FR-034).
+		executed := maps.Clone(active.CommandStates)
+		delete(executed, commandID)
+		effects = appendCandidateLines(effects, b.snapshot, active, b.snapshot.Session.Facility, executed)
 	}
 	guard := CommandStateGuard(b.snapshot, terminalID, commandID)
 	return liveAction{
@@ -1425,7 +1474,7 @@ func (b liveBuilder) resetCommandState(request *agentv1.ResetCommandState) (live
 		savesSession: true,
 		targets:      []string{terminalID, commandID},
 		headline:     "Сбросить " + subject,
-		effects:      []string{effect},
+		effects:      effects,
 		guard:        guard,
 		always:       true,
 		run: func(ctx context.Context, current Snapshot) (*agentv1.LiveActionResult, error) {
@@ -1751,7 +1800,7 @@ func (b liveBuilder) renameLogicalSession(request *agentv1.RenameLogicalSession)
 		// player goes by it.
 		guard: SessionsGuard(b.snapshot, session.ID).And(FallbackNameGuard(b.snapshot, session.ID, name)),
 		run: func(ctx context.Context, _ Snapshot) (*agentv1.LiveActionResult, error) {
-			return b.commandResult(b.overseer.RenameLogicalSession(ctx, session.ID, name), false)
+			return b.commandResult(b.overseer.RenameLogicalSession(ctx, session.ID, name, b.decided()), false)
 		},
 	}, nil
 }

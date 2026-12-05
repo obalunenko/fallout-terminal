@@ -317,7 +317,7 @@ func confirmationAnswer(responses map[string]json.RawMessage) (agent.Decision, e
 }
 
 func (h *Handler) inputRequired(input agent.InputRequired) (result, error) {
-	state, err := h.signer.sign(input.ConfirmationID, input.Tool, input.ArgumentsDigest, input.ExpiresAt)
+	state, err := h.signer.sign(input.ConfirmationID, input.Tool, input.ArgumentsDigest, input.StateExpiresAt)
 	if err != nil {
 		return nil, err
 	}

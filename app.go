@@ -2264,7 +2264,7 @@ func (app *App) replaceSessionFacility(session *domain.Session) error {
 // the coordinator, then publishes the durable session before the matching
 // coordination revision.
 func (app *App) ReplaceTerminalGroups(payload TerminalGroupReplacementPayload) TerminalGroupReplacementResult {
-	return app.replaceTerminalGroups(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, "", anyDocument)
+	return app.replaceTerminalGroups(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, "", anyDocument, nil)
 }
 
 // replaceTerminalGroups is the replacement behind ReplaceTerminalGroups for
@@ -2276,13 +2276,15 @@ func (app *App) ReplaceTerminalGroups(payload TerminalGroupReplacementPayload) T
 // Overseer replacement publishes no attribution. A replacement decided on a
 // document other than expectedDocument is refused with pathCommandStale
 // (see documentStillOpen), and one whose request ctx ended while it waited
-// for coordinationCommandMu with requestEnded.
+// for coordinationCommandMu with requestEnded. One whose holds no longer
+// holds is refused with pathCommandStale too (see holdsForApp).
 func (app *App) replaceTerminalGroups(
 	ctx context.Context,
 	payload TerminalGroupReplacementPayload,
 	actor domain.FacilityChangeActor,
 	label string,
 	expectedDocument uint64,
+	holds func() bool,
 ) TerminalGroupReplacementResult {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
@@ -2290,7 +2292,7 @@ func (app *App) replaceTerminalGroups(
 	switch {
 	case ctx.Err() != nil:
 		return routeTerminalGroupReplacementResult(app.terminalGroupReplacementFailure(requestEnded, nil))
-	case !app.documentStillOpen(expectedDocument):
+	case !app.documentStillOpen(expectedDocument), !holdsForApp(holds):
 		return routeTerminalGroupReplacementResult(app.terminalGroupReplacementFailure(pathCommandStale, nil))
 	}
 
@@ -2371,7 +2373,7 @@ func (app *App) terminalGroupReplacementFailure(message string, state *domain.Ma
 // against the authoring revision the Overseer last saw. Live changes never
 // make it stale. Accepted edits reach players at once.
 func (app *App) SaveAuthoring(payload AuthoringSavePayload) domain.FacilityOperationResult {
-	return app.saveAuthoring(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, "")
+	return app.saveAuthoring(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, "", nil)
 }
 
 // saveAuthoring is the save behind SaveAuthoring for every actor: the same
@@ -2386,6 +2388,7 @@ func (app *App) saveAuthoring(
 	payload AuthoringSavePayload,
 	actor domain.FacilityChangeActor,
 	label string,
+	holds func() bool,
 ) (result domain.FacilityOperationResult) {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
@@ -2403,6 +2406,9 @@ func (app *App) saveAuthoring(
 
 	if ctx.Err() != nil {
 		return facilityOperationFailureForApp(payload.CorrelationID, domain.FacilityFailureRuntimeContextEnded, "request", 0, 0)
+	}
+	if !holdsForApp(holds) {
+		return facilityOperationFailureForApp(payload.CorrelationID, domain.FacilityFailureStaleRevision, "session", 0, 0)
 	}
 	if payload.Session == nil {
 		return facilityOperationFailureForApp(payload.CorrelationID, domain.FacilityFailureInvalidConfiguration, "session", 0, 0)
@@ -2595,6 +2601,9 @@ func (app *App) CheckSession() SessionCheckResult {
 		return SessionCheckResult{}
 	}
 	cfg, cfgResolved := playerConfigForCheck(coordination)
+	if !cfgResolved {
+		cfg = app.unloadedPlayerConfigForCheck(active)
+	}
 
 	result := SessionCheckResult{
 		OK: true, SessionRevision: active.SavedRevision, AuthoringRevision: active.AuthoringRevision,
@@ -2659,6 +2668,29 @@ func (app *App) documentRead(
 		}
 		<-command.done
 	}
+}
+
+// playerConfigCheckReader reads the session's player configuration without
+// validating its characters; playerconfigservice.Service implements it.
+type playerConfigCheckReader interface {
+	ReadReferencedForCheck(sessionPath, reference string) (domain.PlayerConfig, bool)
+}
+
+// unloadedPlayerConfigForCheck reads the player configuration the session
+// links when the coordinator holds none, so the check names each character
+// that kept it from loading (FR-047). It returns nil when the session links
+// none or the file is not a roster. The check still reports the
+// configuration as not loaded.
+func (app *App) unloadedPlayerConfigForCheck(active sessionservice.ActiveSession) *domain.PlayerConfig {
+	reader, ok := app.deps.PlayerConfigs.(playerConfigCheckReader)
+	if !ok || active.Session == nil || active.Path == "" || strings.TrimSpace(active.Session.PlayerConfig) == "" {
+		return nil
+	}
+	config, ok := reader.ReadReferencedForCheck(active.Path, active.Session.PlayerConfig)
+	if !ok {
+		return nil
+	}
+	return &config
 }
 
 // playerConfigForCheck rebuilds the loaded player configuration from the
@@ -2937,7 +2969,7 @@ func (app *App) resetFacilityDevice(
 // ApplyFacilityDeviceTransition runs one authored transition of one device
 // from the Overseer play card through the serialized coordinator operation.
 func (app *App) ApplyFacilityDeviceTransition(payload FacilityDeviceTransitionPayload) domain.FacilityOperationResult {
-	return app.applyFacilityDeviceTransition(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, anyDocument)
+	return app.applyFacilityDeviceTransition(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, anyDocument, nil)
 }
 
 // applyFacilityDeviceTransition is the transition behind
@@ -2951,13 +2983,14 @@ func (app *App) applyFacilityDeviceTransition(
 	payload FacilityDeviceTransitionPayload,
 	actor domain.FacilityChangeActor,
 	expectedDocument uint64,
+	holds func() bool,
 ) domain.FacilityOperationResult {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
 	switch {
 	case ctx.Err() != nil:
 		return facilityPlayContextEndedForApp(payload.CorrelationID, payload.ExpectedFacilityRevision)
-	case !app.documentStillOpen(expectedDocument):
+	case !app.documentStillOpen(expectedDocument), !holdsForApp(holds):
 		return facilityPlayDocumentChangedForApp(payload.CorrelationID, payload.ExpectedFacilityRevision)
 	}
 
@@ -3000,7 +3033,7 @@ func (app *App) applyFacilityDeviceTransition(
 // transitions, preconditions, or fault effects, through the serialized
 // coordinator operation.
 func (app *App) ForceFacilityDeviceState(payload FacilityDeviceForcePayload) domain.FacilityOperationResult {
-	return app.forceFacilityDeviceState(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, anyDocument)
+	return app.forceFacilityDeviceState(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, anyDocument, nil)
 }
 
 // forceFacilityDeviceState is the forced change behind
@@ -3014,13 +3047,14 @@ func (app *App) forceFacilityDeviceState(
 	payload FacilityDeviceForcePayload,
 	actor domain.FacilityChangeActor,
 	expectedDocument uint64,
+	holds func() bool,
 ) domain.FacilityOperationResult {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
 	switch {
 	case ctx.Err() != nil:
 		return facilityPlayContextEndedForApp(payload.CorrelationID, payload.ExpectedFacilityRevision)
-	case !app.documentStillOpen(expectedDocument):
+	case !app.documentStillOpen(expectedDocument), !holdsForApp(holds):
 		return facilityPlayDocumentChangedForApp(payload.CorrelationID, payload.ExpectedFacilityRevision)
 	}
 
@@ -3060,7 +3094,7 @@ func (app *App) forceFacilityDeviceState(
 // through the serialized coordinator operation. Its starting position never
 // changes.
 func (app *App) SetFacilityConditionActive(payload FacilityConditionActivePayload) domain.FacilityOperationResult {
-	return app.setFacilityConditionActive(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, anyDocument)
+	return app.setFacilityConditionActive(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, anyDocument, nil)
 }
 
 // setFacilityConditionActive is the fault switch behind
@@ -3074,13 +3108,14 @@ func (app *App) setFacilityConditionActive(
 	payload FacilityConditionActivePayload,
 	actor domain.FacilityChangeActor,
 	expectedDocument uint64,
+	holds func() bool,
 ) domain.FacilityOperationResult {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
 	switch {
 	case ctx.Err() != nil:
 		return facilityPlayContextEndedForApp(payload.CorrelationID, payload.ExpectedFacilityRevision)
-	case !app.documentStillOpen(expectedDocument):
+	case !app.documentStillOpen(expectedDocument), !holdsForApp(holds):
 		return facilityPlayDocumentChangedForApp(payload.CorrelationID, payload.ExpectedFacilityRevision)
 	}
 
@@ -3299,6 +3334,15 @@ const anyDocument = 0
 // session revisions restart alike, so only the activation tells them apart
 // (FR-029). Every document opens under coordinationCommandMu, so for a
 // caller that holds it the answer holds until it unlocks.
+// holdsForApp reports whether a change Claude decided to apply without
+// asking the GM still rests on the state it was decided on (agent.Basis).
+// App calls it once it holds coordinationCommandMu, right before the change
+// applies. A nil holds is a change that rests on nothing more, as every
+// Overseer change does.
+func holdsForApp(holds func() bool) bool {
+	return holds == nil || holds()
+}
+
 func (app *App) documentStillOpen(expected uint64) bool {
 	if expected == anyDocument {
 		return true
@@ -3951,7 +3995,17 @@ func (app *App) EndBroadcast() (result CoordinationCommandResult) {
 
 // RequestTerminalActivation validates and normalizes authored content before
 // asking the coordinator to atomically select the broadcast-wide terminal.
+// It holds coordinationCommandMu, so a change Claude decided on the terminal
+// players saw applies before or after it, never across it.
 func (app *App) RequestTerminalActivation(payload LiveTerminalPayload) TerminalSwitchCommandResult {
+	app.coordinationCommandMu.Lock()
+	defer app.coordinationCommandMu.Unlock()
+	return app.requestTerminalActivationLocked(payload)
+}
+
+// requestTerminalActivationLocked is RequestTerminalActivation for a caller
+// that holds coordinationCommandMu.
+func (app *App) requestTerminalActivationLocked(payload LiveTerminalPayload) TerminalSwitchCommandResult {
 	payload.TerminalID = strings.TrimSpace(payload.TerminalID)
 	payload.TerminalName = strings.TrimSpace(payload.TerminalName)
 	if err := app.validateLiveTerminal(payload.TerminalID, payload.TerminalName, payload.Tree, payload.HackLevel, payload.IntroText); err != nil {
@@ -3976,7 +4030,16 @@ func (app *App) RequestTerminalActivation(payload LiveTerminalPayload) TerminalS
 
 // RequestTerminalClear clears only the active terminal selection. The
 // broadcast, assignments, identities, and controller remain authoritative.
+// It holds coordinationCommandMu, as RequestTerminalActivation does.
 func (app *App) RequestTerminalClear() TerminalSwitchCommandResult {
+	app.coordinationCommandMu.Lock()
+	defer app.coordinationCommandMu.Unlock()
+	return app.requestTerminalClearLocked()
+}
+
+// requestTerminalClearLocked is RequestTerminalClear for a caller that holds
+// coordinationCommandMu.
+func (app *App) requestTerminalClearLocked() TerminalSwitchCommandResult {
 	coordination, ok := app.deps.Coordination.(coordinationTerminalService)
 	if !ok {
 		return app.terminalSwitchFailure("coordination service is unavailable", nil)
@@ -3988,6 +4051,14 @@ func (app *App) RequestTerminalClear() TerminalSwitchCommandResult {
 // ResolveTerminalSwitch validates the opaque decision payload and lets the
 // coordinator re-evaluate the latest private source state before committing.
 func (app *App) ResolveTerminalSwitch(payload TerminalSwitchDecisionPayload) TerminalSwitchCommandResult {
+	app.coordinationCommandMu.Lock()
+	defer app.coordinationCommandMu.Unlock()
+	return app.resolveTerminalSwitchLocked(payload)
+}
+
+// resolveTerminalSwitchLocked is ResolveTerminalSwitch for a caller that
+// holds coordinationCommandMu.
+func (app *App) resolveTerminalSwitchLocked(payload TerminalSwitchDecisionPayload) TerminalSwitchCommandResult {
 	if payload.SwitchID == "" {
 		return app.terminalSwitchFailure("switch ID must not be blank", nil)
 	}

@@ -285,8 +285,14 @@ func (o *fakeOverseer) read() {
 func (o *fakeOverseer) SaveAuthoring(_ context.Context, save AuthoringSave) domain.FacilityOperationResult {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	basis := save.Basis
 	save.Session = domain.CloneSession(save.Session)
+	save.Basis = Basis{}
 	o.saves = append(o.saves, save)
+	if !basis.Holds(o.snapshot) {
+		// App refuses a save whose basis moved before it applies.
+		return domain.FacilityOperationResult{CorrelationID: save.CorrelationID, Failure: domain.FacilityFailureStaleRevision}
+	}
 	if o.saveResult != nil {
 		return o.saveResult(save)
 	}
@@ -315,7 +321,7 @@ func (o *fakeOverseer) SaveAuthoring(_ context.Context, save AuthoringSave) doma
 }
 
 func (o *fakeOverseer) ReplaceTerminalGroups(
-	_ context.Context, groups []domain.TerminalGroup, document, sessionRevision, coordinationRevision uint64,
+	_ context.Context, groups []domain.TerminalGroup, document, sessionRevision, coordinationRevision uint64, basis Basis,
 ) (TerminalGroupsReplacement, error) {
 	call := groupCall{
 		groups: domain.CloneTerminalGroups(groups), document: document, sessionRevision: sessionRevision,
@@ -324,7 +330,12 @@ func (o *fakeOverseer) ReplaceTerminalGroups(
 	o.mu.Lock()
 	o.groupCalls = append(o.groupCalls, call)
 	answer := o.groupResult
+	holds := basis.Holds(o.snapshot)
 	o.mu.Unlock()
+	if !holds {
+		// App checks the basis first and applies nothing.
+		return TerminalGroupsReplacement{Error: "the session changed after the command was decided"}, nil
+	}
 	if answer != nil {
 		return answer(call)
 	}
@@ -353,11 +364,21 @@ func (o *fakeOverseer) recordLive(method string, args ...any) LiveResult {
 }
 
 func (o *fakeOverseer) recordPlay(method string, payload any, correlationID string) domain.FacilityOperationResult {
+	var basis Basis
+	if play, ok := payload.(FacilityPlay); ok {
+		// The call is recorded without its basis, which App checks first.
+		basis, play.Basis = play.Basis, Basis{}
+		payload = play
+	}
 	call := liveCall{method: method, args: []any{payload}}
 	o.mu.Lock()
 	o.liveCalls = append(o.liveCalls, call)
 	answer := o.playAnswer
+	holds := basis.Holds(o.snapshot)
 	o.mu.Unlock()
+	if !holds {
+		return domain.FacilityOperationResult{CorrelationID: correlationID, Failure: domain.FacilityFailureStaleRevision}
+	}
 	if answer == nil {
 		return domain.FacilityOperationResult{OK: true, Changed: true, CorrelationID: correlationID}
 	}
@@ -444,8 +465,16 @@ func (o *fakeOverseer) MoveCharacter(_ context.Context, characterID domain.Chara
 	return o.recordLive("MoveCharacter", characterID, toSessionID)
 }
 
-func (o *fakeOverseer) RenameLogicalSession(_ context.Context, sessionID domain.LogicalSessionID, fallbackName string) LiveResult {
-	return o.recordLive("RenameLogicalSession", sessionID, fallbackName)
+func (o *fakeOverseer) RenameLogicalSession(_ context.Context, sessionID domain.LogicalSessionID, fallbackName string, basis Basis) LiveResult {
+	o.mu.Lock()
+	holds := basis.Holds(o.snapshot)
+	o.mu.Unlock()
+	result := o.recordLive("RenameLogicalSession", sessionID, fallbackName)
+	if !holds {
+		// App checks the basis first and applies nothing.
+		return LiveResult{Error: "the session changed after the command was decided"}
+	}
+	return result
 }
 
 func (o *fakeOverseer) savedSessions() []AuthoringSave {
@@ -522,6 +551,14 @@ func (o *fakeOverseer) set(snapshot Snapshot) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.snapshot = snapshot
+}
+
+// snapshotNow returns the fake's state without running a pending
+// afterSnapshot change, as a test reads it.
+func (o *fakeOverseer) snapshotNow() Snapshot {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.snapshot
 }
 
 type logRecord struct {

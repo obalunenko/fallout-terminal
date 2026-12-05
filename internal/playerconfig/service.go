@@ -135,15 +135,45 @@ func (service *Service) open(target string) Result {
 
 // LoadReferenced resolves a normalized relative reference from a session file.
 func (service *Service) LoadReferenced(sessionPath, reference string) Result {
+	if _, err := absoluteFilePath(sessionPath); err != nil {
+		return failure("active session path is invalid")
+	}
+	path, ok := referencedPath(sessionPath, reference)
+	if !ok {
+		return failure("player config reference must be a relative file path")
+	}
+	return service.load(path)
+}
+
+// ReadReferencedForCheck reads the roster that reference names from the
+// folder of sessionPath without validating its characters, for the session
+// check to name each invalid one (FR-047). It reports false when the file
+// cannot be read or is not a version-1 roster. It loads nothing.
+func (service *Service) ReadReferencedForCheck(sessionPath, reference string) (domain.PlayerConfig, bool) {
+	path, ok := referencedPath(sessionPath, reference)
+	if !ok || service == nil || service.store == nil {
+		return domain.PlayerConfig{}, false
+	}
+	data, err := service.store.Read(path)
+	if err != nil {
+		return domain.PlayerConfig{}, false
+	}
+	config, err := domain.DecodePlayerConfigForCheck(data)
+	return config, err == nil
+}
+
+// referencedPath resolves reference, a relative file path, against the
+// folder of sessionPath, an absolute file path.
+func referencedPath(sessionPath, reference string) (string, bool) {
 	sessionPath, err := absoluteFilePath(sessionPath)
 	if err != nil {
-		return failure("active session path is invalid")
+		return "", false
 	}
 	reference = strings.TrimSpace(reference)
 	if reference == "" || filepath.IsAbs(reference) || filepath.Clean(reference) == "." || strings.ContainsRune(reference, '\x00') {
-		return failure("player config reference must be a relative file path")
+		return "", false
 	}
-	return service.load(filepath.Clean(filepath.Join(filepath.Dir(sessionPath), reference)))
+	return filepath.Clean(filepath.Join(filepath.Dir(sessionPath), reference)), true
 }
 
 // Save conditionally replaces the complete active roster before coordinator commit.

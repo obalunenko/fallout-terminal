@@ -1423,6 +1423,11 @@ const agentAccessFailureSentences = Object.freeze({
 
 let agentAccessSnapshot = null;
 let agentAccessCommandPending = false;
+// agentAccessCommandError is the error category of the GM's last panel
+// command that failed. It stays shown until the GM's next panel command,
+// whatever status events arrive meanwhile: a refused «Новый ключ» leaves the
+// old key working (US1/AC5).
+let agentAccessCommandError = '';
 
 function agentAccessStatusText(snapshot) {
   if (snapshot.state === 'connected') return `Подключено: ${snapshot.openConnections}`;
@@ -1464,7 +1469,7 @@ function renderAgentAccess(snapshot) {
   }
   agentAccessAddress.textContent = snapshot.address ? `Адрес: ${snapshot.address}` : '';
   agentAccessKeyState.textContent = snapshot.keyPresent ? 'Ключ создан' : 'Ключ не создан';
-  renderAgentAccessError(snapshot.state === 'failed' ? snapshot.errorCategory : '');
+  renderAgentAccessError(snapshot.state === 'failed' ? snapshot.errorCategory : agentAccessCommandError);
   btnEnableAgentAccess.hidden = running;
   btnDisableAgentAccess.hidden = !running;
   btnReplaceAgentAccessKey.hidden = !snapshot.keyPresent;
@@ -1510,12 +1515,14 @@ async function runAgentAccessCommand(command, pressed) {
   if (agentAccessCommandPending) return;
   const hadFocus = document.activeElement === pressed;
   agentAccessCommandPending = true;
+  agentAccessCommandError = '';
   renderAgentAccessError('');
   syncAgentAccessControls();
   const result = await command({ expectedRevision: agentAccessSnapshot?.revision ?? 0 });
   agentAccessCommandPending = false;
   const oneTimeCommand = result.connectionCommand;
   result.connectionCommand = '';
+  if (!result.ok) agentAccessCommandError = result.errorCategory;
   renderAgentAccess(result.snapshot);
   syncAgentAccessControls();
   if (!result.ok) renderAgentAccessError(result.errorCategory);

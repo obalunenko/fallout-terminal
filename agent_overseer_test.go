@@ -984,15 +984,15 @@ func TestAgentOverseerReplaceTerminalGroupsReportsCoordinationOnlyStaleness(t *t
 	groups := domain.EnsureTerminalGroups(*snapshot.Session).TerminalGroups
 	groups[0].Name = "Пульт Смотрителя"
 
-	_, err := fixture.overseer.ReplaceTerminalGroups(t.Context(), groups, snapshot.Document, snapshot.SessionRevision, snapshot.CoordinationRevision()-1)
+	_, err := fixture.overseer.ReplaceTerminalGroups(t.Context(), groups, snapshot.Document, snapshot.SessionRevision, snapshot.CoordinationRevision()-1, agent.Basis{})
 	require.ErrorIs(t, err, agent.ErrCoordinationStale)
 
-	staleSession, err := fixture.overseer.ReplaceTerminalGroups(t.Context(), groups, snapshot.Document, snapshot.SessionRevision-1, snapshot.CoordinationRevision())
+	staleSession, err := fixture.overseer.ReplaceTerminalGroups(t.Context(), groups, snapshot.Document, snapshot.SessionRevision-1, snapshot.CoordinationRevision(), agent.Basis{})
 	require.NoError(t, err, "a stale session revision is App's refusal, not coordination staleness")
 	require.False(t, staleSession.OK)
 	require.NotEmpty(t, staleSession.Error)
 
-	replaced, err := fixture.overseer.ReplaceTerminalGroups(t.Context(), groups, snapshot.Document, snapshot.SessionRevision, snapshot.CoordinationRevision())
+	replaced, err := fixture.overseer.ReplaceTerminalGroups(t.Context(), groups, snapshot.Document, snapshot.SessionRevision, snapshot.CoordinationRevision(), agent.Basis{})
 	require.NoError(t, err)
 	require.True(t, replaced.OK, "ReplaceTerminalGroups() = %#v", replaced)
 	require.Equal(t, "Пульт Смотрителя", replaced.Session.TerminalGroups[0].Name)
@@ -1574,7 +1574,10 @@ func TestAgentDeletingTheActiveTerminalIsRefusedBeforeAsking(t *testing.T) {
 	require.Len(t, issues, 2, "every problem of the step (FR-017)")
 	assert.Equal(t, "t_demo1", issues[0].GetTerminalId())
 	assert.Contains(t, issues[0].GetMessage(), "АКТИВНЫЙ ИЛИ СОХРАНЁННЫЙ ТЕРМИНАЛ НЕЛЬЗЯ УДАЛИТЬ")
-	assert.Equal(t, "n2_cmd_return", issues[1].GetNodeId(), "t_demo2's return command would lose its target")
+	// T229: in the Overseer's words, naming t_demo2's return command that
+	// would lose its target.
+	assert.Equal(t, "t_demo1", issues[1].GetTerminalId())
+	assert.Contains(t, issues[1].GetMessage(), "ТЕРМИНАЛ ИСПОЛЬЗУЕТСЯ КОМАНДАМИ ПЕРЕХОДА: ")
 	assert.Equal(t, snapshot.AuthoringRevision, fixture.overseer.Snapshot().AuthoringRevision, "nothing is saved")
 }
 
@@ -3146,7 +3149,7 @@ func TestAgentAppRefusesChangesDecidedOnAnotherDocument(t *testing.T) {
 	}
 	groups := domain.EnsureTerminalGroups(*after.Session).TerminalGroups
 	groups[0].Name = "Пульт другой копии"
-	_, err := fixture.overseer.ReplaceTerminalGroups(t.Context(), groups, before.Document, after.SessionRevision, after.CoordinationRevision())
+	_, err := fixture.overseer.ReplaceTerminalGroups(t.Context(), groups, before.Document, after.SessionRevision, after.CoordinationRevision(), agent.Basis{})
 	require.Error(t, err, "groups decided on the previous document")
 	assert.NotErrorIs(t, err, agent.ErrCoordinationStale, "a retry with another coordination revision cannot help")
 	current := fixture.overseer.Snapshot()

@@ -897,3 +897,63 @@ A fifth `/code-review high` found 5 issues. The GM chose to fix all of them, the
 - **History, a return the GM did not decide (FR-030a):** a return was recorded `succeeded` whenever players reached its target, also when the GM showed that terminal by hand. `succeeded` now also needs the «НАЗАД» route to have lost only its last point and the same facility revision; otherwise the end is `superseded`. On a route of one point the GM's own move leaves the same state as an approval, so it still reads as approved (research R9, open concern). Test: two new rows of `TestWaitForGameEventCatchesUpWithAWaitingReturn`.
 - **Batch, a cleared screen (FR-034):** «clear the screen, then show B» was refused as depending on an unknown hack, although a cleared screen shows none. Test: `…/clearing_the_screen,_then_showing_a_terminal,_applies_in_full`.
 - **Batch, the first action's refusal:** it lacked «Действие 1 из N». Test: `…/a_first_action_App_refuses_is_named`.
+
+## Convergence pass (Phase 23, T223–T233)
+
+All 11 tasks are implemented and checked off. At the GM's request, verification was kept lean from T224 on: one focused test per change, no fail-without-fix proofs, and only the touched browser spec. T223's tests were seen failing with the check disabled.
+
+| Task | Change | Test |
+|---|---|---|
+| T223 | A change applied without asking carries an `agent.Basis` (rule A: the active terminal's view inputs; rule C: no broadcast). App checks it under `coordinationCommandMu`; when it moved, the call is decided again on fresh state (at most 3 times, then `STALE`). Player-action methods need no basis: outside a broadcast they are refused before App. | `TestApplyAuthoringChangesAsksWhenTheEditedTerminalGoesLiveBeforeItSaves`, `TestPerformLiveActionAsksWhenABroadcastStartsBeforeItApplies`, `TestAgentSaveDecidedBeforeTheGMShowsAnotherTerminalIsRefused`, `TestAgentDeviceChangeDecidedBeforeABroadcastStartsIsRefused` (real App) |
+| T224 | When the linked player configuration did not load, the check reads it without roster validation and names each invalid character (`CHARACTER_FIELD`), next to `PLAYER_CONFIG_MISSING`. A blank character ID is a missing field. | `TestAppCheckSessionNamesTheCharactersThatKeepThePlayerConfigFromLoading` |
+| T225 | `reset_command_state` on the active terminal adds its «Игроки увидят» lines. | `TestResetCommandStateDescribesWhatPlayersOfTheActiveTerminalWillSee` |
+| T226 | `put_recovery_program` and `delete_recovery_program` drop the fault recovery paths they leave unresolved or not clearing, as the Overseer's program editor does, and confirm (rule D). `put_condition` changes no transitions, so it needs no pruning. | `TestDeleteRecoveryProgramDropsTheRecoveryPathsItLeavesUnresolved` |
+| T227 | Only a capability block makes a fault without recovery a dead end (check and run card); `data-model.md` updated. | `TestCheckSession` («diagnostic path without recovery on a terminal» now reports nothing) |
+| T228 | The run card's «запускают» names commands that run a transition through a recovery program. | run-card goldens regenerated |
+| T229 | Deleting a terminal that transition commands target, or an entry block a command changes, is refused before asking in the Overseer's wording; it replaces the validator's issue. | `TestApplyAuthoringChangesRefusesRemovingABlockACommandChanges`, updated live-terminal tests |
+| T230 | A name or text variant moved to another state of its device is a change, not a deletion; rule D updated. | `TestApplyAuthoringChangesMovesAVariantToAnotherStateWithoutAsking` |
+| T231 | A failed panel command's error stays until the GM's next panel command. | Playwright «a failed command keeps its error through status events until the next command» |
+| T232 | `requestState` lasts for the confirmation's 70-minute retention, so a late MRTR answer gets `EXPIRED`; `mcp-endpoint.md` updated. | `TestCallToolMRTRLateAnswerGetsTheExpiredOutcome` |
+| T233 | The agent address must be an IPv4 loopback literal. | `TestAgentAccessAcceptsOnlyAFixedLoopbackAddress` |
+
+### Gates
+
+| Gate | Result |
+|---|---|
+| `go fix ./...` | no edits |
+| `task fmt:check`, `task vet`, `task lint` | exit 0, 0 lint issues |
+| `task test` | exit 0 |
+| `task browser:test -- agent-access.spec.mjs` | 19 passed |
+| `task test:race`, the full browser suite, `task agent:conformance`, real-client journeys | NOT RUN (lean verification at the GM's request) |
+
+## Convergence pass (Phase 24, T234–T240)
+
+All 7 tasks are implemented and checked off, with lean verification: one focused test per change.
+
+| Task | Change | Test |
+|---|---|---|
+| T234 | `stop_broadcast`, `activate_terminal`, and `clear_terminal` are refused with `NO_BROADCAST` before asking when no broadcast runs. `rename_logical_session` carries `NoBroadcastBasis` into App, which checks it under `coordinationCommandMu`. `contracts/agent-tools.md` § Live actions updated. | `TestPerformLiveActionAsksWhenABroadcastStartsBeforeItApplies` (rename case), `liveActionCases` offline column |
+| T235 | `replace_terminal_groups` applied without asking (rule B) carries `NoBroadcastBasis`; `App.replaceTerminalGroups` checks it under the lock. `contracts/agent-tools.md` § Confirmation rules states the basis for rules A–C. | `TestReplaceTerminalGroupsAsksWhenABroadcastStartsBeforeItApplies` |
+| T236 | The GM's `RequestTerminalActivation`, `RequestTerminalClear`, and `ResolveTerminalSwitch` take `coordinationCommandMu`; the agent calls their `…Locked` forms inside `agentLiveCommand`. | `TestTheGMShowingATerminalWaitsForAnAgentChangeInProgress` (real App) |
+| T237 | `put_device` drops a fault's recovery paths through a transition that stops clearing it, and confirms (rule D). A path whose transition is dropped is still refused by validation, as in the Overseer's device dialog. | `TestPutDeviceDropsTheRecoveryPathsAnUnclearingTransitionLeaves`; the «turning a transition's fault effect on» case now confirms |
+| T238 | The entry-block refusal looks up the commands in the current terminal (one the same step points elsewhere no longer counts), names them by their effective name, and reports one issue for each removed node. | `TestApplyAuthoringChangesRefusesDeletingAFolderWithABlockAndItsCommands` |
+| T239 | Deleting a recovery program a command runs is refused before validation with «Программа «X» используется: …. Сначала измените связанные команды.» | `TestApplyAuthoringChangesRefusesDeletingAProgramACommandRuns` |
+| T240 | The session check reports a character ID over 256 bytes and a name over 80 characters as `CHARACTER_FIELD`. | `TestCheckSession` («character name over the limit») |
+
+### Gates
+
+| Gate | Result |
+|---|---|
+| `go fix ./...` | no edits |
+| `task fmt:check`, `task vet`, `task lint` | exit 0, 0 lint issues |
+| `task test` | exit 0 |
+| `go test -race . ./internal/agent/` | ok (the packages whose locking T234–T236 changed) |
+| the full `task test:race`, browser suite, `task agent:conformance`, real-client journeys | NOT RUN (lean verification at the GM's request; no frontend change) |
+
+## Convergence pass (Phase 25, T241)
+
+| Task | Change | Test |
+|---|---|---|
+| T241 | A command the step deletes on its own no longer counts as a user of an entry block or recovery program, as the Overseer allows deleting it first; one inside a deleted node still counts for that node's blocks. | `TestApplyAuthoringChangesDeletesACommandWithWhatItUses`; the T238 and T239 refusal tests still refuse |
+
+Gates: `go fix ./...` made no edits; `task fmt:check`, `task vet`, `task lint` (0 issues), and `task test` exit 0. Race, browser, conformance, and real-client runs: NOT RUN (an authoring-only change, lean verification at the GM's request).

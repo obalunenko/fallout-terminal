@@ -416,7 +416,7 @@ func (o *agentOverseer) SaveAuthoring(ctx context.Context, save agent.AuthoringS
 	session := domain.CloneSession(save.Session)
 	return app.saveAuthoring(ctx, AuthoringSavePayload{
 		Session: &session, ExpectedAuthoringRevision: save.ExpectedAuthoringRevision, CorrelationID: save.CorrelationID,
-	}, domain.FacilityChangeActorAgent, save.Label)
+	}, domain.FacilityChangeActorAgent, save.Label, o.holds(save.Basis))
 }
 
 // agentTerminalGroupsLabel names Claude's terminal-group replacement in the
@@ -436,7 +436,7 @@ var errAgentDocumentChanged = errors.New("the open session changed after the cha
 // first, so a refusal whose state carries another revision was refused for
 // it alone.
 func (o *agentOverseer) ReplaceTerminalGroups(
-	ctx context.Context, groups []domain.TerminalGroup, document, sessionRevision, coordinationRevision uint64,
+	ctx context.Context, groups []domain.TerminalGroup, document, sessionRevision, coordinationRevision uint64, basis agent.Basis,
 ) (agent.TerminalGroupsReplacement, error) {
 	app := o.boundApp()
 	if app == nil {
@@ -445,7 +445,7 @@ func (o *agentOverseer) ReplaceTerminalGroups(
 	result := app.replaceTerminalGroups(ctx, TerminalGroupReplacementPayload{
 		TerminalGroups: domain.CloneTerminalGroups(groups), ExpectedSessionRevision: sessionRevision,
 		ExpectedCoordinationRevision: coordinationRevision,
-	}, domain.FacilityChangeActorAgent, agentTerminalGroupsLabel, document)
+	}, domain.FacilityChangeActorAgent, agentTerminalGroupsLabel, document, o.holds(basis))
 	switch {
 	case !result.OK && result.Error == requestEnded:
 		return agent.TerminalGroupsReplacement{}, context.Cause(ctx)
@@ -496,6 +496,13 @@ func agentLiveCommand[T any](app *App, ctx context.Context, command func() T, an
 	return answer(result)
 }
 
+// holds returns the check App runs under coordinationCommandMu before it
+// applies a change decided on basis (agent.Basis): it reads the state
+// afresh, so it sees every change committed before the lock was taken.
+func (o *agentOverseer) holds(basis agent.Basis) func() bool {
+	return func() bool { return basis.Holds(o.Snapshot()) }
+}
+
 func (o *agentOverseer) StartBroadcast(ctx context.Context) agent.LiveResult {
 	app := o.boundApp()
 	if app == nil {
@@ -524,7 +531,7 @@ func (o *agentOverseer) RequestTerminalActivation(ctx context.Context, terminalI
 		return agent.LiveResult{Error: fmt.Sprintf("terminal %q is not in the open session", terminalID)}
 	}
 	return agentLiveCommand(app, ctx, func() TerminalSwitchCommandResult {
-		return app.RequestTerminalActivation(payload)
+		return app.requestTerminalActivationLocked(payload)
 	}, agentTerminalSwitchResult)
 }
 
@@ -533,7 +540,7 @@ func (o *agentOverseer) RequestTerminalClear(ctx context.Context) agent.LiveResu
 	if app == nil {
 		return agent.LiveResult{Error: agentAppUnavailable}
 	}
-	return agentLiveCommand(app, ctx, app.RequestTerminalClear, agentTerminalSwitchResult)
+	return agentLiveCommand(app, ctx, app.requestTerminalClearLocked, agentTerminalSwitchResult)
 }
 
 func (o *agentOverseer) ResolveTerminalSwitch(ctx context.Context, switchID string, choice domain.TerminalSwitchChoice) agent.LiveResult {
@@ -542,7 +549,7 @@ func (o *agentOverseer) ResolveTerminalSwitch(ctx context.Context, switchID stri
 		return agent.LiveResult{Error: agentAppUnavailable}
 	}
 	return agentLiveCommand(app, ctx, func() TerminalSwitchCommandResult {
-		return app.ResolveTerminalSwitch(TerminalSwitchDecisionPayload{SwitchID: domain.SwitchID(switchID), Decision: choice})
+		return app.resolveTerminalSwitchLocked(TerminalSwitchDecisionPayload{SwitchID: domain.SwitchID(switchID), Decision: choice})
 	}, agentTerminalSwitchResult)
 }
 
@@ -582,7 +589,7 @@ func (o *agentOverseer) ApplyFacilityDeviceTransition(ctx context.Context, play 
 	return app.applyFacilityDeviceTransition(ctx, FacilityDeviceTransitionPayload{
 		DeviceID: play.DeviceID, TransitionID: play.TransitionID,
 		ExpectedFacilityRevision: play.ExpectedFacilityRevision, CorrelationID: play.CorrelationID,
-	}, domain.FacilityChangeActorAgent, play.ExpectedDocument)
+	}, domain.FacilityChangeActorAgent, play.ExpectedDocument, o.holds(play.Basis))
 }
 
 func (o *agentOverseer) ForceFacilityDeviceState(ctx context.Context, play agent.FacilityPlay) domain.FacilityOperationResult {
@@ -593,7 +600,7 @@ func (o *agentOverseer) ForceFacilityDeviceState(ctx context.Context, play agent
 	return app.forceFacilityDeviceState(ctx, FacilityDeviceForcePayload{
 		DeviceID: play.DeviceID, StateID: play.StateID,
 		ExpectedFacilityRevision: play.ExpectedFacilityRevision, CorrelationID: play.CorrelationID,
-	}, domain.FacilityChangeActorAgent, play.ExpectedDocument)
+	}, domain.FacilityChangeActorAgent, play.ExpectedDocument, o.holds(play.Basis))
 }
 
 func (o *agentOverseer) SetFacilityConditionActive(ctx context.Context, play agent.FacilityPlay) domain.FacilityOperationResult {
@@ -604,7 +611,7 @@ func (o *agentOverseer) SetFacilityConditionActive(ctx context.Context, play age
 	return app.setFacilityConditionActive(ctx, FacilityConditionActivePayload{
 		ConditionID: play.ConditionID, Active: play.Active,
 		ExpectedFacilityRevision: play.ExpectedFacilityRevision, CorrelationID: play.CorrelationID,
-	}, domain.FacilityChangeActorAgent, play.ExpectedDocument)
+	}, domain.FacilityChangeActorAgent, play.ExpectedDocument, o.holds(play.Basis))
 }
 
 func (o *agentOverseer) ResetFacilityDevice(ctx context.Context, play agent.FacilityPlay) domain.FacilityOperationResult {
@@ -738,14 +745,21 @@ func (o *agentOverseer) MoveCharacter(
 	}, agentCoordinationResult)
 }
 
+// RenameLogicalSession refuses, under coordinationCommandMu, a rename decided
+// on a basis that moved: one applied without asking because no broadcast ran
+// must not rename a player during a broadcast the GM started meanwhile.
 func (o *agentOverseer) RenameLogicalSession(
-	ctx context.Context, sessionID domain.LogicalSessionID, fallbackName string,
+	ctx context.Context, sessionID domain.LogicalSessionID, fallbackName string, basis agent.Basis,
 ) agent.LiveResult {
 	app := o.boundApp()
 	if app == nil {
 		return agent.LiveResult{Error: agentAppUnavailable}
 	}
+	holds := o.holds(basis)
 	return agentLiveCommand(app, ctx, func() CoordinationCommandResult {
+		if !holds() {
+			return app.coordinationFailure(pathCommandStale)
+		}
 		return app.RenameLogicalSession(LogicalSessionRenamePayload{SessionID: sessionID, FallbackName: fallbackName})
 	}, agentCoordinationResult)
 }

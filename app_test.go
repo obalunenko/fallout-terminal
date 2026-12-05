@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"github.com/obalunenko/Fallout-Terminal/v2/internal/agent"
 	controlservice "github.com/obalunenko/Fallout-Terminal/v2/internal/control"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/diagnostics"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/domain"
@@ -1069,7 +1070,7 @@ func TestAppFacilityPlayHelpersPassTheirActor(t *testing.T) {
 			agent: func(app *App) domain.FacilityOperationResult {
 				return app.applyFacilityDeviceTransition(t.Context(), FacilityDeviceTransitionPayload{
 					DeviceID: "security-door", TransitionID: "open", ExpectedFacilityRevision: 7, CorrelationID: "actor-transition",
-				}, agent, anyDocument)
+				}, agent, anyDocument, nil)
 			},
 			agentRequest: controlservice.FacilityDeviceTransitionRequest{
 				DeviceID: "security-door", TransitionID: "open", ExpectedFacilityRevision: 7,
@@ -1083,7 +1084,7 @@ func TestAppFacilityPlayHelpersPassTheirActor(t *testing.T) {
 			agent: func(app *App) domain.FacilityOperationResult {
 				return app.forceFacilityDeviceState(t.Context(), FacilityDeviceForcePayload{
 					DeviceID: "security-door", StateID: "open", ExpectedFacilityRevision: 7, CorrelationID: "actor-force",
-				}, agent, anyDocument)
+				}, agent, anyDocument, nil)
 			},
 			agentRequest: controlservice.FacilityDeviceForceRequest{
 				DeviceID: "security-door", StateID: "open", ExpectedFacilityRevision: 7,
@@ -1097,7 +1098,7 @@ func TestAppFacilityPlayHelpersPassTheirActor(t *testing.T) {
 			agent: func(app *App) domain.FacilityOperationResult {
 				return app.setFacilityConditionActive(t.Context(), FacilityConditionActivePayload{
 					ConditionID: "door-offline", Active: true, ExpectedFacilityRevision: 7, CorrelationID: "actor-fault",
-				}, agent, anyDocument)
+				}, agent, anyDocument, nil)
 			},
 			agentRequest: controlservice.FacilityConditionActiveRequest{
 				ConditionID: "door-offline", Active: true, ExpectedFacilityRevision: 7,
@@ -3119,7 +3120,7 @@ func TestTerminalGroupReplacementByClaudeIsAttributedToClaude(t *testing.T) {
 	groups := domain.EnsureTerminalGroups(*before.Session).TerminalGroups
 	groups[0].Name = "Пульт Смотрителя"
 
-	replaced, err := fixture.overseer.ReplaceTerminalGroups(t.Context(), groups, before.Document, before.SessionRevision, before.CoordinationRevision())
+	replaced, err := fixture.overseer.ReplaceTerminalGroups(t.Context(), groups, before.Document, before.SessionRevision, before.CoordinationRevision(), agent.Basis{})
 
 	require.NoError(t, err)
 	require.True(t, replaced.OK, "ReplaceTerminalGroups() = %#v", replaced)
@@ -3164,7 +3165,7 @@ func TestTerminalGroupReplacementRefusalsReportTheAuthoringRevision(t *testing.T
 	before := fixture.overseer.Snapshot()
 	renamed := domain.EnsureTerminalGroups(*before.Session).TerminalGroups
 	renamed[0].Name = "Пульт Смотрителя"
-	replaced, err := fixture.overseer.ReplaceTerminalGroups(t.Context(), renamed, before.Document, before.SessionRevision, before.CoordinationRevision())
+	replaced, err := fixture.overseer.ReplaceTerminalGroups(t.Context(), renamed, before.Document, before.SessionRevision, before.CoordinationRevision(), agent.Basis{})
 	require.NoError(t, err)
 	require.True(t, replaced.OK, "ReplaceTerminalGroups() = %#v", replaced)
 	current := fixture.overseer.Snapshot()
@@ -3202,7 +3203,7 @@ func TestTerminalGroupReplacementRefusalsReportTheAuthoringRevision(t *testing.T
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			result := fixture.app.replaceTerminalGroups(t.Context(), tt.payload, domain.FacilityChangeActorOverseer, "", tt.document)
+			result := fixture.app.replaceTerminalGroups(t.Context(), tt.payload, domain.FacilityChangeActorOverseer, "", tt.document, nil)
 
 			require.False(t, result.OK, "the replacement is refused")
 			assert.NotEmpty(t, result.Error)
@@ -6892,7 +6893,7 @@ func TestAgentAuthoringSaveIsTheOverseerSaveWithAnAttributedEvent(t *testing.T) 
 	}
 
 	overseerResult := overseerApp.SaveAuthoring(payload())
-	agentResult := agentApp.saveAuthoring(t.Context(), payload(), domain.FacilityChangeActorAgent, "Медотсек")
+	agentResult := agentApp.saveAuthoring(t.Context(), payload(), domain.FacilityChangeActorAgent, "Медотсек", nil)
 
 	require.Equal(t, overseerResult, agentResult)
 	require.Equal(t, overseerCoordination.saves, agentCoordination.saves)
@@ -6917,7 +6918,7 @@ func TestRefusedAgentAuthoringSavePublishesNothing(t *testing.T) {
 
 	result := app.saveAuthoring(t.Context(), AuthoringSavePayload{
 		Session: &draft, ExpectedAuthoringRevision: 2, CorrelationID: "authoring-stale",
-	}, domain.FacilityChangeActorAgent, "Шаг")
+	}, domain.FacilityChangeActorAgent, "Шаг", nil)
 
 	require.False(t, result.OK)
 	require.Equal(t, domain.FacilityFailureStaleRevision, result.Failure)
@@ -7159,6 +7160,27 @@ func TestAppCheckSessionReportsASeededProblem(t *testing.T) {
 			require.NotEmpty(t, result.Problems[0].Message)
 		})
 	}
+}
+
+// FR-047, US7/AC2: a player configuration that does not load because of its
+// characters is reported as not loaded, and each invalid character is named.
+func TestAppCheckSessionNamesTheCharactersThatKeepThePlayerConfigFromLoading(t *testing.T) {
+	t.Parallel()
+	rawPlayers := []byte(`{"version":1,"name":"Группа 1","roster":[` +
+		`{"id":"c-spock","name":"Спок","intelligence":11,"hackerPerkAvailable":true},` +
+		`{"id":"c-ok","name":"Пайпер","intelligence":6,"hackerPerkAvailable":false},` +
+		`{"id":"c-blank","name":"  ","intelligence":5,"hackerPerkAvailable":false}]}`)
+	app, _ := openCheckedSessionWithPlayersForAppTest(t, demoSessionForAppTest(t), rawPlayers, false)
+
+	result := app.CheckSession()
+
+	require.True(t, result.OK, "CheckSession() = %#v", result)
+	require.Empty(t, cmp.Diff([]domain.SessionFinding{
+		{Kind: domain.FindingKindPlayerConfigMissing, Severity: domain.FindingSeverityProblem},
+		{Kind: domain.FindingKindCharacterField, Severity: domain.FindingSeverityProblem, CharacterID: "c-blank"},
+		{Kind: domain.FindingKindCharacterField, Severity: domain.FindingSeverityProblem, CharacterID: "c-spock"},
+	}, result.Problems, cmpopts.IgnoreFields(domain.SessionFinding{}, "Message")), "CheckSession() problems (-want +got)")
+	require.Contains(t, result.Problems[2].Message, "интеллект 11 вне диапазона 1–10")
 }
 
 // The Overseer's session and player-configuration commands hold
@@ -7565,10 +7587,19 @@ func demoSessionForAppTest(t *testing.T) domain.Session {
 // roster when loadPlayers is set.
 func openCheckedSessionForAppTest(t *testing.T, session domain.Session, loadPlayers bool) (*App, *sessionservice.Service) {
 	t.Helper()
+	rawPlayers, err := os.ReadFile("sessions/demo-players.json")
+	require.NoError(t, err)
+	return openCheckedSessionWithPlayersForAppTest(t, session, rawPlayers, loadPlayers)
+}
+
+// openCheckedSessionWithPlayersForAppTest is openCheckedSessionForAppTest
+// with rawPlayers as the linked player configuration file.
+func openCheckedSessionWithPlayersForAppTest(
+	t *testing.T, session domain.Session, rawPlayers []byte, loadPlayers bool,
+) (*App, *sessionservice.Service) {
+	t.Helper()
 	const target = "/Campaigns/demo.json"
 	rawSession, err := domain.EncodeSession(session)
-	require.NoError(t, err)
-	rawPlayers, err := os.ReadFile("sessions/demo-players.json")
 	require.NoError(t, err)
 	fileSystem := testutil.NewFakeFileSystem()
 	fileSystem.SeedFile(target, rawSession)

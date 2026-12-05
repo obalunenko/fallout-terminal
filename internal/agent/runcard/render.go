@@ -322,15 +322,27 @@ func (c card) runners(deviceID, transitionID string) []string {
 	runs := func(request domain.FacilityTransitionRequest) bool {
 		return request.DeviceID == deviceID && request.TransitionID == transitionID
 	}
+	programs := make(map[string]domain.RecoveryProgram, len(c.facility.RecoveryPrograms))
+	for _, program := range c.facility.RecoveryPrograms {
+		programs[program.ID] = program
+	}
 	var runners []string
 	for _, terminal := range c.session.Terminals {
 		walkCommands(terminal.Root, func(command domain.ContentNode) {
-			if command.StateChange == nil || command.StateChange.FacilityAction == nil || command.StateChange.FacilityAction.Transitions == nil {
+			if command.StateChange == nil || command.StateChange.FacilityAction == nil {
 				return
 			}
-			if slices.ContainsFunc(command.StateChange.FacilityAction.Transitions.Transitions, runs) {
+			action := command.StateChange.FacilityAction
+			switch {
+			case action.Transitions != nil && slices.ContainsFunc(action.Transitions.Transitions, runs):
 				runners = append(runners, "команда "+quote(command.Name)+" на "+quote(terminal.Name))
-				return
+			case action.RecoveryProgramID != nil:
+				// A command that runs a recovery program runs its
+				// transitions too (FR-043).
+				if program, ok := programs[*action.RecoveryProgramID]; ok && slices.ContainsFunc(program.Transitions, runs) {
+					runners = append(runners, "команда "+quote(command.Name)+" на "+quote(terminal.Name)+
+						" (программа "+quote(program.Name)+")")
+				}
 			}
 		})
 	}
@@ -378,7 +390,7 @@ func (c card) fault(condition domain.DiagnosticCondition) string {
 	switch {
 	case len(recoveries) > 0:
 		fields = append(fields, "восстановление: "+strings.Join(recoveries, ", "))
-	case len(capabilities) > 0 || len(paths) > 0:
+	case len(capabilities) > 0:
 		fields = append(fields, "восстановление: нет — тупик")
 	default:
 		fields = append(fields, "восстановление: нет")

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -71,11 +72,8 @@ func TestCheckSessionReportsEachSeededFindingOnce(t *testing.T) {
 			}),
 			cfg:         checkPlayers(nil),
 			cfgResolved: true,
-			want: []SessionFinding{{
-				Kind: FindingKindUnrecoverableBlock, Severity: FindingSeverityProblem,
-				TerminalID: "t1", ConditionID: "jam",
-			}},
-			wantMessages: []string{"Заклинило"},
+			// A diagnostic path only shows a node: it blocks nothing (T227).
+			want: nil,
 		},
 		{
 			name: "terminal in no group",
@@ -154,6 +152,18 @@ func TestCheckSessionReportsEachSeededFindingOnce(t *testing.T) {
 				Kind: FindingKindCharacterField, Severity: FindingSeverityProblem, CharacterID: "medic",
 			}},
 			wantMessages: []string{"Кюри"},
+		},
+		{
+			name:    "character name over the limit",
+			session: checkSession(nil),
+			cfg: checkPlayers(func(cfg *PlayerConfig) {
+				cfg.Roster[1].Name = strings.Repeat("я", MaxCharacterNameRunes+1)
+			}),
+			cfgResolved: true,
+			want: []SessionFinding{{
+				Kind: FindingKindCharacterField, Severity: FindingSeverityProblem, CharacterID: "medic",
+			}},
+			wantMessages: []string{"имя длиннее 80 символов"},
 		},
 		{
 			name:    "duplicate character ID",

@@ -152,7 +152,7 @@ func (*stubOverseer) SaveAuthoring(_ context.Context, save agent.AuthoringSave) 
 	return domain.FacilityOperationResult{CorrelationID: save.CorrelationID, Failure: domain.FacilityFailureRuntimeContextEnded}
 }
 
-func (*stubOverseer) ReplaceTerminalGroups(context.Context, []domain.TerminalGroup, uint64, uint64, uint64) (agent.TerminalGroupsReplacement, error) {
+func (*stubOverseer) ReplaceTerminalGroups(context.Context, []domain.TerminalGroup, uint64, uint64, uint64, agent.Basis) (agent.TerminalGroupsReplacement, error) {
 	return agent.TerminalGroupsReplacement{Error: "no session is open"}, nil
 }
 
@@ -204,7 +204,7 @@ func (*stubOverseer) MoveCharacter(context.Context, domain.CharacterID, domain.L
 	return agent.LiveResult{Error: "no session is open"}
 }
 
-func (*stubOverseer) RenameLogicalSession(context.Context, domain.LogicalSessionID, string) agent.LiveResult {
+func (*stubOverseer) RenameLogicalSession(context.Context, domain.LogicalSessionID, string, agent.Basis) agent.LiveResult {
 	return agent.LiveResult{Error: "no session is open"}
 }
 

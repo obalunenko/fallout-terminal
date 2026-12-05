@@ -309,3 +309,27 @@ for (const [category, sentence] of Object.entries({
     await expect(page.getByRole('button', { name: 'Включить', exact: true })).toBeVisible();
   });
 }
+
+// T231: a refused «Новый ключ» leaves the old key working, so its error stays
+// until the GM's next panel command, whatever status events arrive.
+test('a failed command keeps its error through status events until the next command', async ({ page }) => {
+  await enable(page);
+  await page.locator('#agentAccessCommandDialog').getByRole('button', { name: 'Закрыть' }).click();
+  await page.evaluate(() => __desktopFixture.failNextAgentAccess('internal'));
+  await page.getByRole('button', { name: 'Новый ключ', exact: true }).click();
+  await page.locator('#agentAccessReplaceDialog').getByRole('button', { name: 'Новый ключ', exact: true }).click();
+  const error = page.locator('#agentAccessError');
+  await expect(error).toHaveText(ERROR_SENTENCES.internal);
+
+  await page.evaluate(() => {
+    const current = __desktopFixture.agentAccessSnapshot();
+    __desktopFixture.emit('agent-access-status', {
+      ...current, state: 'connected', openConnections: 1, lastRequestUnixMs: Date.now(), revision: current.revision + 1,
+    });
+  });
+  await expect(page.locator('#agentAccessStatus')).toHaveText('Подключено: 1');
+  await expect(error).toHaveText(ERROR_SENTENCES.internal);
+
+  await page.getByRole('button', { name: 'Выключить', exact: true }).click();
+  await expect(error).toBeHidden();
+});

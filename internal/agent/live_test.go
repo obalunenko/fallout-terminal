@@ -243,19 +243,22 @@ func liveActionCases() []liveActionCase {
 		{
 			name: "stop_broadcast", args: `{"stopBroadcast":{}}`, rule: "C",
 			calls: calls(call("EndBroadcast")), headline: "Закончить трансляцию", guard: GuardBroadcast,
-			stale: broadcastStale, holds: append(slices.Clone(requestHolds), returnRoute("t-archive")), offline: offApplies, needsBroadcast: true,
+			// Without a broadcast there is nothing to end (rule C).
+			stale: broadcastStale, holds: append(slices.Clone(requestHolds), returnRoute("t-archive")), offline: unsupported, needsBroadcast: true,
 		},
 		{
 			name: "activate_terminal", args: `{"activateTerminal":{"terminalId":"t-archive","onExistingProgress":"PROGRESS_CHOICE_PRESERVE"}}`, rule: "C",
 			calls: calls(call("RequestTerminalActivation", "t-archive")), headline: "Показать игрокам терминал «Архив смотрителя»",
-			guard: GuardBroadcast, stale: terminalChangeStale, holds: requestHolds, offline: offApplies, needsBroadcast: true,
+			// Players see a terminal only during a broadcast (rule C).
+			guard: GuardBroadcast, stale: terminalChangeStale, holds: requestHolds, offline: unsupported, needsBroadcast: true,
 		},
 		{
 			// A puzzle runs on the active terminal, so clearing the screen
 			// needs a choice about it.
 			name: "clear_terminal", args: `{"clearTerminal":{"onExistingProgress":"PROGRESS_CHOICE_PRESERVE"}}`, rule: "C",
 			calls: calls(call("RequestTerminalClear")), headline: "Убрать терминал с экранов игроков",
-			guard: GuardBroadcast, stale: terminalChangeStale, holds: requestHolds, offline: offApplies, needsBroadcast: true,
+			// Players see a terminal only during a broadcast (rule C).
+			guard: GuardBroadcast, stale: terminalChangeStale, holds: requestHolds, offline: unsupported, needsBroadcast: true,
 		},
 		{
 			name: "decide_player_request", args: `{"decidePlayerRequest":{"requestId":"req-1","decision":"REQUEST_DECISION_APPROVE"}}`, rule: "C",
@@ -437,7 +440,7 @@ func TestPerformLiveActionCallsTheOverseerMethodAfterConfirm(t *testing.T) {
 			assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED, outcome.GetConfirmation())
 			assert.Contains(t, message, c.headline)
 			assert.Empty(t, cmp.Diff(c.calls(outcome.GetCorrelationId()), h.overseer.recordedLiveCalls(),
-				cmp.AllowUnexported(liveCall{})), "the Overseer's App call with its payload")
+				cmp.AllowUnexported(liveCall{}, Basis{})), "the Overseer's App call with its payload")
 			result := complete.Result.(*agentv1.LiveActionResult)
 			assert.NotNil(t, result.GetSituation(), "the result carries the situation after the call")
 			assert.NotNil(t, result.GetRevisions())
@@ -673,7 +676,7 @@ func TestPerformLiveActionDeviceAndSceneActionsStayOnTheirDocument(t *testing.T)
 				assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED, outcome.GetConfirmation())
 				assert.True(t, outcome.GetApplied())
 				assert.Empty(t, cmp.Diff(c.calls(outcome.GetCorrelationId()), h.overseer.recordedLiveCalls(),
-					cmp.AllowUnexported(liveCall{})), "the App call names the document it was decided on")
+					cmp.AllowUnexported(liveCall{}, Basis{})), "the App call names the document it was decided on")
 			})
 		})
 	}

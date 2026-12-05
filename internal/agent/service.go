@@ -388,7 +388,12 @@ type InputRequired struct {
 	Tool    string
 	// ArgumentsDigest is the hex SHA-256 of the canonical arguments.
 	ArgumentsDigest string
-	ExpiresAt       time.Time
+	// ExpiresAt is when the confirmation expires (FR-036).
+	ExpiresAt time.Time
+	// StateExpiresAt is when requestState stops being accepted: the end of
+	// the confirmation's retention, so an answer that comes after it expired
+	// gets its stored EXPIRED outcome (US4/AC3).
+	StateExpiresAt time.Time
 }
 
 // refusal is an error that refuses a tool call with an AgentError.
@@ -593,7 +598,22 @@ func (s *Service) dispatch(ctx context.Context, tool Tool, handler Handler, call
 		return Reply{}, err
 	}
 	call.Request = request
-	return handler(ctx, call)
+	for decision := 1; ; decision++ {
+		reply, err := handler(ctx, call)
+		if !errors.Is(err, errDecideAgain) {
+			return reply, err
+		}
+		// App refused a change that was to apply without asking, before
+		// it applied, because the state it was decided on moved (Basis).
+		// Decide again on the current state.
+		if decision == maxDecisions {
+			return Reply{}, errDecisionKeptMoving()
+		}
+		call.Snapshot = s.overseer.Snapshot()
+		call.Action, call.TargetIDs = "", nil
+		s.history.record(call.Snapshot)
+		s.rosters.record(call.Snapshot)
+	}
 }
 
 // errPanicked stands for a handler, a long operation run on the request, or

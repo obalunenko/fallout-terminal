@@ -67,8 +67,9 @@ type Overseer interface {
 	// group set. It returns ErrCoordinationStale when App refused only
 	// because coordinationRevision had moved on, so RetryCoordination can
 	// retry. App refuses the replacement when document, the Snapshot.Document
-	// it was decided on, is no longer the open document.
-	ReplaceTerminalGroups(ctx context.Context, groups []domain.TerminalGroup, document, sessionRevision, coordinationRevision uint64) (TerminalGroupsReplacement, error)
+	// it was decided on, is no longer the open document, or when basis no
+	// longer holds.
+	ReplaceTerminalGroups(ctx context.Context, groups []domain.TerminalGroup, document, sessionRevision, coordinationRevision uint64, basis Basis) (TerminalGroupsReplacement, error)
 
 	// The live-play methods below serve perform_live_action
 	// (contracts/agent-tools.md § Live actions). Each runs the App method of
@@ -123,8 +124,9 @@ type Overseer interface {
 	ReleaseCharacter(ctx context.Context, sessionID domain.LogicalSessionID) LiveResult
 	// MoveCharacter runs App.MoveCharacter.
 	MoveCharacter(ctx context.Context, characterID domain.CharacterID, toSessionID domain.LogicalSessionID) LiveResult
-	// RenameLogicalSession runs App.RenameLogicalSession.
-	RenameLogicalSession(ctx context.Context, sessionID domain.LogicalSessionID, fallbackName string) LiveResult
+	// RenameLogicalSession runs App.RenameLogicalSession, which App refuses
+	// when basis no longer holds.
+	RenameLogicalSession(ctx context.Context, sessionID domain.LogicalSessionID, fallbackName string, basis Basis) LiveResult
 
 	// The file methods below serve the file tools (contracts/agent-tools.md
 	// tools 14–18). A path reaches them only after the path rules of
@@ -292,6 +294,9 @@ type FacilityPlay struct {
 	// App refuses the change as stale when another document is open by the
 	// time it runs: a copy of the session has the same facility revision.
 	ExpectedDocument uint64
+	// Basis is what a change that applies without asking was decided on.
+	// App refuses the change when it no longer holds; see Basis.
+	Basis Basis
 }
 
 // SceneReset is App's SceneResetPayload with the document it was decided
@@ -317,6 +322,9 @@ type AuthoringSave struct {
 	// Label is the step's label. The Overseer's undo history shows it as
 	// "CLAUDE: " + Label.
 	Label string
+	// Basis is what a step that saves without asking was decided on. App
+	// refuses the save when it no longer holds; see Basis.
+	Basis Basis
 }
 
 // TerminalGroupsReplacement is the outcome of App.ReplaceTerminalGroups.

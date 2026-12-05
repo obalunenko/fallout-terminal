@@ -98,6 +98,7 @@ The form never asks for secrets (elicitation security rule).
 
 `requestState` is `base64url(payload ‖ HMAC-SHA256(run_secret, payload))`, where `payload` is `{"c":<confirmation_id>,"t":<tool>,"a":<sha256 of canonical arguments>,"e":<expires unix>}`.
 
+- **Expiry**: `e` is the end of the confirmation's retention, 70 minutes after it was asked, not its 10-minute expiry. A GM's answer that comes after the confirmation expired therefore reaches it and gets its stored `EXPIRED` outcome (US4/AC3).
 - **Verification**: The HMAC, the expiry, and the matching tool and arguments are all verified. Any failure returns `-32602` with the same message.
 - **Secret**: `run_secret` is 32 random bytes per run and is never logged.
 

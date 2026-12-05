@@ -1850,6 +1850,158 @@
       "kind": "complete",
       "by": "ai",
       "at": "2026-12-05T10:41:48.712Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T223",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T17:56:02.351Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T224",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T17:56:02.351Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T225",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T17:56:02.352Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T226",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T17:56:02.352Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T227",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T17:56:02.352Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T228",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T17:56:02.352Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T229",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T17:56:02.352Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T230",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T17:56:02.352Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T231",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T17:56:02.352Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T232",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T17:56:02.352Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T233",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T17:56:02.352Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T234",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T19:36:49.932Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T235",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T19:36:49.932Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T236",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T19:36:49.932Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T237",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T19:36:49.932Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T238",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T19:36:49.932Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T239",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T19:36:49.932Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T240",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T19:36:49.932Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T241",
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-05T19:56:17.476Z"
     }
   ],
   "workingBranch": "043-overseer-mcp-server",
@@ -5389,6 +5541,9 @@
     {
       "note": "A confirmed batch is not stopped by tasks/cancel once the GM confirmed: by contract the GM's answer decides it (FR-036, FR-038)",
       "step": "implement"
+    },
+    {
+      "note": "converge appended 11 open task(s) after completion"
     }
   ],
   "coverage": {
@@ -5572,7 +5727,7 @@
       "touches .github/workflows/wails-cross-platform.yml, .github/workflows/wails-portable.yml, internal/agent/authoring.go and 11 more"
     ]
   },
-  "convergeStartedAt": "2026-12-05T10:53:33.812Z",
+  "convergeStartedAt": "2026-12-05T19:56:50.340Z",
   "convergePasses": [
     {
       "startedAt": "2026-11-30T16:48:08.807Z",
@@ -5759,6 +5914,53 @@
       "startedAt": "2026-12-05T10:53:33.847Z",
       "by": "extension",
       "finishedAt": "2026-12-05T10:54:20.659Z",
+      "added": [],
+      "completed": true
+    },
+    {
+      "startedAt": "2026-12-05T16:35:07.802Z",
+      "by": "extension",
+      "finishedAt": "2026-12-05T16:46:31.703Z",
+      "added": [
+        "T223",
+        "T224",
+        "T225",
+        "T226",
+        "T227",
+        "T228",
+        "T229",
+        "T230",
+        "T231",
+        "T232",
+        "T233"
+      ]
+    },
+    {
+      "startedAt": "2026-12-05T19:18:18.557Z",
+      "by": "extension",
+      "finishedAt": "2026-12-05T19:24:56.162Z",
+      "added": [
+        "T234",
+        "T235",
+        "T236",
+        "T237",
+        "T238",
+        "T239",
+        "T240"
+      ]
+    },
+    {
+      "startedAt": "2026-12-05T19:46:30.736Z",
+      "by": "extension",
+      "finishedAt": "2026-12-05T19:53:56.634Z",
+      "added": [
+        "T241"
+      ]
+    },
+    {
+      "startedAt": "2026-12-05T19:56:50.374Z",
+      "by": "extension",
+      "finishedAt": "2026-12-05T19:57:03.581Z",
       "added": [],
       "completed": true
     }

@@ -258,15 +258,17 @@ func newAgentAccessController(cfg agentAccessConfig) (*agentAccessController, er
 	return c, nil
 }
 
-// validateAgentAddress accepts only a loopback IP literal with a port in
-// 1–65535; 0.0.0.0, [::], LAN addresses, host names, and port 0 are refused.
+// validateAgentAddress accepts only an IPv4 loopback literal with a port in
+// 1–65535, as constitution 8.5.0 (Local Agent Access, Reachability)
+// requires; 0.0.0.0, [::], [::1], LAN addresses, host names, and port 0 are
+// refused.
 func validateAgentAddress(address string) error {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return fmt.Errorf("agent access address %q: %w", address, err)
 	}
-	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
-		return fmt.Errorf("agent access address %q is not a loopback IP address", address)
+	if ip := net.ParseIP(host); ip == nil || ip.To4() == nil || !ip.IsLoopback() {
+		return fmt.Errorf("agent access address %q is not an IPv4 loopback address", address)
 	}
 	if number, err := strconv.Atoi(port); err != nil || number < 1 || number > 65535 {
 		return fmt.Errorf("agent access address %q has no fixed port", address)

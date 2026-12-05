@@ -233,6 +233,7 @@ func (s *Service) requestConfirmation(ctx context.Context, tool Tool, call *Call
 			Tool:            tool.Name,
 			ArgumentsDigest: digest,
 			ExpiresAt:       expiresAt,
+			StateExpiresAt:  p.createdAt.Add(confirmationRetention),
 		}}
 	case PathOverseerCard:
 		s.publishCards()

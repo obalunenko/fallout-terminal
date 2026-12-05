@@ -1176,7 +1176,10 @@ func TestApplyAuthoringChangesRefusesRemovingALiveTerminalBeforeAsking(t *testin
 		issues := complete.Error.GetIssues()
 		require.Len(t, issues, 2)
 		assert.Contains(t, issues[0].GetMessage(), "АКТИВНЫЙ ИЛИ СОХРАНЁННЫЙ ТЕРМИНАЛ НЕЛЬЗЯ УДАЛИТЬ")
-		assert.Equal(t, "n2_cmd_return", issues[1].GetNodeId(), "the return command that would lose its target")
+		// T229: in the Overseer's words, on the terminal being deleted.
+		assert.Equal(t, "t_demo1", issues[1].GetTerminalId())
+		assert.Contains(t, issues[1].GetMessage(), "ТЕРМИНАЛ ИСПОЛЬЗУЕТСЯ КОМАНДАМИ ПЕРЕХОДА: ")
+		assert.Contains(t, issues[1].GetMessage(), "Вернуться к локальному пульту", "names the return command that would lose its target")
 	})
 
 	// Independent check of Phase 20: App refuses only terminals with a
@@ -1643,6 +1646,10 @@ func TestApplyAuthoringChangesDroppingPartOfAnItemIsADeletion(t *testing.T) {
 					transition.ConditionEffects[0].Active = true
 				})
 			},
+			// The opening no longer clears the fault, so the fault's
+			// recovery path through it goes, as in the Overseer (T237).
+			deletes: true,
+			effect:  "Неисправность «Контроллер гермодвери не отвечает»: удалить путь восстановления — ",
 		},
 		"put_node replacing a folder's children without one": {
 			change: func(t *testing.T) *agentv1.AuthoringChange {

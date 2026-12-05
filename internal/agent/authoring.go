@@ -31,7 +31,8 @@ const rootFolderLabel = "ГЛАВНОЕ МЕНЮ"
 //
 // The step waits for the GM when it deletes anything (rule D) or, during a
 // broadcast, when it changes the active terminal's player view (rule A,
-// research R8). Otherwise it applies at once.
+// research R8). Otherwise it applies at once on a ViewBasis, so a step whose
+// view's inputs move before App saves it is decided again (FR-033).
 func ApplyAuthoringChanges(overseer Overseer) Handler {
 	return func(ctx context.Context, call *Call) (Reply, error) {
 		request := call.Request.(*agentv1.ApplyAuthoringChangesRequest)
@@ -61,10 +62,15 @@ func ApplyAuthoringChanges(overseer Overseer) Handler {
 		call.TargetIDs = step.targets
 		removed := removedTerminals(canonical, step.candidate)
 		live := liveTerminalIssues(snapshot, removed)
+		referenced := referencedRemovalIssues(canonical, step.candidate, removed)
 		rejected, err := checkAuthoringCandidate(canonical, step.candidate)
 		switch {
 		case err != nil:
 			return Reply{}, err
+		case len(referenced) > 0:
+			// The Overseer refuses these before its validation, in its own
+			// words, which replace the validator's (FR-017).
+			return Immediate(rejectedStep(append(live, referenced...), nil)), nil
 		case rejected != nil || len(live) > 0:
 			// Every problem the step has, the live terminals first (FR-017).
 			return Immediate(rejectedStep(append(live, rejected.GetValidation()...), rejected.GetFacilityIssues())), nil
@@ -74,12 +80,13 @@ func ApplyAuthoringChanges(overseer Overseer) Handler {
 		if len(removed) > 0 {
 			guard = guard.And(liveRemovalGuard(removed))
 		}
-		save := func(ctx context.Context, current Snapshot) (proto.Message, error) {
+		save := func(ctx context.Context, current Snapshot, basis Basis) (proto.Message, error) {
 			result := overseer.SaveAuthoring(ctx, AuthoringSave{
 				Session:                   step.candidate,
 				ExpectedAuthoringRevision: guard.AppRevisions(current).Authoring,
 				CorrelationID:             call.CorrelationID,
 				Label:                     label,
+				Basis:                     basis,
 			})
 			return authoringResult(call, based, result, step, canonical)
 		}
@@ -88,7 +95,9 @@ func ApplyAuthoringChanges(overseer Overseer) Handler {
 				Headline: "Применить шаг " + Quote(label),
 				Effects:  step.effects,
 				Guard:    guard,
-				Apply:    save,
+				Apply: func(ctx context.Context, current Snapshot) (proto.Message, error) {
+					return save(ctx, current, Basis{})
+				},
 				Stale: func(current Snapshot) error {
 					if live := liveTerminalIssues(current, removed); len(live) > 0 {
 						// The GM showed a terminal the step removes; the
@@ -107,8 +116,15 @@ func ApplyAuthoringChanges(overseer Overseer) Handler {
 				},
 			}), nil
 		}
-		result, err := save(ctx, snapshot)
-		if err != nil {
+		// It applies at once because the player view stays as it is. App
+		// refuses it when that view's inputs moved before it saves, and the
+		// step is decided again: it may now ask the GM.
+		basis := ViewBasis(snapshot)
+		result, err := save(ctx, snapshot, basis)
+		switch {
+		case basis.Moved():
+			return Reply{}, errDecideAgain
+		case err != nil:
 			return Reply{}, err
 		}
 		return Immediate(result), nil
@@ -469,7 +485,14 @@ func (b *stepBuilder) putDevice(change *agentv1.PutDevice) error {
 	// The current state is live: an authoring save never changes it.
 	device.CurrentStateID = existing.CurrentStateID
 	b.describeDeviceChange(*existing, device)
-	*existing = device
+	// A transition that stops clearing a fault takes the fault's recovery
+	// paths through it along, as the Overseer's fault dialog does when it
+	// edits that effect (FR-016). A path whose transition the device drops
+	// still names it, which validation refuses, as in the Overseer's device
+	// dialog.
+	b.pruneRecoveryLost(func() { *existing = device }, func(was, now recoveryStanding) bool {
+		return now.resolves && was.clears && !now.clears
+	})
 	return nil
 }
 
@@ -554,7 +577,7 @@ func (b *stepBuilder) putRecoveryProgram(change *agentv1.PutRecoveryProgram) err
 		return nil
 	}
 	b.describeProgramChange(template, program)
-	facility.RecoveryPrograms[index] = program
+	b.pruneRecovery(func() { facility.RecoveryPrograms[index] = program })
 	return nil
 }
 
@@ -570,8 +593,106 @@ func (b *stepBuilder) deleteRecoveryProgram(id string) error {
 	b.target(id)
 	b.effect("Удалить программу восстановления " + Quote(facility.RecoveryPrograms[index].Name))
 	b.step.deletes = true
-	facility.RecoveryPrograms = slices.Delete(facility.RecoveryPrograms, index, index+1)
+	b.pruneRecovery(func() { facility.RecoveryPrograms = slices.Delete(facility.RecoveryPrograms, index, index+1) })
 	return nil
+}
+
+// pruneRecovery runs edit on the candidate's facility, then drops every
+// fault recovery path that the edit stopped resolving or clearing its
+// fault, as the Overseer's recovery-program editor does
+// (pruneFacilityRecovery in overseer.js, FR-017). Each dropped path is
+// described, and dropping it deletes part of a fault (rule D).
+func (b *stepBuilder) pruneRecovery(edit func()) {
+	b.pruneRecoveryLost(edit, func(was, now recoveryStanding) bool {
+		return (was.resolves && !now.resolves) || (was.clears && !now.clears)
+	})
+}
+
+// pruneRecoveryLost is pruneRecovery for the paths lost reports, given each
+// path's standing before and after edit.
+func (b *stepBuilder) pruneRecoveryLost(edit func(), lost func(was, now recoveryStanding) bool) {
+	facility := b.step.candidate.Facility
+	before := make(map[string][]recoveryStanding, len(facility.Conditions))
+	// The paths are named before the edit, which may remove what they name.
+	phrases := make(map[string][]string, len(facility.Conditions))
+	for _, condition := range facility.Conditions {
+		before[condition.ID] = recoveryStandings(facility, condition)
+		for _, recovery := range condition.Recovery {
+			phrases[condition.ID] = append(phrases[condition.ID], b.recoveryPhrase(recovery))
+		}
+	}
+	edit()
+	for index := range facility.Conditions {
+		condition := &facility.Conditions[index]
+		was := before[condition.ID]
+		if len(was) != len(condition.Recovery) {
+			continue
+		}
+		now := recoveryStandings(facility, *condition)
+		kept := make([]domain.DiagnosticRecoveryReference, 0, len(condition.Recovery))
+		for position, recovery := range condition.Recovery {
+			if lost(was[position], now[position]) {
+				b.effect("Неисправность " + Quote(condition.Name) + ": удалить путь восстановления — " + phrases[condition.ID][position])
+				b.step.deletes = true
+				continue
+			}
+			kept = append(kept, recovery)
+		}
+		condition.Recovery = kept
+	}
+}
+
+// recoveryStanding is whether one recovery path of a fault names what
+// exists and clears the fault.
+type recoveryStanding struct{ resolves, clears bool }
+
+// recoveryStandings mirrors facilityRecoveryStanding in overseer.js for
+// every recovery path of condition.
+func recoveryStandings(facility *domain.Facility, condition domain.DiagnosticCondition) []recoveryStanding {
+	transition := func(request domain.FacilityTransitionRequest) *domain.FacilityDeviceTransition {
+		for _, device := range facility.Devices {
+			if device.ID != request.DeviceID {
+				continue
+			}
+			for index := range device.Transitions {
+				if device.Transitions[index].ID == request.TransitionID {
+					return &device.Transitions[index]
+				}
+			}
+		}
+		return nil
+	}
+	clears := func(request domain.FacilityTransitionRequest) bool {
+		found := transition(request)
+		return found != nil && slices.ContainsFunc(found.ConditionEffects, func(effect domain.FacilityConditionEffect) bool {
+			return effect.ConditionID == condition.ID && !effect.Active
+		})
+	}
+	standings := make([]recoveryStanding, len(condition.Recovery))
+	for index, recovery := range condition.Recovery {
+		switch {
+		case recovery.Transition != nil:
+			standings[index] = recoveryStanding{resolves: transition(*recovery.Transition) != nil, clears: clears(*recovery.Transition)}
+		case recovery.RecoveryProgramID == nil:
+			standings[index] = recoveryStanding{resolves: true, clears: true}
+		default:
+			program := slices.IndexFunc(facility.RecoveryPrograms, func(program domain.RecoveryProgram) bool {
+				return program.ID == *recovery.RecoveryProgramID
+			})
+			if program < 0 {
+				continue
+			}
+			requests := facility.RecoveryPrograms[program].Transitions
+			standings[index] = recoveryStanding{
+				resolves: !slices.ContainsFunc(requests, func(request domain.FacilityTransitionRequest) bool {
+					found := transition(request)
+					return found == nil || !found.Recovery
+				}),
+				clears: slices.ContainsFunc(requests, clears),
+			}
+		}
+	}
+	return standings
 }
 
 // finishCandidate merges the candidate's terminal groups and command states
@@ -718,6 +839,193 @@ func liveTerminalIssues(snapshot Snapshot, removed []string) []*agentv1.Validati
 		})
 	}
 	return issues
+}
+
+// referencedRemovalIssues refuses, before anything is asked and in the
+// Overseer's wording, what the Overseer refuses to delete while a command
+// of candidate still uses it (FR-017): a terminal that terminal-transition
+// commands lead to, and an entry block that a command changes.
+func referencedRemovalIssues(canonical, candidate domain.Session, removed []string) []*agentv1.ValidationIssue {
+	var issues []*agentv1.ValidationIssue
+	for _, id := range removed {
+		var inbound []string
+		for _, source := range candidate.Terminals {
+			visitNodes(source.Root, func(node domain.ContentNode) {
+				if node.TerminalTransition != nil && node.TerminalTransition.TargetTerminalID == id {
+					inbound = append(inbound, source.Name+": "+node.Name)
+				}
+			})
+		}
+		if len(inbound) > 0 {
+			issues = append(issues, &agentv1.ValidationIssue{
+				Code:       string(domain.FacilityFailureInvalidConfiguration),
+				Message:    "ТЕРМИНАЛ ИСПОЛЬЗУЕТСЯ КОМАНДАМИ ПЕРЕХОДА: " + strings.Join(inbound, ", "),
+				TerminalId: id,
+			})
+		}
+	}
+	for _, terminal := range candidate.Terminals {
+		if before := terminalByID(&canonical, terminal.ID); before != nil {
+			issues = append(issues, blockRemovalIssues(*before, terminal)...)
+		}
+	}
+	return append(issues, programRemovalIssues(canonical, candidate)...)
+}
+
+// programRemovalIssues refuses deleting a recovery program a command runs,
+// as the Overseer's removeFacilityProgram does, naming the commands. A
+// command the same step points elsewhere or deletes no longer counts, as the
+// Overseer allows deleting the command and then the program.
+func programRemovalIssues(canonical, candidate domain.Session) []*agentv1.ValidationIssue {
+	if canonical.Facility == nil {
+		return nil
+	}
+	kept := make(map[string]bool)
+	if candidate.Facility != nil {
+		for _, program := range candidate.Facility.RecoveryPrograms {
+			kept[program.ID] = true
+		}
+	}
+	runs := func(node domain.ContentNode) string {
+		if node.StateChange == nil || node.StateChange.FacilityAction == nil || node.StateChange.FacilityAction.RecoveryProgramID == nil {
+			return ""
+		}
+		return *node.StateChange.FacilityAction.RecoveryProgramID
+	}
+	present := make(map[string]string)
+	for _, terminal := range candidate.Terminals {
+		visitNodes(terminal.Root, func(node domain.ContentNode) { present[terminal.ID+"/"+node.ID] = runs(node) })
+	}
+	var issues []*agentv1.ValidationIssue
+	for _, program := range canonical.Facility.RecoveryPrograms {
+		if kept[program.ID] {
+			continue
+		}
+		var commands []string
+		for _, terminal := range canonical.Terminals {
+			visitNodes(terminal.Root, func(node domain.ContentNode) {
+				if runs(node) != program.ID {
+					return
+				}
+				if now, ok := present[terminal.ID+"/"+node.ID]; !ok || now != program.ID {
+					return
+				}
+				commands = append(commands, node.Name)
+			})
+		}
+		if len(commands) == 0 {
+			continue
+		}
+		issues = append(issues, &agentv1.ValidationIssue{
+			Code: string(domain.FacilityFailureInvalidConfiguration),
+			Message: "Программа " + Quote(program.Name) + " используется: " + strings.Join(commands, "; ") +
+				". Сначала измените связанные команды.",
+			EntityKind: string(domain.FacilityEntityKindRecoveryProgram), EntityId: program.ID,
+		})
+	}
+	return issues
+}
+
+// blockRemovalIssues refuses removing an entry block a command changes, as
+// the Overseer's targetingCommandsWithinNode and entryBlockDeletionError do:
+// one issue for each removed node, or for each entry that loses blocks,
+// naming the commands of the current terminal that change them by their
+// effective name. A command the same step points at another block, or
+// deletes on its own, no longer counts, as the Overseer allows deleting the
+// command first; one removed inside the deleted node still does, as the
+// Overseer looks it up before that deletion.
+func blockRemovalIssues(before, after domain.Terminal) []*agentv1.ValidationIssue {
+	present := make(map[string]bool)
+	kept := make(map[string]bool)
+	targets := make(map[string]string)
+	visitNodes(after.Root, func(node domain.ContentNode) {
+		present[node.ID] = true
+		for _, block := range node.Blocks {
+			kept[block.ID] = true
+		}
+		if node.StateChange != nil && node.StateChange.EntryContentChange != nil {
+			targets[node.ID] = node.StateChange.EntryContentChange.BlockID
+		}
+	})
+	owners := make(map[string][]domain.ContentNode)
+	visitNodes(before.Root, func(node domain.ContentNode) {
+		if node.StateChange == nil || node.StateChange.EntryContentChange == nil {
+			return
+		}
+		block := node.StateChange.EntryContentChange.BlockID
+		if target, ok := targets[node.ID]; present[node.ID] && (!ok || target != block) {
+			return
+		}
+		owners[block] = append(owners[block], node)
+	})
+	var issues []*agentv1.ValidationIssue
+	// refuse reports the commands that change the removed blocks of holders,
+	// which are removed with node when within names them.
+	refuse := func(nodeID string, holders []domain.ContentNode, within map[string]bool) {
+		var names []string
+		seen := make(map[string]bool)
+		for _, holder := range holders {
+			for _, block := range holder.Blocks {
+				if kept[block.ID] {
+					continue
+				}
+				for _, command := range owners[block.ID] {
+					if !present[command.ID] && !within[command.ID] {
+						continue
+					}
+					if !seen[command.ID] {
+						seen[command.ID] = true
+						names = append(names, effectiveNodeName(before, command))
+					}
+				}
+			}
+		}
+		if len(names) == 0 {
+			return
+		}
+		issues = append(issues, &agentv1.ValidationIssue{
+			Code: string(domain.FacilityFailureInvalidConfiguration),
+			Message: "НЕЛЬЗЯ УДАЛИТЬ: БЛОК ИЗМЕНЯЕТСЯ КОМАНДОЙ: " + strings.Join(names, ", ") +
+				". СНАЧАЛА СБРОСЬТЕ, ПЕРЕНАЗНАЧЬТЕ ИЛИ УДАЛИТЕ КОМАНДУ.",
+			TerminalId: before.ID, NodeId: nodeID,
+		})
+	}
+	var walk func(node domain.ContentNode)
+	walk = func(node domain.ContentNode) {
+		if !present[node.ID] {
+			var removed []domain.ContentNode
+			within := make(map[string]bool)
+			visitNodes(node, func(inner domain.ContentNode) {
+				removed = append(removed, inner)
+				within[inner.ID] = true
+			})
+			refuse(node.ID, removed, within)
+			return
+		}
+		refuse(node.ID, []domain.ContentNode{node}, nil)
+		for _, child := range node.Children {
+			walk(child)
+		}
+	}
+	walk(before.Root)
+	return issues
+}
+
+// effectiveNodeName mirrors effectiveNodeName in overseer.js: an executed
+// command goes by its completed name.
+func effectiveNodeName(terminal domain.Terminal, node domain.ContentNode) string {
+	if state, ok := terminal.CommandStates[node.ID]; ok && state.CompletedName != "" {
+		return state.CompletedName
+	}
+	return node.Name
+}
+
+// visitNodes calls visit for node and every node below it.
+func visitNodes(node domain.ContentNode, visit func(domain.ContentNode)) {
+	visit(node)
+	for _, child := range node.Children {
+		visitNodes(child, visit)
+	}
 }
 
 // liveRemovalGuard holds while no terminal of removed is one the broadcast
@@ -957,10 +1265,13 @@ func ReplaceTerminalGroups(overseer Overseer) Handler {
 		}
 		guard := GroupsGuard(snapshot.Document, based)
 		stale := func(current Snapshot) error { return staleGroups(call, based, current) }
+		// basis is what a replacement applied without asking rests on (rule
+		// B): no broadcast. A confirmed one rests on its guard alone.
+		var basis Basis
 		replace := func(ctx context.Context, current Snapshot) (proto.Message, error) {
 			revisions := guard.AppRevisions(current)
 			replacement, err := RetryCoordination(guard, overseer.Snapshot, func(coordinationRevision uint64) (TerminalGroupsReplacement, error) {
-				return overseer.ReplaceTerminalGroups(ctx, groups, revisions.Document, revisions.Session, coordinationRevision)
+				return overseer.ReplaceTerminalGroups(ctx, groups, revisions.Document, revisions.Session, coordinationRevision, basis)
 			})
 			if err != nil {
 				if latest := overseer.Snapshot(); !guard.Holds(latest) {
@@ -1001,8 +1312,13 @@ func ReplaceTerminalGroups(overseer Overseer) Handler {
 				},
 			}), nil
 		}
+		basis = NoBroadcastBasis(snapshot)
 		result, err := replace(ctx, snapshot)
-		if err != nil {
+		switch {
+		case basis.Moved():
+			// A broadcast started before App applied it: nothing applied.
+			return Reply{}, errDecideAgain
+		case err != nil:
 			return Reply{}, err
 		}
 		return Immediate(result), nil

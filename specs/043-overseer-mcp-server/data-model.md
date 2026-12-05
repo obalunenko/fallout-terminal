@@ -231,7 +231,7 @@ Audit events map to `PlayerActionKind` as follows:
 | Kind | Severity | Definition |
 |---|---|---|
 | VALIDATION | problem | Each issue the existing session and facility validation reports for the canonical session. |
-| UNRECOVERABLE_BLOCK | problem | A diagnostic condition with a `CapabilityBlockEffect` or a `DiagnosticPathEffect` and no `DiagnosticRecoveryReference` that resolves: one that names an existing recovery transition or recovery program, or the Overseer's private action (`privateOverseerAction: true`), which the Overseer always offers. |
+| UNRECOVERABLE_BLOCK | problem | A diagnostic condition with a `CapabilityBlockEffect` (a `DiagnosticPathEffect` only shows a node and blocks nothing) and no `DiagnosticRecoveryReference` that resolves: one that names an existing recovery transition or recovery program, or the Overseer's private action (`privateOverseerAction: true`), which the Overseer always offers. |
 | GROUP_MEMBERSHIP | problem | A terminal in no group or in more than one group. |
 | PLAYER_CONFIG_MISSING | problem | `playerConfig` is empty or did not resolve when it was loaded. |
 | CHARACTER_FIELD | problem | A roster entry with an empty name, intelligence outside `1..10`, or a duplicate ID. |

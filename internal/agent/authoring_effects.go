@@ -184,27 +184,47 @@ func (b *stepBuilder) describeBlocks(item string, before, after []domain.EntryCo
 }
 
 // describeVariants describes the state-dependent texts of a name or a block,
-// matched by the state they show under. Dropping one deletes it (rule D).
+// matched by the state they show under. A variant that leaves one state of
+// a device while a new one appears on another state of that device was
+// moved, as the Overseer edits a «ПРАВИЛО» in place: it changes and deletes
+// nothing. Dropping any other variant deletes it (rule D).
 func (b *stepBuilder) describeVariants(label string, before, after []domain.FacilityTextVariant) {
 	when := func(variants []domain.FacilityTextVariant, equality domain.FacilityStateEquality) int {
 		return slices.IndexFunc(variants, func(variant domain.FacilityTextVariant) bool {
 			return variant.When.DeviceID == equality.DeviceID && variant.When.StateID == equality.StateID
 		})
 	}
-	for _, variant := range after {
-		subject := label + " при " + b.stateEquality(variant.When)
-		switch previous := when(before, variant.When); {
-		case previous < 0:
-			b.effect(EffectLine(subject, "нет", textExcerpt(variant.Text)))
-		case before[previous].Text != variant.Text:
-			b.effect(textEffectLine(subject, before[previous].Text, variant.Text))
-		}
-	}
+	var dropped []domain.FacilityTextVariant
 	for _, variant := range before {
 		if when(after, variant.When) < 0 {
-			b.effect(EffectLine(label+" при "+b.stateEquality(variant.When), textExcerpt(variant.Text), "нет"))
-			b.step.deletes = true
+			dropped = append(dropped, variant)
 		}
+	}
+	for _, variant := range after {
+		subject := label + " при " + b.stateEquality(variant.When)
+		if previous := when(before, variant.When); previous >= 0 {
+			if before[previous].Text != variant.Text {
+				b.effect(textEffectLine(subject, before[previous].Text, variant.Text))
+			}
+			continue
+		}
+		moved := slices.IndexFunc(dropped, func(old domain.FacilityTextVariant) bool {
+			return old.When.DeviceID == variant.When.DeviceID
+		})
+		if moved < 0 {
+			b.effect(EffectLine(subject, "нет", textExcerpt(variant.Text)))
+			continue
+		}
+		old := dropped[moved]
+		dropped = slices.Delete(dropped, moved, moved+1)
+		b.effect(EffectLine(label+" "+textExcerpt(old.Text)+": показывается при", b.stateEquality(old.When), b.stateEquality(variant.When)))
+		if old.Text != variant.Text {
+			b.effect(textEffectLine(subject, old.Text, variant.Text))
+		}
+	}
+	for _, variant := range dropped {
+		b.effect(EffectLine(label+" при "+b.stateEquality(variant.When), textExcerpt(variant.Text), "нет"))
+		b.step.deletes = true
 	}
 }
 

@@ -231,7 +231,7 @@ func (agentTestOverseer) SaveAuthoring(_ context.Context, save agent.AuthoringSa
 	return domain.FacilityOperationResult{CorrelationID: save.CorrelationID, Failure: domain.FacilityFailureRuntimeContextEnded}
 }
 
-func (agentTestOverseer) ReplaceTerminalGroups(context.Context, []domain.TerminalGroup, uint64, uint64, uint64) (agent.TerminalGroupsReplacement, error) {
+func (agentTestOverseer) ReplaceTerminalGroups(context.Context, []domain.TerminalGroup, uint64, uint64, uint64, agent.Basis) (agent.TerminalGroupsReplacement, error) {
 	return agent.TerminalGroupsReplacement{Error: "coordination service is unavailable"}, nil
 }
 
@@ -283,7 +283,7 @@ func (agentTestOverseer) MoveCharacter(context.Context, domain.CharacterID, doma
 	return agent.LiveResult{Error: "coordination service is unavailable"}
 }
 
-func (agentTestOverseer) RenameLogicalSession(context.Context, domain.LogicalSessionID, string) agent.LiveResult {
+func (agentTestOverseer) RenameLogicalSession(context.Context, domain.LogicalSessionID, string, agent.Basis) agent.LiveResult {
 	return agent.LiveResult{Error: "coordination service is unavailable"}
 }
 
@@ -2100,7 +2100,7 @@ func TestAgentAccessDisableEndsTheOverseerCards(t *testing.T) {
 func TestAgentAccessAcceptsOnlyAFixedLoopbackAddress(t *testing.T) {
 	t.Parallel()
 
-	for _, address := range []string{"127.0.0.1:3691", "127.0.0.2:4000", "[::1]:3691"} {
+	for _, address := range []string{"127.0.0.1:3691", "127.0.0.2:4000"} {
 		_, err := newAgentAccessController(agentAccessConfig{
 			Address: address, Settings: &memoryAgentAccessSettings{}, Keys: &fakeAgentKeyStore{},
 			Service: agent.NewService(agent.Options{Overseer: agentTestOverseer{}}), Verifier: &mcp.AccessVerifier{},
@@ -2109,7 +2109,7 @@ func TestAgentAccessAcceptsOnlyAFixedLoopbackAddress(t *testing.T) {
 		require.ErrorContains(t, err, "unused", "%s is a valid loopback address", address)
 	}
 	for _, address := range []string{
-		"0.0.0.0:3691", "[::]:3691", "192.168.1.10:3691", "localhost:3691", "127.0.0.1:0", "127.0.0.1", "", "127.0.0.1:99999",
+		"0.0.0.0:3691", "[::]:3691", "[::1]:3691", "192.168.1.10:3691", "localhost:3691", "127.0.0.1:0", "127.0.0.1", "", "127.0.0.1:99999",
 	} {
 		_, err := newAgentAccessController(agentAccessConfig{
 			Address: address, Settings: &memoryAgentAccessSettings{}, Keys: &fakeAgentKeyStore{},

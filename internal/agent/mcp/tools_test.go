@@ -379,6 +379,25 @@ func TestCallToolMRTRDecline(t *testing.T) {
 	}
 }
 
+// T232, US4/AC3: a dialog-only client whose GM answers after the
+// confirmation expired is told it expired, not that its state is invalid.
+func TestCallToolMRTRLateAnswerGetsTheExpiredOutcome(t *testing.T) {
+	h := newHarness(t)
+	var applies atomic.Int32
+	h.register(t, "apply_authoring_changes", confirmingAuthoring(&applies))
+	state := requestConfirmation(t, h)["requestState"].(string)
+	h.clock.Advance(11 * time.Minute)
+
+	late := retry(t, h, "apply_authoring_changes", authoringArguments, state, confirmAnswer("confirm")).result(t)
+
+	if structured, _ := toolResult(t, late); dig(t, structured, "outcome", "confirmation") != "CONFIRMATION_OUTCOME_EXPIRED" {
+		t.Fatalf("late answer: %v, want an EXPIRED outcome", structured)
+	}
+	if applies.Load() != 0 {
+		t.Errorf("applies = %d, want 0", applies.Load())
+	}
+}
+
 func TestCallToolMRTRRefusesInvalidState(t *testing.T) {
 	h := newHarness(t)
 	var applies atomic.Int32
@@ -402,8 +421,9 @@ func TestCallToolMRTRRefusesInvalidState(t *testing.T) {
 		{name: "other tool", tool: "get_status", args: `{}`, state: state},
 		{name: "other arguments", tool: "apply_authoring_changes", args: otherArguments, state: state},
 		{name: "undecodable arguments", tool: "apply_authoring_changes", args: `{"bogus":true}`, state: state},
-		// Last, because it moves the clock past the expiry.
-		{name: "expired", tool: "apply_authoring_changes", args: authoringArguments, state: state, advance: 10 * time.Minute},
+		// Last, because it moves the clock past the confirmation's
+		// retention, which requestState lasts for (T232).
+		{name: "expired", tool: "apply_authoring_changes", args: authoringArguments, state: state, advance: 70 * time.Minute},
 	}
 	var messages []string
 	for _, tt := range tests {
@@ -463,8 +483,9 @@ func TestCallToolMRTRRefusedRetriesAreLogged(t *testing.T) {
 		{name: "other arguments", args: strings.Replace(authoringArguments, "Открыть шлюз", "Закрыть шлюз", 1), state: state, failure: "request_state_mismatched"},
 		{name: "unknown confirmation", args: authoringArguments, state: unknown, failure: "unknown_confirmation"},
 		{name: "no answer", args: authoringArguments, state: state, failure: "invalid_answer", responses: map[string]any{}},
-		// Last, because it moves the clock past the expiry.
-		{name: "expired", args: authoringArguments, state: state, failure: "request_state_expired", advance: 10 * time.Minute},
+		// Last, because it moves the clock past the confirmation's
+		// retention, which requestState lasts for (T232).
+		{name: "expired", args: authoringArguments, state: state, failure: "request_state_expired", advance: 70 * time.Minute},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
