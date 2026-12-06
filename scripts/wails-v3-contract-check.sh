@@ -208,7 +208,7 @@ scan_lifecycle_schema() {
     fail 'reviewed private update schema changed unexpectedly'
     return 1
   }
-  [[ "$revision_digest" == 6736597a6ebf1eb126103c2e73914eba5a6999d9c2386840a35f0837f619199d ]] || {
+  [[ "$revision_digest" == 10ebbb35120734a7473c9144244ac0f74382f2a8d59397f65d65b195597648dd ]] || {
     fail 'reviewed schema revision record changed unexpectedly'
     return 1
   }

@@ -227,7 +227,7 @@ func newAgentAccessController(cfg agentAccessConfig) (*agentAccessController, er
 	}
 	c := &agentAccessController{
 		address:  cfg.Address,
-		endpoint: "http://" + cfg.Address + mcp.EndpointPath,
+		endpoint: "http://" + cfg.Address + mcp.EndpointPath, // NOSONAR: loopback only (validateAgentAddress).
 		settings: cfg.Settings,
 		keys:     cfg.Keys,
 		service:  cfg.Service,

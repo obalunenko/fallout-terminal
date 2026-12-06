@@ -138,7 +138,7 @@ func run() error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	fmt.Printf("http://%s%s\n", address, mcp.EndpointPath)
+	fmt.Printf("http://%s%s\n", address, mcp.EndpointPath) // NOSONAR: loopback test fixture.
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 

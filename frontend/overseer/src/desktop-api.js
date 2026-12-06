@@ -1211,7 +1211,7 @@ function normalizeAgentConfirmationCard(card) {
     return null;
   }
   const description = card.description && typeof card.description === 'object' ? card.description : {};
-  const expiresAtMs = typeof description.expiresAt === 'string' ? Date.parse(description.expiresAt) : NaN;
+  const expiresAtMs = typeof description.expiresAt === 'string' ? Date.parse(description.expiresAt) : Number.NaN;
   if (!Number.isSafeInteger(expiresAtMs)) return null;
   return Object.freeze({
     confirmationId: card.confirmationId,

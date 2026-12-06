@@ -2342,7 +2342,7 @@ function stableKey(value) {
     if (Array.isArray(item)) return item.map(normalize);
     if (!item || typeof item !== 'object') return item;
     const result = {};
-    for (const key of Object.keys(item).sort()) {
+    for (const key of Object.keys(item).sort((a, b) => a.localeCompare(b))) {
       const normalized = normalize(item[key]);
       const empty = normalized === undefined || normalized === null || normalized === ''
         || (Array.isArray(normalized) && !normalized.length)
