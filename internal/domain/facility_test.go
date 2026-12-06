@@ -1157,6 +1157,23 @@ func TestCloneFacilityChangesDetachesEveryVariant(t *testing.T) {
 	assert.Nil(t, CloneFacilityChanges(nil))
 }
 
+func TestCloneFacilityChangesKeepsTheActor(t *testing.T) {
+	t.Parallel()
+
+	original := []FacilityChange{
+		{Sequence: 1, DeviceID: "door", Actor: FacilityChangeActorAgent, Transition: &FacilityChangeTransition{TransitionID: "open", FromStateID: "sealed", ToStateID: "open"}},
+		{Sequence: 2, DeviceID: "door", Actor: FacilityChangeActorOverseer, Fault: &FacilityChangeFault{ConditionID: "jam", Active: true}},
+		{Sequence: 3, DeviceID: "door", PlayerCommand: &FacilityChangePlayerCommand{TerminalID: "t1", CommandID: "c1", TransitionID: "open", FromStateID: "sealed", ToStateID: "open"}},
+	}
+
+	clone := CloneFacilityChanges(original)
+
+	require.Equal(t, original, clone)
+	assert.Equal(t, []FacilityChangeActor{FacilityChangeActorAgent, FacilityChangeActorOverseer, ""},
+		[]FacilityChangeActor{clone[0].Actor, clone[1].Actor, clone[2].Actor},
+		"a clone keeps who made each change, and a player entry names no actor")
+}
+
 func TestFacilityChangeJSONUsesContractVariantKeys(t *testing.T) {
 	t.Parallel()
 
@@ -1189,6 +1206,16 @@ func TestFacilityChangeJSONUsesContractVariantKeys(t *testing.T) {
 			name:   "player refusal",
 			change: FacilityChange{Sequence: 14, DeviceID: "door", PlayerRefusal: &FacilityChangePlayerRefusal{TerminalID: "t1", CommandID: "c1", Reason: FacilityChangeRefusalTransitionUnavailable}},
 			want:   `{"sequence":14,"deviceId":"door","occurredAtUnixMs":0,"playerRefusal":{"terminalId":"t1","commandId":"c1","reason":"transition-unavailable"}}`,
+		},
+		{
+			name:   "overseer forced change",
+			change: FacilityChange{Sequence: 15, DeviceID: "door", Actor: FacilityChangeActorOverseer, Forced: &FacilityChangeForced{FromStateID: "open", ToStateID: "sealed"}},
+			want:   `{"sequence":15,"deviceId":"door","occurredAtUnixMs":0,"actor":"overseer","forced":{"fromStateId":"open","toStateId":"sealed"}}`,
+		},
+		{
+			name:   "agent transition",
+			change: FacilityChange{Sequence: 16, DeviceID: "door", Actor: FacilityChangeActorAgent, Transition: &FacilityChangeTransition{TransitionID: "open", FromStateID: "sealed", ToStateID: "open"}},
+			want:   `{"sequence":16,"deviceId":"door","occurredAtUnixMs":0,"actor":"agent","transition":{"transitionId":"open","fromStateId":"sealed","toStateId":"open"}}`,
 		},
 	}
 	for _, tt := range tests {

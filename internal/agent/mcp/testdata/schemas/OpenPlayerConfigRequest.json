@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "description": "Аргументы open_player_config.",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "Абсолютный путь к существующему player-config .json."
+    },
+    "basedOnAuthoringRevision": {
+      "type": "string",
+      "description": "Ревизия авторского содержимого открытой сессии, на которую опирается вызов.",
+      "pattern": "^[0-9]+$"
+    }
+  },
+  "additionalProperties": false
+}

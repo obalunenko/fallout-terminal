@@ -1373,7 +1373,7 @@ func TestFacilityPlayChangeCommitsReprojectsAuditsAndFeedsOneChange(t *testing.T
 					ConditionID: "door-alarm", PreviousActive: false, ResultingActive: true,
 				}},
 			},
-			wantFeed: []domain.FacilityChange{{DeviceID: "door", Transition: &domain.FacilityChangeTransition{
+			wantFeed: []domain.FacilityChange{{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Transition: &domain.FacilityChangeTransition{
 				TransitionID: "open", FromStateID: "sealed", ToStateID: "open",
 			}}},
 		},
@@ -1390,7 +1390,7 @@ func TestFacilityPlayChangeCommitsReprojectsAuditsAndFeedsOneChange(t *testing.T
 					DeviceID: "door", PreviousStateID: "sealed", ResultingStateID: "jammed",
 				}},
 			},
-			wantFeed: []domain.FacilityChange{{DeviceID: "door", Forced: &domain.FacilityChangeForced{
+			wantFeed: []domain.FacilityChange{{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Forced: &domain.FacilityChangeForced{
 				FromStateID: "sealed", ToStateID: "jammed",
 			}}},
 		},
@@ -1407,7 +1407,7 @@ func TestFacilityPlayChangeCommitsReprojectsAuditsAndFeedsOneChange(t *testing.T
 					ConditionID: "door-alarm", PreviousActive: false, ResultingActive: true,
 				}},
 			},
-			wantFeed: []domain.FacilityChange{{DeviceID: "door", Fault: &domain.FacilityChangeFault{
+			wantFeed: []domain.FacilityChange{{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Fault: &domain.FacilityChangeFault{
 				ConditionID: "door-alarm", Active: true,
 			}}},
 		},
@@ -1427,7 +1427,7 @@ func TestFacilityPlayChangeCommitsReprojectsAuditsAndFeedsOneChange(t *testing.T
 					ConditionID: "door-alarm", PreviousActive: true, ResultingActive: false,
 				}},
 			},
-			wantFeed: []domain.FacilityChange{{DeviceID: "door", Fault: &domain.FacilityChangeFault{
+			wantFeed: []domain.FacilityChange{{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Fault: &domain.FacilityChangeFault{
 				ConditionID: "door-alarm", Active: false,
 			}}},
 		},
@@ -1444,7 +1444,7 @@ func TestFacilityPlayChangeCommitsReprojectsAuditsAndFeedsOneChange(t *testing.T
 					ConditionID: "vent-clog", PreviousActive: false, ResultingActive: true,
 				}},
 			},
-			wantFeed: []domain.FacilityChange{{DeviceID: "vent", Fault: &domain.FacilityChangeFault{
+			wantFeed: []domain.FacilityChange{{DeviceID: "vent", Actor: domain.FacilityChangeActorOverseer, Fault: &domain.FacilityChangeFault{
 				ConditionID: "vent-clog", Active: true,
 			}}},
 		},
@@ -1483,7 +1483,7 @@ func TestFacilityPlayChangeCommitsReprojectsAuditsAndFeedsOneChange(t *testing.T
 					ConditionID: "door-alarm", PreviousActive: true, ResultingActive: false,
 				}},
 			},
-			wantFeed: []domain.FacilityChange{{DeviceID: "door", Reset: &domain.FacilityChangeReset{
+			wantFeed: []domain.FacilityChange{{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Reset: &domain.FacilityChangeReset{
 				FromStateID: "open", ToStateID: "sealed", ConditionIDs: []string{"door-alarm"},
 			}}},
 		},
@@ -1503,7 +1503,7 @@ func TestFacilityPlayChangeCommitsReprojectsAuditsAndFeedsOneChange(t *testing.T
 					ConditionID: "door-alarm", PreviousActive: true, ResultingActive: false,
 				}},
 			},
-			wantFeed: []domain.FacilityChange{{DeviceID: "door", Reset: &domain.FacilityChangeReset{
+			wantFeed: []domain.FacilityChange{{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Reset: &domain.FacilityChangeReset{
 				FromStateID: "sealed", ToStateID: "sealed", ConditionIDs: []string{"door-alarm"},
 			}}},
 		},
@@ -1562,6 +1562,104 @@ func TestFacilityPlayChangeCommitsReprojectsAuditsAndFeedsOneChange(t *testing.T
 			require.Empty(t, cmp.Diff(state.FacilityChanges, facilityPlayMasterFeed(t, effects), cmpopts.EquateEmpty()),
 				"the published master snapshot must carry the feed")
 		})
+	}
+}
+
+// TestFacilityPlayChangeRecordsItsActor covers FR-058: a play change records
+// the actor of its request in the feed, and a request without one reads as
+// the Overseer.
+func TestFacilityPlayChangeRecordsItsActor(t *testing.T) {
+	t.Parallel()
+
+	type run func(context.Context, *Service, domain.FacilityChangeActor) (*domain.MasterCoordinationState, *domain.FacilityOperationResult, error)
+	tests := []struct {
+		name       string
+		prepare    func(*testing.T, *domain.Facility)
+		mutate     func(*testing.T, *domain.Facility)
+		devices    []string
+		conditions []string
+		run        run
+	}{
+		{
+			name: "card transition",
+			mutate: func(t *testing.T, facility *domain.Facility) {
+				facilityPlayDevice(t, facility, "door").CurrentStateID = "open"
+				facilityPlayCondition(t, facility, "door-alarm").CurrentActive = true
+			},
+			devices: []string{"door"}, conditions: []string{"door-alarm"},
+			run: func(ctx context.Context, service *Service, actor domain.FacilityChangeActor) (*domain.MasterCoordinationState, *domain.FacilityOperationResult, error) {
+				return service.ApplyFacilityDeviceTransition(ctx, FacilityDeviceTransitionRequest{
+					DeviceID: "door", TransitionID: "open", ExpectedFacilityRevision: facilityPlayRevision,
+					CorrelationID: "actor-transition", Actor: actor,
+				})
+			},
+		},
+		{
+			name: "forced change",
+			mutate: func(t *testing.T, facility *domain.Facility) {
+				facilityPlayDevice(t, facility, "door").CurrentStateID = "jammed"
+			},
+			devices: []string{"door"},
+			run: func(ctx context.Context, service *Service, actor domain.FacilityChangeActor) (*domain.MasterCoordinationState, *domain.FacilityOperationResult, error) {
+				return service.ForceFacilityDeviceState(ctx, FacilityDeviceForceRequest{
+					DeviceID: "door", StateID: "jammed", ExpectedFacilityRevision: facilityPlayRevision,
+					CorrelationID: "actor-force", Actor: actor,
+				})
+			},
+		},
+		{
+			name: "fault switch",
+			mutate: func(t *testing.T, facility *domain.Facility) {
+				facilityPlayCondition(t, facility, "door-alarm").CurrentActive = true
+			},
+			conditions: []string{"door-alarm"},
+			run: func(ctx context.Context, service *Service, actor domain.FacilityChangeActor) (*domain.MasterCoordinationState, *domain.FacilityOperationResult, error) {
+				return service.SetFacilityConditionActive(ctx, FacilityConditionActiveRequest{
+					ConditionID: "door-alarm", Active: true, ExpectedFacilityRevision: facilityPlayRevision,
+					CorrelationID: "actor-fault", Actor: actor,
+				})
+			},
+		},
+		{
+			name: "device reset",
+			prepare: func(t *testing.T, facility *domain.Facility) {
+				facilityPlayCondition(t, facility, "door-alarm").CurrentActive = true
+			},
+			mutate: func(t *testing.T, facility *domain.Facility) {
+				facilityPlayCondition(t, facility, "door-alarm").CurrentActive = false
+			},
+			conditions: []string{"door-alarm"},
+			run: func(ctx context.Context, service *Service, actor domain.FacilityChangeActor) (*domain.MasterCoordinationState, *domain.FacilityOperationResult, error) {
+				return service.ResetFacilityDevice(ctx, FacilityDeviceResetRequest{
+					DeviceID: "door", ExpectedFacilityRevision: facilityPlayRevision,
+					CorrelationID: "actor-reset", Actor: actor,
+				})
+			},
+		},
+	}
+	actors := []struct {
+		request domain.FacilityChangeActor
+		want    domain.FacilityChangeActor
+	}{
+		{request: "", want: domain.FacilityChangeActorOverseer},
+		{request: domain.FacilityChangeActorOverseer, want: domain.FacilityChangeActorOverseer},
+		{request: domain.FacilityChangeActorAgent, want: domain.FacilityChangeActorAgent},
+	}
+	for _, test := range tests {
+		for _, actor := range actors {
+			t.Run(test.name+"/"+string(actor.want)+"/"+string(actor.request), func(t *testing.T) {
+				t.Parallel()
+				fixture := newFacilityPlayFixture(t, test.prepare)
+				fixture.play.setResult(facilityPlayDurable(t, fixture, test.mutate, test.devices, test.conditions))
+
+				state, result, err := test.run(t.Context(), fixture.service, actor.request)
+
+				require.NoError(t, err)
+				require.True(t, result.Changed)
+				require.Len(t, state.FacilityChanges, 1)
+				require.Equal(t, actor.want, state.FacilityChanges[0].Actor)
+			})
+		}
 	}
 }
 
@@ -1652,7 +1750,7 @@ func TestFacilityPlayChangeWithdrawsThePendingRequest(t *testing.T) {
 				facilityPlayCondition(t, facility, "door-alarm").CurrentActive = true
 			},
 			devices: []string{"door"}, conditions: []string{"door-alarm"},
-			wantOwn: []domain.FacilityChange{{DeviceID: "door", Transition: &domain.FacilityChangeTransition{
+			wantOwn: []domain.FacilityChange{{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Transition: &domain.FacilityChangeTransition{
 				TransitionID: "open", FromStateID: "sealed", ToStateID: "open",
 			}}},
 		},
@@ -1663,7 +1761,7 @@ func TestFacilityPlayChangeWithdrawsThePendingRequest(t *testing.T) {
 				facilityPlayDevice(t, facility, "door").CurrentStateID = "jammed"
 			},
 			devices: []string{"door"},
-			wantOwn: []domain.FacilityChange{{DeviceID: "door", Forced: &domain.FacilityChangeForced{
+			wantOwn: []domain.FacilityChange{{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Forced: &domain.FacilityChangeForced{
 				FromStateID: "sealed", ToStateID: "jammed",
 			}}},
 		},
@@ -1674,7 +1772,7 @@ func TestFacilityPlayChangeWithdrawsThePendingRequest(t *testing.T) {
 				facilityPlayCondition(t, facility, "door-alarm").CurrentActive = true
 			},
 			conditions: []string{"door-alarm"},
-			wantOwn: []domain.FacilityChange{{DeviceID: "door", Fault: &domain.FacilityChangeFault{
+			wantOwn: []domain.FacilityChange{{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Fault: &domain.FacilityChangeFault{
 				ConditionID: "door-alarm", Active: true,
 			}}},
 		},
@@ -1696,7 +1794,7 @@ func TestFacilityPlayChangeWithdrawsThePendingRequest(t *testing.T) {
 				facilityPlayCondition(t, facility, "door-alarm").CurrentActive = false
 			},
 			conditions: []string{"door-alarm"},
-			wantOwn: []domain.FacilityChange{{DeviceID: "door", Reset: &domain.FacilityChangeReset{
+			wantOwn: []domain.FacilityChange{{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Reset: &domain.FacilityChangeReset{
 				FromStateID: "sealed", ToStateID: "sealed", ConditionIDs: []string{"door-alarm"},
 			}}},
 		},
@@ -1784,7 +1882,7 @@ func TestFacilityPlayWithdrawalFeedsEachTargetedDeviceInIDOrder(t *testing.T) {
 	require.Empty(t, cmp.Diff([]domain.FacilityChange{
 		facilityPlayWithdrawn("vent", fixture.terminalID, fixture.commandID),
 		facilityPlayWithdrawn("door", fixture.terminalID, fixture.commandID),
-		{DeviceID: "door", Forced: &domain.FacilityChangeForced{FromStateID: "sealed", ToStateID: "jammed"}},
+		{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Forced: &domain.FacilityChangeForced{FromStateID: "sealed", ToStateID: "jammed"}},
 	}, facilityPlayFeed(state.FacilityChanges), cmpopts.EquateEmpty()),
 		"withdrawal entries follow the play change's entry, in device ID order")
 	requireFacilityPlayFeedOrder(t, state.FacilityChanges)
@@ -2328,11 +2426,11 @@ func TestFacilityPlayChangesReachTheFeedAndTheLogWithoutSecrets(t *testing.T) {
 	}
 	feed := fixture.service.Snapshot().FacilityChanges
 	require.Empty(t, cmp.Diff([]domain.FacilityChange{
-		{DeviceID: "door", Reset: &domain.FacilityChangeReset{FromStateID: "jammed", ToStateID: "sealed"}},
-		{DeviceID: "door", Forced: &domain.FacilityChangeForced{FromStateID: "open", ToStateID: "jammed"}},
-		{DeviceID: "door", Fault: &domain.FacilityChangeFault{ConditionID: "door-alarm", Active: false}},
+		{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Reset: &domain.FacilityChangeReset{FromStateID: "jammed", ToStateID: "sealed"}},
+		{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Forced: &domain.FacilityChangeForced{FromStateID: "open", ToStateID: "jammed"}},
+		{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Fault: &domain.FacilityChangeFault{ConditionID: "door-alarm", Active: false}},
 		facilityPlayWithdrawn("door", fixture.terminalID, fixture.commandID),
-		{DeviceID: "door", Transition: &domain.FacilityChangeTransition{
+		{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Transition: &domain.FacilityChangeTransition{
 			TransitionID: "open", FromStateID: "sealed", ToStateID: "open",
 		}},
 	}, facilityPlayFeed(feed), cmpopts.EquateEmpty()), "every changed play change on a device is in its feed")

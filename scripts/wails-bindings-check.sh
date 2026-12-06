@@ -28,14 +28,14 @@ actual="$temporary/actual-methods"
 expected="$temporary/expected-methods"
 sed -n 's/^export function \([A-Za-z0-9_]*\)(.*/\1/p' "$service" | LC_ALL=C sort >"$actual"
 printf '%s\n' \
-    AddCharacter ApplyFacilityDeviceTransition AssignCharacter CopyDemo CopyPublicAccessCredentials DeleteCharacter DescribePresentation EndBroadcast ForceFacilityDeviceState ForceHackSuccess \
-	GeneratePlayerPassword GetApplicationUpdateStatus GetPublicAccess GetRuntimeStatus InspectFacilityDependencies LoadReferencedPlayerConfig MoveCharacter NewPlayerConfig NewSession \
-	OpenLogLocation OpenPlayerConfig OpenSession OpenURL PreviewFacility ReleaseCharacter RenameLogicalSession ReplaceTerminalGroups \
+    AddCharacter ApplyFacilityDeviceTransition AssignCharacter CheckSession CopyDemo CopyPublicAccessCredentials DecideAgentConfirmation DeleteCharacter DescribePresentation DisableAgentAccess EnableAgentAccess EndBroadcast ForceFacilityDeviceState ForceHackSuccess \
+	GeneratePlayerPassword GetAgentAccess GetApplicationUpdateStatus GetPublicAccess GetRuntimeStatus InspectFacilityDependencies LoadReferencedPlayerConfig MoveCharacter NewPlayerConfig NewSession \
+	OpenLogLocation OpenPlayerConfig OpenSession OpenURL PreviewFacility ReleaseCharacter RenameLogicalSession ReplaceAgentAccessKey ReplaceTerminalGroups \
 	RequestTerminalActivation RequestTerminalClear ResetCommandState ResetFacilityDevice ResetFailedHack ResetScene ResolveApplicationUpdateOffer ResolveApplicationUpdateRestart ResolveCommandExecution ResolveTerminalNavigation ResolveTerminalSwitch \
 	SaveAuthoring SavePublicAccessSettings SetActiveController SetFacilityConditionActive StartBroadcast StartPublicAccess \
     StopPublicAccess UpdateCharacter | LC_ALL=C sort >"$expected"
 diff -u "$expected" "$actual"
-test "$(wc -l <"$actual" | tr -d ' ')" = 46
+test "$(wc -l <"$actual" | tr -d ' ')" = 52
 
 assert_method_signature() {
     method=$1
@@ -59,6 +59,10 @@ assert_method_signature ResetFacilityDevice '$models.FacilityDeviceResetPayload'
 assert_method_signature ResetScene '$models.SceneResetPayload' '$CancellablePromise<domain$0.FacilityOperationResult>'
 assert_method_signature SaveAuthoring '$models.AuthoringSavePayload' '$CancellablePromise<domain$0.FacilityOperationResult>'
 assert_method_signature SetFacilityConditionActive '$models.FacilityConditionActivePayload' '$CancellablePromise<domain$0.FacilityOperationResult>'
+assert_method_signature EnableAgentAccess '$models.AgentAccessCommandPayload' '$CancellablePromise<$models.AgentAccessCommandResult>'
+assert_method_signature DisableAgentAccess '$models.AgentAccessCommandPayload' '$CancellablePromise<$models.AgentAccessCommandResult>'
+assert_method_signature ReplaceAgentAccessKey '$models.AgentAccessCommandPayload' '$CancellablePromise<$models.AgentAccessCommandResult>'
+assert_method_signature DecideAgentConfirmation '$models.AgentConfirmationDecisionPayload' '$CancellablePromise<$models.AgentConfirmationDecisionResult>'
 
 for forbidden in Start Shutdown ServiceStartup ServiceShutdown Dispatch Call Capabilities \
     ReadFile WriteFile Exec Environment OpenDialog Browser PlayerService Subscribe; do
@@ -71,9 +75,10 @@ test -f "$first/github.com/obalunenko/Fallout-Terminal/v2/desktopservice.js"
 
 event_types="$first/github.com/wailsapp/wails/v3/internal/eventdata.d.ts"
 test -f "$event_types"
-for event in server-info client-count hack-state coordination-state session-state public-access-status application-update-status; do
+for event in server-info client-count hack-state coordination-state session-state public-access-status application-update-status agent-access-status agent-confirmations; do
     grep -q "\"$event\"" "$event_types"
 done
-test "$(grep -E '^[[:space:]]+"(server-info|client-count|hack-state|coordination-state|session-state|public-access-status|application-update-status)"' "$event_types" | wc -l | tr -d ' ')" = 7
+test "$(grep -E '^[[:space:]]+"(server-info|client-count|hack-state|coordination-state|session-state|public-access-status|application-update-status|agent-access-status|agent-confirmations)"' "$event_types" | wc -l | tr -d ' ')" = 9
+test "$(grep -cE '^[[:space:]]+"[a-z-]+":' "$event_types" | tr -d ' ')" = 9
 
-echo "Wails bindings are deterministic and expose exactly 46 accepted desktop methods and seven named events."
+echo "Wails bindings are deterministic and expose exactly 52 accepted desktop methods and nine named events."

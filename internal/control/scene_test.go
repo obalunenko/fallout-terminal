@@ -218,7 +218,7 @@ func TestResetSceneAddsOneFeedEntryPerChangedDevice(t *testing.T) {
 	require.True(t, result.Changed)
 	feed := fixture.service.Snapshot().FacilityChanges
 	require.Empty(t, cmp.Diff([]domain.FacilityChange{
-		{DeviceID: "vent", SceneReset: &domain.FacilityChangeReset{
+		{DeviceID: "vent", Actor: domain.FacilityChangeActorOverseer, SceneReset: &domain.FacilityChangeReset{
 			FromStateID: "idle", ToStateID: "idle", ConditionIDs: []string{"vent-fault"},
 		}},
 		sceneDoorResetEntry(),
@@ -235,6 +235,42 @@ func TestResetSceneAddsOneFeedEntryPerChangedDevice(t *testing.T) {
 	}
 	require.Len(t, published, 1)
 	require.Empty(t, cmp.Diff(feed, published[0].FacilityChanges), "the published snapshot must carry the feed")
+}
+
+// TestResetSceneRecordsItsActor covers FR-058: every entry of a scene reset
+// names the actor of its request, and a request without one reads as the
+// Overseer.
+func TestResetSceneRecordsItsActor(t *testing.T) {
+	t.Parallel()
+
+	for _, actor := range []struct {
+		request domain.FacilityChangeActor
+		want    domain.FacilityChangeActor
+	}{
+		{request: "", want: domain.FacilityChangeActorOverseer},
+		{request: domain.FacilityChangeActorAgent, want: domain.FacilityChangeActorAgent},
+	} {
+		t.Run(string(actor.want), func(t *testing.T) {
+			t.Parallel()
+			fixture := newSceneResetFixture(t)
+			addSceneFeedEntities(t, fixture)
+			durable := sceneResetSuccess(fixture)
+			durable.AffectedConditionIDs = []string{"door-alarm", "terminal-fault", "vent-fault"}
+			fixture.scene.setResult(durable)
+			request := sceneResetRequest(fixture, "scene-reset-actor")
+			request.Actor = actor.request
+
+			_, result, err := fixture.service.ResetScene(t.Context(), request)
+
+			require.NoError(t, err)
+			require.True(t, result.Changed)
+			feed := fixture.service.Snapshot().FacilityChanges
+			require.Len(t, feed, 2)
+			for index, change := range feed {
+				require.Equal(t, actor.want, change.Actor, "entry %d", index)
+			}
+		})
+	}
 }
 
 func TestResetSceneInvalidatedDeviceActionCannotBeApproved(t *testing.T) {
@@ -700,7 +736,7 @@ var sceneFeedContent = cmpopts.IgnoreFields(domain.FacilityChange{}, "Sequence",
 // sceneDoorResetEntry is the feed entry the fixture's scene reset adds for the
 // door: it closes and its alarm clears.
 func sceneDoorResetEntry() domain.FacilityChange {
-	return domain.FacilityChange{DeviceID: "door", SceneReset: &domain.FacilityChangeReset{
+	return domain.FacilityChange{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, SceneReset: &domain.FacilityChangeReset{
 		FromStateID: "open", ToStateID: "sealed", ConditionIDs: []string{"door-alarm"},
 	}}
 }

@@ -1,0 +1,231 @@
+{
+  "type": "object",
+  "description": "Результат open_session и create_session.",
+  "properties": {
+    "outcome": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.ActionOutcome",
+      "description": "Исход вызова."
+    },
+    "path": {
+      "type": "string",
+      "description": "Абсолютный путь открытой сессии."
+    },
+    "revisions": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.Revisions",
+      "description": "Ревизии после вызова."
+    },
+    "validation": {
+      "type": "array",
+      "description": "Замечания проверки открытой сессии.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.agent.v1.ValidationIssue"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "fallout.terminal.agent.v1.ActionOutcome": {
+      "type": "object",
+      "description": "Исход изменяющего вызова.",
+      "properties": {
+        "confirmation": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ConfirmationOutcome",
+          "description": "Исход подтверждения ведущего."
+        },
+        "applied": {
+          "type": "boolean",
+          "description": "true только если изменение зафиксировано."
+        },
+        "effects": {
+          "type": "array",
+          "description": "Каждый эффект отдельной строкой по-русски; их же показало подтверждение.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.AgentError",
+          "description": "Ошибка, если ничего не применено из-за ошибки. При исходе WITHDRAWN из-за изменившегося состояния — причина с кодом STALE: текущая ревизия и изменившиеся элементы; isError при этом false."
+        },
+        "correlationId": {
+          "type": "string",
+          "description": "ID для поиска записей журнала приложения об этом вызове."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.AgentError": {
+      "type": "object",
+      "description": "Ошибка вызова: ничего не применено.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.AgentErrorCode",
+          "description": "Код ошибки."
+        },
+        "message": {
+          "type": "string",
+          "description": "Причина по-русски."
+        },
+        "issues": {
+          "type": "array",
+          "description": "Замечания проверки сессии.",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.agent.v1.ValidationIssue"
+          }
+        },
+        "facilityIssues": {
+          "type": "array",
+          "description": "Замечания проверки объекта (устройства, неисправности, программы восстановления).",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.private.v1.FacilityIssue"
+          }
+        },
+        "limit": {
+          "type": "string",
+          "description": "Название превышенного лимита при LIMIT_EXCEEDED."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.AgentErrorCode": {
+      "type": "string",
+      "description": "Код ошибки, из-за которой вызов ничего не изменил.\n\nAGENT_ERROR_CODE_INVALID_ARGUMENT — Аргумент некорректен или вне допустимого диапазона.\nAGENT_ERROR_CODE_NOT_FOUND — Нет терминала, узла, устройства, персонажа или другого объекта с таким ID.\nAGENT_ERROR_CODE_NO_SESSION — Сессия не открыта.\nAGENT_ERROR_CODE_NO_BROADCAST — Трансляция не идёт, а действие возможно только во время трансляции.\nAGENT_ERROR_CODE_BROADCAST_RUNNING — Отказ: идёт трансляция, а действие во время неё запрещено.\nAGENT_ERROR_CODE_STALE — Состояние изменилось после чтения: ревизия не совпала. Перечитайте и повторите.\nAGENT_ERROR_CODE_REJECTED — Проверка Смотрителя отклонила изменение; причины в issues и facility_issues.\nAGENT_ERROR_CODE_CONFIRMATION_UNSUPPORTED — Нужно подтверждение ведущего, но клиент не поддерживает ни долгие операции, ни диалоги.\nAGENT_ERROR_CODE_PATH_NOT_ALLOWED — Путь запрещён: нужен абсолютный путь к .json или .md в существующей папке вне приложения и его данных.\nAGENT_ERROR_CODE_NO_RELATIVE_LINK — Player-config нельзя связать с сессией относительным путём (например, другой диск).\nAGENT_ERROR_CODE_LIMIT_EXCEEDED — Превышен лимит размера; поле limit называет его.\nAGENT_ERROR_CODE_OPERATION_LIMIT — Слишком много незавершённых долгих операций; дождитесь их или отмените.\nAGENT_ERROR_CODE_PERSISTENCE_FAILED — Не удалось сохранить файл.\nAGENT_ERROR_CODE_NO_PLAYER_CONFIG — Player-config не загружен.\nAGENT_ERROR_CODE_INTERNAL — Внутренняя ошибка приложения.",
+      "enum": [
+        "AGENT_ERROR_CODE_INVALID_ARGUMENT",
+        "AGENT_ERROR_CODE_NOT_FOUND",
+        "AGENT_ERROR_CODE_NO_SESSION",
+        "AGENT_ERROR_CODE_NO_BROADCAST",
+        "AGENT_ERROR_CODE_BROADCAST_RUNNING",
+        "AGENT_ERROR_CODE_STALE",
+        "AGENT_ERROR_CODE_REJECTED",
+        "AGENT_ERROR_CODE_CONFIRMATION_UNSUPPORTED",
+        "AGENT_ERROR_CODE_PATH_NOT_ALLOWED",
+        "AGENT_ERROR_CODE_NO_RELATIVE_LINK",
+        "AGENT_ERROR_CODE_LIMIT_EXCEEDED",
+        "AGENT_ERROR_CODE_OPERATION_LIMIT",
+        "AGENT_ERROR_CODE_PERSISTENCE_FAILED",
+        "AGENT_ERROR_CODE_NO_PLAYER_CONFIG",
+        "AGENT_ERROR_CODE_INTERNAL"
+      ]
+    },
+    "fallout.terminal.agent.v1.ConfirmationOutcome": {
+      "type": "string",
+      "description": "Чем закончилось подтверждение ведущего.\n\nCONFIRMATION_OUTCOME_NOT_REQUIRED — Подтверждение не требовалось: изменение применено сразу.\nCONFIRMATION_OUTCOME_CONFIRMED — Ведущий подтвердил.\nCONFIRMATION_OUTCOME_STALE — Ведущий подтвердил, но состояние успело измениться; ничего не применено.\nCONFIRMATION_OUTCOME_DECLINED — Ведущий отказал.\nCONFIRMATION_OUTCOME_EXPIRED — Подтверждение истекло без ответа.\nCONFIRMATION_OUTCOME_WITHDRAWN — Подтверждение отозвано: изменилось состояние, от которого зависит действие, запрос отменён, клиент перестал опрашивать задачу, доступ выключен или ключ заменён. Если изменилось состояние, outcome.error называет изменение (код STALE), а результат несёт текущее состояние.",
+      "enum": [
+        "CONFIRMATION_OUTCOME_NOT_REQUIRED",
+        "CONFIRMATION_OUTCOME_CONFIRMED",
+        "CONFIRMATION_OUTCOME_STALE",
+        "CONFIRMATION_OUTCOME_DECLINED",
+        "CONFIRMATION_OUTCOME_EXPIRED",
+        "CONFIRMATION_OUTCOME_WITHDRAWN"
+      ]
+    },
+    "fallout.terminal.agent.v1.Revisions": {
+      "type": "object",
+      "description": "Ревизии состояния, которое отражает результат. 64-битные числа передаются строками JSON.",
+      "properties": {
+        "sessionRevision": {
+          "type": "string",
+          "description": "Ревизия канонической сессии.",
+          "pattern": "^[0-9]+$"
+        },
+        "authoringRevision": {
+          "type": "string",
+          "description": "Ревизия авторского содержимого; передавайте её в based_on_authoring_revision.",
+          "pattern": "^[0-9]+$"
+        },
+        "facilityRevision": {
+          "type": "string",
+          "description": "Ревизия состояния объекта (устройств и неисправностей); передавайте её в based_on_facility_revision.",
+          "pattern": "^[0-9]+$"
+        },
+        "coordinationRevision": {
+          "type": "string",
+          "description": "Ревизия координации игроков и трансляции.",
+          "pattern": "^[0-9]+$"
+        },
+        "broadcastId": {
+          "type": "string",
+          "description": "ID текущей трансляции; пусто, если трансляция не идёт."
+        },
+        "rosterDigest": {
+          "type": "string",
+          "description": "SHA-256 канонического состава персонажей; передавайте его в based_on_roster_digest."
+        },
+        "document": {
+          "type": "string",
+          "description": "Открытый документ: меняется при каждом открытии сессии, даже того же файла или её копии, и никогда — при правке, сохранении или игре; 0, если сессия не открыта. Передавайте его в based_on_document.",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.ValidationIssue": {
+      "type": "object",
+      "description": "Замечание проверки Смотрителя, с той же формулировкой и целью, что в его интерфейсе.",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Стабильный машинный код правила проверки."
+        },
+        "message": {
+          "type": "string",
+          "description": "Сообщение по-русски, как его показывает Смотритель."
+        },
+        "terminalId": {
+          "type": "string",
+          "description": "ID терминала, к которому относится замечание; пусто, если не относится."
+        },
+        "nodeId": {
+          "type": "string",
+          "description": "ID узла меню терминала; пусто, если не относится."
+        },
+        "entityKind": {
+          "type": "string",
+          "description": "Вид объекта замечания (например, device, condition); пусто, если не относится."
+        },
+        "entityId": {
+          "type": "string",
+          "description": "ID объекта замечания; пусто, если не относится."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.private.v1.FacilityFailureCode": {
+      "type": "string",
+      "enum": [
+        "FACILITY_FAILURE_CODE_REJECTED",
+        "FACILITY_FAILURE_CODE_MISSING_REFERENCE",
+        "FACILITY_FAILURE_CODE_INVALID_TRANSITION",
+        "FACILITY_FAILURE_CODE_PRECONDITION_FAILED",
+        "FACILITY_FAILURE_CODE_STALE_REVISION",
+        "FACILITY_FAILURE_CODE_CONFLICT",
+        "FACILITY_FAILURE_CODE_DUPLICATE",
+        "FACILITY_FAILURE_CODE_INVALID_CONFIGURATION",
+        "FACILITY_FAILURE_CODE_PERSISTENCE_FAILED",
+        "FACILITY_FAILURE_CODE_RUNTIME_CONTEXT_ENDED"
+      ]
+    },
+    "fallout.terminal.private.v1.FacilityIssue": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/fallout.terminal.private.v1.FacilityFailureCode"
+        },
+        "entityKind": {
+          "type": "string"
+        },
+        "entityId": {
+          "type": "string"
+        },
+        "referenceKind": {
+          "type": "string"
+        },
+        "referenceId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

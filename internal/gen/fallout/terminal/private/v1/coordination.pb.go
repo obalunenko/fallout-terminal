@@ -363,6 +363,59 @@ func (FacilityChangeRefusalReason) EnumDescriptor() ([]byte, []int) {
 	return file_fallout_terminal_private_v1_coordination_proto_rawDescGZIP(), []int{5}
 }
 
+// Who made an Overseer-side change. Runtime-only; never persisted.
+type FacilityChangeActor int32
+
+const (
+	// Reads as the Overseer, so changes from before feature 043 keep their meaning.
+	FacilityChangeActor_FACILITY_CHANGE_ACTOR_UNSPECIFIED FacilityChangeActor = 0
+	// The Overseer made the change in its own interface.
+	FacilityChangeActor_FACILITY_CHANGE_ACTOR_OVERSEER FacilityChangeActor = 1
+	// The local agent made the change through the agent endpoint.
+	FacilityChangeActor_FACILITY_CHANGE_ACTOR_AGENT FacilityChangeActor = 2
+)
+
+// Enum value maps for FacilityChangeActor.
+var (
+	FacilityChangeActor_name = map[int32]string{
+		0: "FACILITY_CHANGE_ACTOR_UNSPECIFIED",
+		1: "FACILITY_CHANGE_ACTOR_OVERSEER",
+		2: "FACILITY_CHANGE_ACTOR_AGENT",
+	}
+	FacilityChangeActor_value = map[string]int32{
+		"FACILITY_CHANGE_ACTOR_UNSPECIFIED": 0,
+		"FACILITY_CHANGE_ACTOR_OVERSEER":    1,
+		"FACILITY_CHANGE_ACTOR_AGENT":       2,
+	}
+)
+
+func (x FacilityChangeActor) Enum() *FacilityChangeActor {
+	p := new(FacilityChangeActor)
+	*p = x
+	return p
+}
+
+func (x FacilityChangeActor) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FacilityChangeActor) Descriptor() protoreflect.EnumDescriptor {
+	return file_fallout_terminal_private_v1_coordination_proto_enumTypes[6].Descriptor()
+}
+
+func (FacilityChangeActor) Type() protoreflect.EnumType {
+	return &file_fallout_terminal_private_v1_coordination_proto_enumTypes[6]
+}
+
+func (x FacilityChangeActor) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FacilityChangeActor.Descriptor instead.
+func (FacilityChangeActor) EnumDescriptor() ([]byte, []int) {
+	return file_fallout_terminal_private_v1_coordination_proto_rawDescGZIP(), []int{6}
+}
+
 type CharacterState struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	CharacterId         string                 `protobuf:"bytes,1,opt,name=character_id,json=characterId,proto3" json:"character_id,omitempty"`
@@ -1585,7 +1638,9 @@ type FacilityChange struct {
 	//	*FacilityChange_SceneReset
 	//	*FacilityChange_PlayerCommand
 	//	*FacilityChange_PlayerRefusal
-	Change        isFacilityChange_Change `protobuf_oneof:"change"`
+	Change isFacilityChange_Change `protobuf_oneof:"change"`
+	// Who made the change; UNSPECIFIED reads as the Overseer.
+	Actor         FacilityChangeActor `protobuf:"varint,12,opt,name=actor,proto3,enum=fallout.terminal.private.v1.FacilityChangeActor" json:"actor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1709,6 +1764,13 @@ func (x *FacilityChange) GetPlayerRefusal() *FacilityChangePlayerRefusal {
 		}
 	}
 	return nil
+}
+
+func (x *FacilityChange) GetActor() FacilityChangeActor {
+	if x != nil {
+		return x.Actor
+	}
+	return FacilityChangeActor_FACILITY_CHANGE_ACTOR_UNSPECIFIED
 }
 
 type isFacilityChange_Change interface {
@@ -2003,7 +2065,7 @@ const file_fallout_terminal_private_v1_coordination_proto_rawDesc = "" +
 	"capability\x18\x05 \x01(\x0e23.fallout.terminal.persistence.v1.FacilityCapabilityR\n" +
 	"capability\x12#\n" +
 	"\rcondition_ids\x18\x06 \x03(\tR\fconditionIds\x12\x1a\n" +
-	"\battempts\x18\a \x01(\rR\battempts\"\xdc\x05\n" +
+	"\battempts\x18\a \x01(\rR\battempts\"\xa4\x06\n" +
 	"\x0eFacilityChange\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x04R\bsequence\x12\x1b\n" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\x12-\n" +
@@ -2018,7 +2080,8 @@ const file_fallout_terminal_private_v1_coordination_proto_rawDesc = "" +
 	"sceneReset\x12a\n" +
 	"\x0eplayer_command\x18\t \x01(\v28.fallout.terminal.private.v1.FacilityChangePlayerCommandH\x00R\rplayerCommand\x12a\n" +
 	"\x0eplayer_refusal\x18\n" +
-	" \x01(\v28.fallout.terminal.private.v1.FacilityChangePlayerRefusalH\x00R\rplayerRefusalB\b\n" +
+	" \x01(\v28.fallout.terminal.private.v1.FacilityChangePlayerRefusalH\x00R\rplayerRefusal\x12F\n" +
+	"\x05actor\x18\f \x01(\x0e20.fallout.terminal.private.v1.FacilityChangeActorR\x05actorB\b\n" +
 	"\x06change\"\xcb\b\n" +
 	"\x11CoordinationState\x12C\n" +
 	"\x06roster\x18\x01 \x03(\v2+.fallout.terminal.private.v1.CharacterStateR\x06roster\x12[\n" +
@@ -2073,7 +2136,11 @@ const file_fallout_terminal_private_v1_coordination_proto_rawDesc = "" +
 	",FACILITY_CHANGE_REFUSAL_REASON_FAULT_BLOCKED\x10\x04\x12(\n" +
 	"$FACILITY_CHANGE_REFUSAL_REASON_STALE\x10\x05\x12,\n" +
 	"(FACILITY_CHANGE_REFUSAL_REASON_WITHDRAWN\x10\x06\x12)\n" +
-	"%FACILITY_CHANGE_REFUSAL_REASON_FAILED\x10\aB^Z\\github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/private/v1;privatev1b\x06proto3"
+	"%FACILITY_CHANGE_REFUSAL_REASON_FAILED\x10\a*\x81\x01\n" +
+	"\x13FacilityChangeActor\x12%\n" +
+	"!FACILITY_CHANGE_ACTOR_UNSPECIFIED\x10\x00\x12\"\n" +
+	"\x1eFACILITY_CHANGE_ACTOR_OVERSEER\x10\x01\x12\x1f\n" +
+	"\x1bFACILITY_CHANGE_ACTOR_AGENT\x10\x02B^Z\\github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/private/v1;privatev1b\x06proto3"
 
 var (
 	file_fallout_terminal_private_v1_coordination_proto_rawDescOnce sync.Once
@@ -2087,7 +2154,7 @@ func file_fallout_terminal_private_v1_coordination_proto_rawDescGZIP() []byte {
 	return file_fallout_terminal_private_v1_coordination_proto_rawDescData
 }
 
-var file_fallout_terminal_private_v1_coordination_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_fallout_terminal_private_v1_coordination_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
 var file_fallout_terminal_private_v1_coordination_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_fallout_terminal_private_v1_coordination_proto_goTypes = []any{
 	(TerminalSwitchStatus)(0),            // 0: fallout.terminal.private.v1.TerminalSwitchStatus
@@ -2096,58 +2163,60 @@ var file_fallout_terminal_private_v1_coordination_proto_goTypes = []any{
 	(TerminalNavigationDecision)(0),      // 3: fallout.terminal.private.v1.TerminalNavigationDecision
 	(TerminalNavigationNoticeReason)(0),  // 4: fallout.terminal.private.v1.TerminalNavigationNoticeReason
 	(FacilityChangeRefusalReason)(0),     // 5: fallout.terminal.private.v1.FacilityChangeRefusalReason
-	(*CharacterState)(nil),               // 6: fallout.terminal.private.v1.CharacterState
-	(*LogicalSessionState)(nil),          // 7: fallout.terminal.private.v1.LogicalSessionState
-	(*BroadcastState)(nil),               // 8: fallout.terminal.private.v1.BroadcastState
-	(*PendingTerminalSwitch)(nil),        // 9: fallout.terminal.private.v1.PendingTerminalSwitch
-	(*PlayerConfigMetadata)(nil),         // 10: fallout.terminal.private.v1.PlayerConfigMetadata
-	(*PendingFacilityActionSummary)(nil), // 11: fallout.terminal.private.v1.PendingFacilityActionSummary
-	(*PendingCommandExecution)(nil),      // 12: fallout.terminal.private.v1.PendingCommandExecution
-	(*PendingTerminalNavigation)(nil),    // 13: fallout.terminal.private.v1.PendingTerminalNavigation
-	(*TerminalNavigationNotice)(nil),     // 14: fallout.terminal.private.v1.TerminalNavigationNotice
-	(*FacilityChangeTransition)(nil),     // 15: fallout.terminal.private.v1.FacilityChangeTransition
-	(*FacilityChangeForced)(nil),         // 16: fallout.terminal.private.v1.FacilityChangeForced
-	(*FacilityChangeFault)(nil),          // 17: fallout.terminal.private.v1.FacilityChangeFault
-	(*FacilityChangeReset)(nil),          // 18: fallout.terminal.private.v1.FacilityChangeReset
-	(*FacilityChangeSceneReset)(nil),     // 19: fallout.terminal.private.v1.FacilityChangeSceneReset
-	(*FacilityChangePlayerCommand)(nil),  // 20: fallout.terminal.private.v1.FacilityChangePlayerCommand
-	(*FacilityChangePlayerRefusal)(nil),  // 21: fallout.terminal.private.v1.FacilityChangePlayerRefusal
-	(*FacilityChange)(nil),               // 22: fallout.terminal.private.v1.FacilityChange
-	(*CoordinationState)(nil),            // 23: fallout.terminal.private.v1.CoordinationState
-	(v1.PlayerRole)(0),                   // 24: fallout.terminal.player.v1.PlayerRole
-	(*v1.LiveTerminal)(nil),              // 25: fallout.terminal.player.v1.LiveTerminal
-	(v1.TerminalNavigationDirection)(0),  // 26: fallout.terminal.player.v1.TerminalNavigationDirection
-	(v11.FacilityCapability)(0),          // 27: fallout.terminal.persistence.v1.FacilityCapability
+	(FacilityChangeActor)(0),             // 6: fallout.terminal.private.v1.FacilityChangeActor
+	(*CharacterState)(nil),               // 7: fallout.terminal.private.v1.CharacterState
+	(*LogicalSessionState)(nil),          // 8: fallout.terminal.private.v1.LogicalSessionState
+	(*BroadcastState)(nil),               // 9: fallout.terminal.private.v1.BroadcastState
+	(*PendingTerminalSwitch)(nil),        // 10: fallout.terminal.private.v1.PendingTerminalSwitch
+	(*PlayerConfigMetadata)(nil),         // 11: fallout.terminal.private.v1.PlayerConfigMetadata
+	(*PendingFacilityActionSummary)(nil), // 12: fallout.terminal.private.v1.PendingFacilityActionSummary
+	(*PendingCommandExecution)(nil),      // 13: fallout.terminal.private.v1.PendingCommandExecution
+	(*PendingTerminalNavigation)(nil),    // 14: fallout.terminal.private.v1.PendingTerminalNavigation
+	(*TerminalNavigationNotice)(nil),     // 15: fallout.terminal.private.v1.TerminalNavigationNotice
+	(*FacilityChangeTransition)(nil),     // 16: fallout.terminal.private.v1.FacilityChangeTransition
+	(*FacilityChangeForced)(nil),         // 17: fallout.terminal.private.v1.FacilityChangeForced
+	(*FacilityChangeFault)(nil),          // 18: fallout.terminal.private.v1.FacilityChangeFault
+	(*FacilityChangeReset)(nil),          // 19: fallout.terminal.private.v1.FacilityChangeReset
+	(*FacilityChangeSceneReset)(nil),     // 20: fallout.terminal.private.v1.FacilityChangeSceneReset
+	(*FacilityChangePlayerCommand)(nil),  // 21: fallout.terminal.private.v1.FacilityChangePlayerCommand
+	(*FacilityChangePlayerRefusal)(nil),  // 22: fallout.terminal.private.v1.FacilityChangePlayerRefusal
+	(*FacilityChange)(nil),               // 23: fallout.terminal.private.v1.FacilityChange
+	(*CoordinationState)(nil),            // 24: fallout.terminal.private.v1.CoordinationState
+	(v1.PlayerRole)(0),                   // 25: fallout.terminal.player.v1.PlayerRole
+	(*v1.LiveTerminal)(nil),              // 26: fallout.terminal.player.v1.LiveTerminal
+	(v1.TerminalNavigationDirection)(0),  // 27: fallout.terminal.player.v1.TerminalNavigationDirection
+	(v11.FacilityCapability)(0),          // 28: fallout.terminal.persistence.v1.FacilityCapability
 }
 var file_fallout_terminal_private_v1_coordination_proto_depIdxs = []int32{
-	24, // 0: fallout.terminal.private.v1.LogicalSessionState.role:type_name -> fallout.terminal.player.v1.PlayerRole
-	25, // 1: fallout.terminal.private.v1.PendingTerminalSwitch.requested_terminal:type_name -> fallout.terminal.player.v1.LiveTerminal
-	11, // 2: fallout.terminal.private.v1.PendingCommandExecution.facility_action:type_name -> fallout.terminal.private.v1.PendingFacilityActionSummary
-	26, // 3: fallout.terminal.private.v1.PendingTerminalNavigation.direction:type_name -> fallout.terminal.player.v1.TerminalNavigationDirection
+	25, // 0: fallout.terminal.private.v1.LogicalSessionState.role:type_name -> fallout.terminal.player.v1.PlayerRole
+	26, // 1: fallout.terminal.private.v1.PendingTerminalSwitch.requested_terminal:type_name -> fallout.terminal.player.v1.LiveTerminal
+	12, // 2: fallout.terminal.private.v1.PendingCommandExecution.facility_action:type_name -> fallout.terminal.private.v1.PendingFacilityActionSummary
+	27, // 3: fallout.terminal.private.v1.PendingTerminalNavigation.direction:type_name -> fallout.terminal.player.v1.TerminalNavigationDirection
 	4,  // 4: fallout.terminal.private.v1.TerminalNavigationNotice.reason:type_name -> fallout.terminal.private.v1.TerminalNavigationNoticeReason
 	5,  // 5: fallout.terminal.private.v1.FacilityChangePlayerRefusal.reason:type_name -> fallout.terminal.private.v1.FacilityChangeRefusalReason
-	27, // 6: fallout.terminal.private.v1.FacilityChangePlayerRefusal.capability:type_name -> fallout.terminal.persistence.v1.FacilityCapability
-	15, // 7: fallout.terminal.private.v1.FacilityChange.transition:type_name -> fallout.terminal.private.v1.FacilityChangeTransition
-	16, // 8: fallout.terminal.private.v1.FacilityChange.forced:type_name -> fallout.terminal.private.v1.FacilityChangeForced
-	17, // 9: fallout.terminal.private.v1.FacilityChange.fault:type_name -> fallout.terminal.private.v1.FacilityChangeFault
-	18, // 10: fallout.terminal.private.v1.FacilityChange.reset:type_name -> fallout.terminal.private.v1.FacilityChangeReset
-	19, // 11: fallout.terminal.private.v1.FacilityChange.scene_reset:type_name -> fallout.terminal.private.v1.FacilityChangeSceneReset
-	20, // 12: fallout.terminal.private.v1.FacilityChange.player_command:type_name -> fallout.terminal.private.v1.FacilityChangePlayerCommand
-	21, // 13: fallout.terminal.private.v1.FacilityChange.player_refusal:type_name -> fallout.terminal.private.v1.FacilityChangePlayerRefusal
-	6,  // 14: fallout.terminal.private.v1.CoordinationState.roster:type_name -> fallout.terminal.private.v1.CharacterState
-	7,  // 15: fallout.terminal.private.v1.CoordinationState.logical_sessions:type_name -> fallout.terminal.private.v1.LogicalSessionState
-	8,  // 16: fallout.terminal.private.v1.CoordinationState.broadcast:type_name -> fallout.terminal.private.v1.BroadcastState
-	9,  // 17: fallout.terminal.private.v1.CoordinationState.pending_terminal_switch:type_name -> fallout.terminal.private.v1.PendingTerminalSwitch
-	10, // 18: fallout.terminal.private.v1.CoordinationState.player_config:type_name -> fallout.terminal.private.v1.PlayerConfigMetadata
-	12, // 19: fallout.terminal.private.v1.CoordinationState.pending_command_execution:type_name -> fallout.terminal.private.v1.PendingCommandExecution
-	13, // 20: fallout.terminal.private.v1.CoordinationState.pending_terminal_navigation:type_name -> fallout.terminal.private.v1.PendingTerminalNavigation
-	14, // 21: fallout.terminal.private.v1.CoordinationState.terminal_navigation_notice:type_name -> fallout.terminal.private.v1.TerminalNavigationNotice
-	22, // 22: fallout.terminal.private.v1.CoordinationState.facility_changes:type_name -> fallout.terminal.private.v1.FacilityChange
-	23, // [23:23] is the sub-list for method output_type
-	23, // [23:23] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	28, // 6: fallout.terminal.private.v1.FacilityChangePlayerRefusal.capability:type_name -> fallout.terminal.persistence.v1.FacilityCapability
+	16, // 7: fallout.terminal.private.v1.FacilityChange.transition:type_name -> fallout.terminal.private.v1.FacilityChangeTransition
+	17, // 8: fallout.terminal.private.v1.FacilityChange.forced:type_name -> fallout.terminal.private.v1.FacilityChangeForced
+	18, // 9: fallout.terminal.private.v1.FacilityChange.fault:type_name -> fallout.terminal.private.v1.FacilityChangeFault
+	19, // 10: fallout.terminal.private.v1.FacilityChange.reset:type_name -> fallout.terminal.private.v1.FacilityChangeReset
+	20, // 11: fallout.terminal.private.v1.FacilityChange.scene_reset:type_name -> fallout.terminal.private.v1.FacilityChangeSceneReset
+	21, // 12: fallout.terminal.private.v1.FacilityChange.player_command:type_name -> fallout.terminal.private.v1.FacilityChangePlayerCommand
+	22, // 13: fallout.terminal.private.v1.FacilityChange.player_refusal:type_name -> fallout.terminal.private.v1.FacilityChangePlayerRefusal
+	6,  // 14: fallout.terminal.private.v1.FacilityChange.actor:type_name -> fallout.terminal.private.v1.FacilityChangeActor
+	7,  // 15: fallout.terminal.private.v1.CoordinationState.roster:type_name -> fallout.terminal.private.v1.CharacterState
+	8,  // 16: fallout.terminal.private.v1.CoordinationState.logical_sessions:type_name -> fallout.terminal.private.v1.LogicalSessionState
+	9,  // 17: fallout.terminal.private.v1.CoordinationState.broadcast:type_name -> fallout.terminal.private.v1.BroadcastState
+	10, // 18: fallout.terminal.private.v1.CoordinationState.pending_terminal_switch:type_name -> fallout.terminal.private.v1.PendingTerminalSwitch
+	11, // 19: fallout.terminal.private.v1.CoordinationState.player_config:type_name -> fallout.terminal.private.v1.PlayerConfigMetadata
+	13, // 20: fallout.terminal.private.v1.CoordinationState.pending_command_execution:type_name -> fallout.terminal.private.v1.PendingCommandExecution
+	14, // 21: fallout.terminal.private.v1.CoordinationState.pending_terminal_navigation:type_name -> fallout.terminal.private.v1.PendingTerminalNavigation
+	15, // 22: fallout.terminal.private.v1.CoordinationState.terminal_navigation_notice:type_name -> fallout.terminal.private.v1.TerminalNavigationNotice
+	23, // 23: fallout.terminal.private.v1.CoordinationState.facility_changes:type_name -> fallout.terminal.private.v1.FacilityChange
+	24, // [24:24] is the sub-list for method output_type
+	24, // [24:24] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_fallout_terminal_private_v1_coordination_proto_init() }
@@ -2177,7 +2246,7 @@ func file_fallout_terminal_private_v1_coordination_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_fallout_terminal_private_v1_coordination_proto_rawDesc), len(file_fallout_terminal_private_v1_coordination_proto_rawDesc)),
-			NumEnums:      6,
+			NumEnums:      7,
 			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   0,

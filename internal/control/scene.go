@@ -14,6 +14,8 @@ type SceneResetRequest struct {
 	ExpectedSessionRevision  uint64
 	ExpectedFacilityRevision uint64
 	CorrelationID            string
+	// Actor makes the reset; empty means the Overseer.
+	Actor domain.FacilityChangeActor
 }
 
 // SceneResetStore persists one scene reset as a single durable write.
@@ -104,7 +106,7 @@ func (service *Service) ResetScene(
 		previous := runtime.Facility
 		runtime.Facility = domain.CloneFacility(durable.Session.Facility)
 		at := service.now()
-		appendFacilityChanges(runtime, at, facilitySceneResetChanges(previous, runtime.Facility)...)
+		appendFacilityChanges(runtime, at, facilitySceneResetChanges(previous, runtime.Facility, request.Actor)...)
 		service.invalidatePendingFacilityAction(runtime, at, domain.FacilityChangeRefusalWithdrawn)
 		if broadcast := runtime.Broadcast; broadcast != nil {
 			for terminalID, terminal := range broadcast.TerminalRuntimes {

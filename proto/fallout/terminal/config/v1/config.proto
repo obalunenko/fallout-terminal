@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package fallout.terminal.config.v1;
 
+import "fallout/terminal/config/v1/agent_access.proto";
+
 option go_package = "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/config/v1;configv1";
 
 message PublicRequestLimits {
@@ -76,4 +78,7 @@ message ApplicationConfig {
   PathConfig paths = 5;
   StartupConfig startup = 7;
   ShutdownConfig shutdown = 8;
+  // Local agent endpoint listener; access itself starts only from explicit
+  // Overseer intent and is not serialized here.
+  AgentServerConfig agent_server = 9;
 }

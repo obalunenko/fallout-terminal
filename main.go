@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"syscall"
@@ -17,6 +19,9 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	wailsnotifications "github.com/wailsapp/wails/v3/pkg/services/notifications"
 
+	"github.com/obalunenko/Fallout-Terminal/v2/internal/agent"
+	"github.com/obalunenko/Fallout-Terminal/v2/internal/agent/mcp"
+	"github.com/obalunenko/Fallout-Terminal/v2/internal/agent/playbooks"
 	controlservice "github.com/obalunenko/Fallout-Terminal/v2/internal/control"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/diagnostics"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/domain"
@@ -240,6 +245,16 @@ func composeApplication(ctx context.Context, host *application.App, clientAssets
 		return nil, fmt.Errorf("construct application update service: %w", err)
 	}
 	approvalNotifications := newApprovalNotificationService(ctx, wailsnotifications.New())
+	overseer := newAgentOverseer()
+	cards := &agentCardSink{}
+	agentService, agentAccess, err := composeAgentAccess(ctx, locations, runtimeConfig.GetAgentServer(), packaged, overseer, cards, func(status agentAccessStatus) {
+		if app != nil {
+			app.publishAgentAccessStatus(status)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
 	app = NewAppWithDependencies(ctx, AppDependencies{
 		Sessions:             sessions,
 		PlayerConfigs:        playerConfigs,
@@ -259,13 +274,119 @@ func composeApplication(ctx context.Context, host *application.App, clientAssets
 		PublicAccess:         publicAccess,
 		Updates:              updates,
 		CoordinationObserver: approvalNotifications,
+		AgentStateObserver:   overseer,
+		ActivityObserver:     overseer,
+		AgentAccess:          agentAccess,
+		AgentConfirmations:   agentService,
 		Logger:               logger.FromContext(ctx),
 		StartupTimeout:       time.Duration(runtimeConfig.Startup.TimeoutMilliseconds) * time.Millisecond,
 		ShutdownTimeout:      time.Duration(runtimeConfig.Shutdown.TimeoutMilliseconds) * time.Millisecond,
 	})
 	approvalNotifications.bind(app)
+	cards.bind(func(event AgentConfirmationsEvent) {
+		app.publishAgentConfirmations(event)
+		approvalNotifications.observeAgentConfirmations(event)
+	}, agentAccess.setWaitingConfirmations)
+	overseer.bind(app, agentService)
 	effectRouter.Bind(player, app)
 	return app, nil
+}
+
+// composeAgentAccess builds the local agent: the transport-independent
+// service with its tools, the MCP handler, and the controller behind the
+// «ПОМОЩНИК CLAUDE» panel. The service reaches the App only through
+// overseer, and shows confirmations for clients without dialogs on cards,
+// both of which the caller binds once the App exists.
+func composeAgentAccess(
+	ctx context.Context,
+	locations platform.SessionLocations,
+	server *configv1.AgentServerConfig,
+	packaged bool,
+	overseer *agentOverseer,
+	cards *agentCardSink,
+	publish func(agentAccessStatus),
+) (*agent.Service, *agentAccessController, error) {
+	settings, keys, err := agentAccessStoresForProfile(locations.ApplicationSupport, packaged)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve agent access stores: %w", err)
+	}
+	applicationVersion := version.Current()
+	log := agentLogSink{log: logger.FromContext(ctx)}
+	service := agent.NewService(agent.Options{Overseer: overseer, Log: log, Cards: cards})
+	manifest, err := playbooks.New(applicationVersion)
+	if err != nil {
+		return nil, nil, fmt.Errorf("build agent playbooks: %w", err)
+	}
+	files := agentFileRules(locations, packaged, runtime.GOOS)
+	if err := registerAgentTools(service, overseer, manifest, applicationVersion, files); err != nil {
+		return nil, nil, fmt.Errorf("register agent tools: %w", err)
+	}
+	verifier := &mcp.AccessVerifier{}
+	controller, err := newAgentAccessController(agentAccessConfig{
+		Address:  server.GetAddress(),
+		Settings: settings,
+		Keys:     keys,
+		Service:  service,
+		Verifier: verifier,
+		NewEndpoint: func(callbacks mcp.Callbacks) (agentEndpoint, error) {
+			return mcp.NewHandler(mcp.Config{
+				Address:            server.GetAddress(),
+				MaxConnections:     int(server.GetMaxConnections()),
+				MaxInFlight:        int(server.GetMaxInFlight()),
+				MaxBodyBytes:       int64(server.GetMaxBodyBytes()),
+				ApplicationVersion: applicationVersion,
+			}, mcp.Deps{Service: service, Verifier: verifier, Playbooks: manifest, Log: log}, callbacks)
+		},
+		Log:               log,
+		Publish:           publish,
+		StopStateDelivery: overseer.stop,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("construct agent access: %w", err)
+	}
+	return service, controller, nil
+}
+
+// agentFileRules are the path rules of the agent's file tools (research
+// R10): no path reaches the application bundle, which holds the bundled
+// demo, or the Application Support directory.
+func agentFileRules(locations platform.SessionLocations, packaged bool, goos string) agent.PathRules {
+	resourceRoot := filepath.Dir(filepath.Dir(locations.BundledDemo))
+	return agent.PathRules{Protected: []string{
+		applicationBundleRootFor(packaged, goos, resourceRoot), locations.ApplicationSupport,
+	}}
+}
+
+// agentAccessStoresForProfile returns the agent access preference file and
+// key store of the build profile. Development builds use agent-access.dev.json
+// and the .dev credential service, so a development run never changes a
+// packaged installation's access.
+func agentAccessStoresForProfile(applicationSupport string, packaged bool) (*agentAccessSettingsFile, *platform.AgentKeyStore, error) {
+	path, err := platform.AgentAccessSettingsPath(applicationSupport, packaged)
+	if err != nil {
+		return nil, nil, err
+	}
+	return newAgentAccessSettingsFile(path, nil, nil), platform.NewAgentKeyStore(packaged), nil
+}
+
+// agentLogSink writes the agent's records to the application logger, as App
+// writes its runtime audit events: the record name under "event", with the
+// log-safe fields the agent supplies and nothing else.
+type agentLogSink struct {
+	log logger.Logger
+}
+
+func (sink agentLogSink) Log(_ context.Context, event string, fields map[string]any) {
+	if sink.log == nil {
+		return
+	}
+	entry := sink.log.WithFields(logger.Fields(fields)).WithField("event", event)
+	switch event {
+	case "agent.auth.refused", "agent.busy", recordAgentAccessListenFailed:
+		entry.Warn("agent event")
+	default:
+		entry.Info("agent event")
+	}
 }
 
 // sessionCommandStateStore adapts the session owner's context-aware mutation
@@ -519,6 +640,9 @@ func defaultApplicationConfig(locations platform.SessionLocations) *configv1.App
 			DocumentsDirectory:          locations.DocumentsDefault,
 			BundledDemoPath:             locations.BundledDemo,
 			ApplicationSupportDirectory: locations.ApplicationSupport,
+		},
+		AgentServer: &configv1.AgentServerConfig{
+			Address: "127.0.0.1:3691", MaxConnections: 4, MaxInFlight: 32, MaxBodyBytes: 4 << 20,
 		},
 		Startup:  &configv1.StartupConfig{TimeoutMilliseconds: 30_000},
 		Shutdown: &configv1.ShutdownConfig{GracePeriodMilliseconds: 2_000, TimeoutMilliseconds: 5_000},

@@ -3,9 +3,15 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strings"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/obalunenko/Fallout-Terminal/v2/internal/agent"
 	controlservice "github.com/obalunenko/Fallout-Terminal/v2/internal/control"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/domain"
+	agentv1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/agent/v1"
+	agentaccessv1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/agentaccess/v1"
 	persistencev1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/persistence/v1"
 	playerv1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/player/v1"
 	privatev1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/private/v1"
@@ -552,6 +558,143 @@ func publicAccessStatusFromNative(status PublicAccessStatus) tunnelservice.Publi
 		"failed":   tunnelservice.LifecycleFailed, "error": tunnelservice.LifecycleFailed,
 	}
 	return tunnelservice.PublicAccessStatus{State: states[status.State], Generation: status.Generation, SettingsRevision: status.SettingsRevision, PublicURL: status.PublicURL, ErrorCategory: publicAccessErrorFromNative(status.ErrorCategory), ErrorMessage: status.ErrorMessage}
+}
+
+func routeAgentAccessCommandRequest(payload AgentAccessCommandPayload) uint64 {
+	return (&agentaccessv1.AgentAccessCommandRequest{ExpectedRevision: payload.ExpectedRevision}).GetExpectedRevision()
+}
+
+func agentAccessSnapshotToPrivate(status agentAccessStatus) *agentaccessv1.AgentAccessSnapshot {
+	semantic := &agentaccessv1.AgentAccessSnapshot{
+		State:                status.State,
+		ErrorCategory:        status.ErrorCategory,
+		Address:              status.Endpoint,
+		KeyPresent:           status.KeyPresent,
+		OpenConnections:      uint32(max(status.OpenConnections, 0)),
+		Revision:             status.Revision,
+		WaitingConfirmations: uint32(max(status.WaitingConfirmations, 0)),
+	}
+	if !status.LastRequest.IsZero() {
+		semantic.LastRequestUnixMs = new(status.LastRequest.UnixMilli())
+	}
+	if status.LastClient != "" {
+		semantic.LastClient = new(status.LastClient)
+	}
+	return semantic
+}
+
+func agentAccessSnapshotFromPrivate(snapshot *agentaccessv1.AgentAccessSnapshot) AgentAccessSnapshot {
+	native := AgentAccessSnapshot{
+		State:                agentAccessStateName(snapshot.GetState()),
+		ErrorCategory:        agentAccessCategoryName(snapshot.GetErrorCategory()),
+		Address:              snapshot.GetAddress(),
+		KeyPresent:           snapshot.GetKeyPresent(),
+		OpenConnections:      snapshot.GetOpenConnections(),
+		LastClient:           snapshot.GetLastClient(),
+		Revision:             snapshot.GetRevision(),
+		WaitingConfirmations: snapshot.GetWaitingConfirmations(),
+	}
+	if snapshot.LastRequestUnixMs != nil {
+		native.LastRequestUnixMs = new(snapshot.GetLastRequestUnixMs())
+	}
+	return native
+}
+
+func routeAgentAccessSnapshot(status agentAccessStatus) AgentAccessSnapshot {
+	return agentAccessSnapshotFromPrivate(agentAccessSnapshotToPrivate(status))
+}
+
+func routeAgentAccessCommandResult(result agentAccessResult) AgentAccessCommandResult {
+	semantic := &agentaccessv1.AgentAccessCommandResult{
+		Ok:            result.OK,
+		ErrorCategory: result.ErrorCategory,
+		Snapshot:      agentAccessSnapshotToPrivate(result.Status),
+	}
+	if result.ConnectionCommand != "" {
+		semantic.ConnectionCommand = new(result.ConnectionCommand)
+	}
+	return AgentAccessCommandResult{
+		OK:                semantic.GetOk(),
+		ErrorCategory:     agentAccessCategoryName(semantic.GetErrorCategory()),
+		Snapshot:          agentAccessSnapshotFromPrivate(semantic.GetSnapshot()),
+		ConnectionCommand: semantic.GetConnectionCommand(),
+	}
+}
+
+// routeAgentConfirmationsEvent routes the waiting Overseer cards through
+// fallout.terminal.agentaccess.v1.AgentConfirmationsEvent. No cards is an
+// empty list, so the Overseer clears its cards.
+func routeAgentConfirmationsEvent(cards []agent.Card, revision uint64) AgentConfirmationsEvent {
+	semantic := &agentaccessv1.AgentConfirmationsEvent{Revision: revision}
+	for _, card := range cards {
+		semantic.Cards = append(semantic.Cards, &agentaccessv1.AgentConfirmationCard{
+			ConfirmationId: card.ConfirmationID,
+			Description:    proto.CloneOf(card.Description),
+			CreatedUnixMs:  card.CreatedAt.UnixMilli(),
+		})
+	}
+	native := AgentConfirmationsEvent{
+		Cards: make([]AgentConfirmationCard, 0, len(semantic.GetCards())), Revision: semantic.GetRevision(),
+	}
+	for _, card := range semantic.GetCards() {
+		description := card.GetDescription()
+		native.Cards = append(native.Cards, AgentConfirmationCard{
+			ConfirmationID: card.GetConfirmationId(),
+			Description: AgentConfirmationDescription{
+				Title: description.GetTitle(), Effects: slices.Clone(description.GetEffects()), ExpiresAt: description.GetExpiresAt(),
+			},
+			CreatedUnixMs: card.GetCreatedUnixMs(),
+		})
+	}
+	return native
+}
+
+// routeDecideAgentConfirmationRequest routes the GM's answer on a card
+// through fallout.terminal.agentaccess.v1.DecideAgentConfirmationRequest.
+// Only "confirm" and "decline" for a named confirmation are valid.
+func routeDecideAgentConfirmationRequest(payload AgentConfirmationDecisionPayload) (string, agent.Decision, bool) {
+	semantic := &agentaccessv1.DecideAgentConfirmationRequest{ConfirmationId: strings.TrimSpace(payload.ConfirmationID)}
+	switch payload.Decision {
+	case "confirm":
+		semantic.Decision = agentaccessv1.AgentConfirmationDecision_AGENT_CONFIRMATION_DECISION_CONFIRM
+	case "decline":
+		semantic.Decision = agentaccessv1.AgentConfirmationDecision_AGENT_CONFIRMATION_DECISION_DECLINE
+	}
+	id := semantic.GetConfirmationId()
+	switch semantic.GetDecision() {
+	case agentaccessv1.AgentConfirmationDecision_AGENT_CONFIRMATION_DECISION_CONFIRM:
+		return id, agent.DecisionConfirm, id != ""
+	case agentaccessv1.AgentConfirmationDecision_AGENT_CONFIRMATION_DECISION_DECLINE:
+		return id, agent.DecisionDecline, id != ""
+	default:
+		return "", agent.DecisionDecline, false
+	}
+}
+
+// routeDecideAgentConfirmationResult routes the answer's result through
+// fallout.terminal.agentaccess.v1.DecideAgentConfirmationResult.
+func routeDecideAgentConfirmationResult(outcome agentv1.ConfirmationOutcome, ok bool) AgentConfirmationDecisionResult {
+	semantic := &agentaccessv1.DecideAgentConfirmationResult{Ok: ok, Outcome: outcome}
+	result := AgentConfirmationDecisionResult{OK: semantic.GetOk()}
+	if outcome := semantic.GetOutcome(); outcome != agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_UNSPECIFIED {
+		result.Outcome = strings.ToLower(strings.TrimPrefix(outcome.String(), "CONFIRMATION_OUTCOME_"))
+	}
+	return result
+}
+
+// agentAccessStateName returns the native state: "off", "waiting",
+// "connected", or "failed". An unspecified state reads as off.
+func agentAccessStateName(state agentaccessv1.AgentAccessState) string {
+	switch state {
+	case agentAccessWaiting:
+		return "waiting"
+	case agentAccessConnected:
+		return "connected"
+	case agentAccessFailed:
+		return "failed"
+	default:
+		return "off"
+	}
 }
 
 func routeAddCharacterRequest(payload CharacterCreatePayload) CharacterCreatePayload {
@@ -2031,7 +2174,29 @@ func routeSessionStateEvent(event SessionStateEvent) SessionStateEvent {
 	if event.Session != nil {
 		semantic.Session, _ = sessionservice.SessionToProto(*event.Session)
 	}
+	if change := event.AuthoringChange; change != nil {
+		semantic.AuthoringChange = &privatev1.AuthoringChangeAttribution{
+			Actor: facilityChangeActorToPrivate(change.Actor), Label: change.Label,
+			PreviousAuthoringRevision: change.PreviousAuthoringRevision, AuthoringRevision: change.AuthoringRevision,
+		}
+	}
+	if change := event.DocumentChange; change != nil {
+		semantic.DocumentChange = &privatev1.SessionDocumentChange{
+			Opened: change.Opened, FilePath: change.FilePath, AuthoringRevision: change.AuthoringRevision,
+		}
+	}
 	routed := SessionStateEvent{Revision: semantic.GetRevision()}
+	if change := semantic.GetDocumentChange(); change != nil {
+		routed.DocumentChange = &SessionDocumentChange{
+			Opened: change.GetOpened(), FilePath: change.GetFilePath(), AuthoringRevision: change.GetAuthoringRevision(),
+		}
+	}
+	if change := semantic.GetAuthoringChange(); change != nil {
+		routed.AuthoringChange = &AuthoringChangeAttribution{
+			Actor: facilityChangeActorFromPrivate(change.GetActor()), Label: change.GetLabel(),
+			PreviousAuthoringRevision: change.GetPreviousAuthoringRevision(), AuthoringRevision: change.GetAuthoringRevision(),
+		}
+	}
 	if semantic.Session != nil {
 		template := domain.Session{}
 		if event.Session != nil {
@@ -2043,6 +2208,29 @@ func routeSessionStateEvent(event SessionStateEvent) SessionStateEvent {
 		}
 	}
 	return routed
+}
+
+// facilityChangeActorToPrivate maps an actor to its private contract value;
+// an unknown actor stays unspecified, which reads as the Overseer.
+func facilityChangeActorToPrivate(actor domain.FacilityChangeActor) privatev1.FacilityChangeActor {
+	switch actor {
+	case domain.FacilityChangeActorOverseer:
+		return privatev1.FacilityChangeActor_FACILITY_CHANGE_ACTOR_OVERSEER
+	case domain.FacilityChangeActorAgent:
+		return privatev1.FacilityChangeActor_FACILITY_CHANGE_ACTOR_AGENT
+	default:
+		return privatev1.FacilityChangeActor_FACILITY_CHANGE_ACTOR_UNSPECIFIED
+	}
+}
+
+// facilityChangeActorFromPrivate maps a private actor back; UNSPECIFIED
+// reads as the Overseer, so changes from before feature 043 keep their
+// meaning.
+func facilityChangeActorFromPrivate(actor privatev1.FacilityChangeActor) domain.FacilityChangeActor {
+	if actor == privatev1.FacilityChangeActor_FACILITY_CHANGE_ACTOR_AGENT {
+		return domain.FacilityChangeActorAgent
+	}
+	return domain.FacilityChangeActorOverseer
 }
 
 func restoreSessionNativeShape(session *domain.Session, template domain.Session) {
@@ -2286,6 +2474,7 @@ func facilityChangeToPrivate(change domain.FacilityChange) *privatev1.FacilityCh
 		Sequence:         change.Sequence,
 		DeviceId:         change.DeviceID,
 		OccurredAtUnixMs: change.OccurredAtUnixMs,
+		Actor:            facilityChangeActorToPrivate(change.Actor),
 	}
 	switch {
 	case change.Transition != nil:
@@ -2338,11 +2527,17 @@ func facilityChangeToPrivate(change domain.FacilityChange) *privatev1.FacilityCh
 	return result
 }
 
+// facilityChangeFromPrivate maps one feed entry back. An unspecified actor
+// stays empty, as player entries carry it, and the Overseer renders an
+// Overseer-side entry without an actor as its own.
 func facilityChangeFromPrivate(change *privatev1.FacilityChange) domain.FacilityChange {
 	result := domain.FacilityChange{
 		Sequence:         change.GetSequence(),
 		DeviceID:         change.GetDeviceId(),
 		OccurredAtUnixMs: change.GetOccurredAtUnixMs(),
+	}
+	if actor := change.GetActor(); actor != privatev1.FacilityChangeActor_FACILITY_CHANGE_ACTOR_UNSPECIFIED {
+		result.Actor = facilityChangeActorFromPrivate(actor)
 	}
 	switch variant := change.GetChange().(type) {
 	case *privatev1.FacilityChange_Transition:
@@ -2936,4 +3131,33 @@ func terminalNavigationDecisionFromPrivate(decision privatev1.TerminalNavigation
 	default:
 		return ""
 	}
+}
+
+// sessionCheckResultToPrivate is the bridge form of a session check: the
+// agent's report of the same check, present only when a session was open.
+func sessionCheckResultToPrivate(result SessionCheckResult) *agentaccessv1.RunSessionCheckResult {
+	if !result.OK {
+		return &agentaccessv1.RunSessionCheckResult{}
+	}
+	return &agentaccessv1.RunSessionCheckResult{Ok: true, Report: agent.SessionCheck{
+		OK: true, SessionRevision: result.SessionRevision, AuthoringRevision: result.AuthoringRevision,
+		Problems: result.Problems, Notes: result.Notes,
+	}.Report()}
+}
+
+func sessionCheckResultFromPrivate(semantic *agentaccessv1.RunSessionCheckResult) SessionCheckResult {
+	if !semantic.GetOk() {
+		return SessionCheckResult{}
+	}
+	check := agent.SessionCheckFromReport(semantic.GetReport())
+	return SessionCheckResult{
+		OK: true, SessionRevision: check.SessionRevision, AuthoringRevision: check.AuthoringRevision,
+		Problems: check.Problems, Notes: check.Notes,
+	}
+}
+
+// routeSessionCheckResult routes the native result of «ПРОВЕРИТЬ СЕССИЮ»
+// through fallout.terminal.agentaccess.v1.RunSessionCheckResult.
+func routeSessionCheckResult(result SessionCheckResult) SessionCheckResult {
+	return sessionCheckResultFromPrivate(sessionCheckResultToPrivate(result))
 }

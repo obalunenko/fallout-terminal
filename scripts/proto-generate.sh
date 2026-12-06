@@ -76,6 +76,13 @@ fi
 
 go tool -modfile=tools/buf/go.mod buf generate --template proto/buf.gen.go.yaml
 go tool -modfile=tools/buf/go.mod buf generate --template proto/buf.gen.es.yaml
+# protoc-gen-go strips source info from the descriptors it embeds. The agent
+# adapter embeds this descriptor set, which keeps it, to turn leading proto
+# comments into JSON Schema descriptions.
+go tool -modfile=tools/buf/go.mod buf build proto \
+  --path proto/fallout/terminal/agent/v1 \
+  --as-file-descriptor-set \
+  -o internal/agent/mcp/agent_descriptors.binpb
 
 if [[ "$(schema_revision)" != "${expected_revision}" ]]; then
   printf 'generation modified schema inputs\n' >&2
@@ -86,4 +93,4 @@ if [[ "$(root_module_revision)" != "${root_module_before}" ]]; then
   exit 1
 fi
 
-printf 'Generated Go and ECMAScript contracts from schema revision %s\n' "${expected_revision}"
+printf 'Generated Go and ECMAScript contracts and the agent descriptor set from schema revision %s\n' "${expected_revision}"

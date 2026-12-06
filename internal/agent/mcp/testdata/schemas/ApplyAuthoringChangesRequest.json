@@ -1,0 +1,705 @@
+{
+  "type": "object",
+  "description": "Аргументы apply_authoring_changes.",
+  "properties": {
+    "basedOnAuthoringRevision": {
+      "type": "string",
+      "description": "Ревизия авторского содержимого, на которую опираются изменения.",
+      "pattern": "^[0-9]+$"
+    },
+    "label": {
+      "type": "string",
+      "description": "Короткая подпись шага для «ОТМЕНИТЬ: CLAUDE: …», до 80 символов."
+    },
+    "changes": {
+      "type": "array",
+      "description": "От 1 до 500 изменений; применяются по порядку как один шаг.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.agent.v1.AuthoringChange"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "fallout.terminal.agent.v1.AuthoringChange": {
+      "type": "object",
+      "description": "Одно изменение авторского содержимого.\n\nРовно одно из: putTerminal, deleteTerminal, putNode, deleteNode, putDevice, deleteDevice, putCondition, deleteCondition, putRecoveryProgram, deleteRecoveryProgram. Ровно одно из полей.",
+      "properties": {
+        "putTerminal": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.PutTerminal",
+          "description": "Создать терминал или изменить его настройки."
+        },
+        "deleteTerminal": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.DeleteTerminal",
+          "description": "Удалить терминал; требует подтверждения."
+        },
+        "putNode": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.PutNode",
+          "description": "Создать или заменить узел меню."
+        },
+        "deleteNode": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.DeleteNode",
+          "description": "Удалить узел меню; требует подтверждения."
+        },
+        "putDevice": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.PutDevice",
+          "description": "Создать или заменить устройство."
+        },
+        "deleteDevice": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.DeleteDevice",
+          "description": "Удалить устройство; требует подтверждения."
+        },
+        "putCondition": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.PutCondition",
+          "description": "Создать или заменить неисправность."
+        },
+        "deleteCondition": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.DeleteCondition",
+          "description": "Удалить неисправность; требует подтверждения."
+        },
+        "putRecoveryProgram": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.PutRecoveryProgram",
+          "description": "Создать или заменить программу восстановления."
+        },
+        "deleteRecoveryProgram": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.DeleteRecoveryProgram",
+          "description": "Удалить программу восстановления; требует подтверждения."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.DeleteCondition": {
+      "type": "object",
+      "description": "Удалить диагностическую неисправность.",
+      "properties": {
+        "conditionId": {
+          "type": "string",
+          "description": "ID неисправности."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.DeleteDevice": {
+      "type": "object",
+      "description": "Удалить устройство объекта.",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "description": "ID устройства."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.DeleteNode": {
+      "type": "object",
+      "description": "Удалить узел меню со всем содержимым.",
+      "properties": {
+        "terminalId": {
+          "type": "string",
+          "description": "ID терминала."
+        },
+        "nodeId": {
+          "type": "string",
+          "description": "ID узла."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.DeleteRecoveryProgram": {
+      "type": "object",
+      "description": "Удалить программу восстановления.",
+      "properties": {
+        "programId": {
+          "type": "string",
+          "description": "ID программы."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.DeleteTerminal": {
+      "type": "object",
+      "description": "Удалить терминал со всем содержимым.",
+      "properties": {
+        "terminalId": {
+          "type": "string",
+          "description": "ID терминала."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.PutCondition": {
+      "type": "object",
+      "description": "Создать или заменить диагностическую неисправность.",
+      "properties": {
+        "condition": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.DiagnosticCondition",
+          "description": "Неисправность в форме session JSON."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.PutDevice": {
+      "type": "object",
+      "description": "Создать или заменить устройство объекта.",
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityDevice",
+          "description": "Устройство в форме session JSON."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.PutNode": {
+      "type": "object",
+      "description": "Создать или заменить узел меню.",
+      "properties": {
+        "terminalId": {
+          "type": "string",
+          "description": "ID терминала."
+        },
+        "parentId": {
+          "type": "string",
+          "description": "Папка, в которой лежит узел; пусто — корень терминала."
+        },
+        "index": {
+          "type": "integer",
+          "description": "Позиция среди соседей; без значения узел добавляется в конец.",
+          "minimum": 0
+        },
+        "node": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.ContentNode",
+          "description": "Узел в форме session JSON."
+        },
+        "replaceChildren": {
+          "type": "boolean",
+          "description": "Папка сохраняет своих детей, если это поле не true."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.PutRecoveryProgram": {
+      "type": "object",
+      "description": "Создать или заменить программу восстановления.",
+      "properties": {
+        "program": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.RecoveryProgram",
+          "description": "Программа в форме session JSON."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.PutTerminal": {
+      "type": "object",
+      "description": "Создать терминал или изменить его настройки; дерево меню не меняется.",
+      "properties": {
+        "terminal": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.TerminalSettings",
+          "description": "Настройки терминала."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.TerminalSettings": {
+      "type": "object",
+      "description": "Настройки терминала без дерева меню.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID терминала."
+        },
+        "name": {
+          "type": "string",
+          "description": "Название терминала."
+        },
+        "hackLevel": {
+          "type": "integer",
+          "description": "Уровень сложности взлома."
+        },
+        "introText": {
+          "type": "string",
+          "description": "Текст приветствия."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.CapabilityBlockEffect": {
+      "type": "object",
+      "properties": {
+        "capability": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityCapability"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.CommandContent": {
+      "type": "object",
+      "description": "Ровно одно из: stateChange, terminalTransition.",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "stateChange": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.StateChangeConfig"
+        },
+        "terminalTransition": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.TerminalTransitionConfig"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.ContentNode": {
+      "type": "object",
+      "description": "Ровно одно из: folder, command, entry.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "folder": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FolderContent"
+        },
+        "command": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.CommandContent"
+        },
+        "entry": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.EntryContent"
+        },
+        "facilityNameVariants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityTextVariant"
+          }
+        },
+        "visibleWhen": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityStateEquality"
+        },
+        "availableWhen": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityStateEquality"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.DiagnosticCondition": {
+      "type": "object",
+      "description": "Ровно одно из: device, terminal.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "category": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.DiagnosticConditionCategory"
+        },
+        "customCategory": {
+          "type": "string"
+        },
+        "device": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.DiagnosticDeviceScope"
+        },
+        "terminal": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.DiagnosticTerminalScope"
+        },
+        "initialActive": {
+          "type": "boolean"
+        },
+        "currentActive": {
+          "type": "boolean"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.DiagnosticEffect"
+          }
+        },
+        "recovery": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.DiagnosticRecoveryReference"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.DiagnosticConditionCategory": {
+      "type": "string",
+      "enum": [
+        "DIAGNOSTIC_CONDITION_CATEGORY_OFFLINE",
+        "DIAGNOSTIC_CONDITION_CATEGORY_UNPOWERED",
+        "DIAGNOSTIC_CONDITION_CATEGORY_NETWORK_ISOLATED",
+        "DIAGNOSTIC_CONDITION_CATEGORY_STORAGE_DAMAGED",
+        "DIAGNOSTIC_CONDITION_CATEGORY_AUTHORIZATION_CORRUPTED",
+        "DIAGNOSTIC_CONDITION_CATEGORY_DISPLAY_UNSTABLE",
+        "DIAGNOSTIC_CONDITION_CATEGORY_CUSTOM"
+      ]
+    },
+    "fallout.terminal.persistence.v1.DiagnosticDeviceScope": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.DiagnosticEffect": {
+      "type": "object",
+      "description": "Ровно одно из: capabilityBlock, diagnosticPath, recordSubstitution, displayInstability.",
+      "properties": {
+        "capabilityBlock": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.CapabilityBlockEffect"
+        },
+        "diagnosticPath": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.DiagnosticPathEffect"
+        },
+        "recordSubstitution": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.RecordSubstitutionEffect"
+        },
+        "displayInstability": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.DisplayInstabilityEffect"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.DiagnosticPathEffect": {
+      "type": "object",
+      "properties": {
+        "terminalId": {
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.DiagnosticRecoveryReference": {
+      "type": "object",
+      "description": "Ровно одно из: transition, recoveryProgramId, privateOverseerAction.",
+      "properties": {
+        "transition": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityTransitionRequest"
+        },
+        "recoveryProgramId": {
+          "type": "string"
+        },
+        "privateOverseerAction": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.DiagnosticTerminalScope": {
+      "type": "object",
+      "properties": {
+        "terminalId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.DisplayInstabilityEffect": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.EntryContent": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.EntryContentBlock"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.EntryContentBlock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "initialText": {
+          "type": "string"
+        },
+        "facilityTextVariants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityTextVariant"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.EntryContentChange": {
+      "type": "object",
+      "properties": {
+        "blockId": {
+          "type": "string"
+        },
+        "completedText": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityActionConfig": {
+      "type": "object",
+      "description": "Ровно одно из: transitions, recoveryProgramId.",
+      "properties": {
+        "transitions": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityTransitionList"
+        },
+        "recoveryProgramId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityCapability": {
+      "type": "string",
+      "enum": [
+        "FACILITY_CAPABILITY_EXECUTE_COMMAND",
+        "FACILITY_CAPABILITY_VIEW_ENTRY",
+        "FACILITY_CAPABILITY_HACK",
+        "FACILITY_CAPABILITY_TERMINAL_TRANSITION",
+        "FACILITY_CAPABILITY_RUN_RECOVERY_PROGRAM"
+      ]
+    },
+    "fallout.terminal.persistence.v1.FacilityConditionEffect": {
+      "type": "object",
+      "properties": {
+        "conditionId": {
+          "type": "string"
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityDevice": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityDeviceKind"
+        },
+        "customKind": {
+          "type": "string"
+        },
+        "initialStateId": {
+          "type": "string"
+        },
+        "currentStateId": {
+          "type": "string"
+        },
+        "states": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityDeviceState"
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityDeviceTransition"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityDeviceKind": {
+      "type": "string",
+      "enum": [
+        "FACILITY_DEVICE_KIND_DOOR",
+        "FACILITY_DEVICE_KIND_TURRET",
+        "FACILITY_DEVICE_KIND_POWER_GRID",
+        "FACILITY_DEVICE_KIND_REACTOR",
+        "FACILITY_DEVICE_KIND_VENTILATION",
+        "FACILITY_DEVICE_KIND_ALARM",
+        "FACILITY_DEVICE_KIND_ROBOT_POD",
+        "FACILITY_DEVICE_KIND_ELEVATOR",
+        "FACILITY_DEVICE_KIND_NETWORK_SEGMENT",
+        "FACILITY_DEVICE_KIND_CUSTOM"
+      ]
+    },
+    "fallout.terminal.persistence.v1.FacilityDeviceState": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityDeviceTransition": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sourceStateId": {
+          "type": "string"
+        },
+        "destinationStateId": {
+          "type": "string"
+        },
+        "preconditions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityStateEquality"
+          }
+        },
+        "conditionEffects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityConditionEffect"
+          }
+        },
+        "recovery": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityStateEquality": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "stateId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityTextVariant": {
+      "type": "object",
+      "properties": {
+        "when": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityStateEquality"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityTransitionList": {
+      "type": "object",
+      "properties": {
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityTransitionRequest"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityTransitionRequest": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "transitionId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FolderContent": {
+      "type": "object",
+      "properties": {
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.ContentNode"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.RecordSubstitutionEffect": {
+      "type": "object",
+      "properties": {
+        "terminalId": {
+          "type": "string"
+        },
+        "blockId": {
+          "type": "string"
+        },
+        "replacementText": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.RecoveryProgram": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityTransitionRequest"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.StateChangeConfig": {
+      "type": "object",
+      "properties": {
+        "completedName": {
+          "type": "string"
+        },
+        "confirmationText": {
+          "type": "string"
+        },
+        "entryContentChange": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.EntryContentChange"
+        },
+        "facilityAction": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityActionConfig"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.TerminalTransitionConfig": {
+      "type": "object",
+      "properties": {
+        "targetTerminalId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

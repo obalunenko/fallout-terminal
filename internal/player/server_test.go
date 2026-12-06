@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -119,4 +120,53 @@ func TestServerRecordsOnlySafePlayerBoundaryCorrelation(t *testing.T) {
 		"session_id": "logical-1", "role": "observer", "request_id": "request-1", "mode": "navigate",
 	}, records[0].Fields)
 	require.NotContains(t, fmt.Sprintf("%#v", records[0]), "recognition")
+}
+
+// TestServerNeverAnswersTheAgentEndpoint checks that /mcp on the player
+// server (the LAN address and, through the tunnel, the public link) never
+// returns an MCP response (FR-003, SC-007).
+func TestServerNeverAnswersTheAgentEndpoint(t *testing.T) {
+	coordinator := newConnectTestCoordinator(t)
+	service, err := NewConnectService(ConnectServiceConfig{Coordinator: coordinator})
+	require.NoError(t, err)
+	server, err := NewServer(t.Context(), Config{
+		Address: "127.0.0.1:0",
+		Assets: fstest.MapFS{
+			"index.html": &fstest.MapFile{Data: []byte("<!doctype html><title>Player</title>")},
+		},
+		Connect: service,
+	})
+	require.NoError(t, err)
+	_, err = server.Start(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
+		defer cancel()
+		require.NoError(t, server.Stop(ctx))
+	})
+
+	body := `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{` +
+		`"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
+	for _, method := range []string{http.MethodPost, http.MethodGet} {
+		t.Run(method, func(t *testing.T) {
+			request, err := http.NewRequestWithContext(t.Context(), method, server.Info().LocalURL+"/mcp", strings.NewReader(body))
+			require.NoError(t, err)
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Accept", "application/json, text/event-stream")
+			request.Header.Set("Authorization", "Bearer ftk_"+strings.Repeat("A", 43))
+			request.Header.Set("MCP-Protocol-Version", "2026-07-28")
+			request.Header.Set("Mcp-Method", "server/discover")
+			response, err := http.DefaultClient.Do(request)
+			require.NoError(t, err)
+			raw, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			require.NoError(t, response.Body.Close())
+
+			require.NotContains(t, string(raw), `"jsonrpc"`)
+			require.NotContains(t, string(raw), "io.modelcontextprotocol")
+			require.NotContains(t, string(raw), "fallout-terminal")
+			require.NotEqual(t, "text/event-stream", response.Header.Get("Content-Type"))
+			require.Empty(t, response.Header.Get("MCP-Protocol-Version"))
+		})
+	}
 }

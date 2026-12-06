@@ -1,0 +1,44 @@
+{
+  "type": "object",
+  "description": "Аргументы replace_terminal_groups.",
+  "properties": {
+    "basedOnSessionRevision": {
+      "type": "string",
+      "description": "Ревизия сессии, на которую опирается замена.",
+      "pattern": "^[0-9]+$"
+    },
+    "terminalGroups": {
+      "type": "array",
+      "description": "Полный новый список групп; заменяет все текущие группы.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.persistence.v1.TerminalGroup"
+      }
+    },
+    "basedOnDocument": {
+      "type": "string",
+      "description": "Документ, на который опирается замена: revisions.document из чтения. Если с тех пор открыт другой документ, например копия той же сессии, замена отклоняется с кодом STALE до подтверждения. Без значения замена относится к документу, открытому, когда вызов пришёл.",
+      "pattern": "^[0-9]+$"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "fallout.terminal.persistence.v1.TerminalGroup": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "terminalIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

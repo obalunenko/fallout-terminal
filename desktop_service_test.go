@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"sync"
 	"testing"
 
+	"github.com/obalunenko/Fallout-Terminal/v2/internal/agent"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/domain"
+	agentv1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/agent/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -175,4 +179,100 @@ func TestOpenLogLocationReturnsSafeManualFallback(t *testing.T) {
 	assert.Equal(t, "/fixed/application/logs", result.DirectoryPath)
 	assert.Equal(t, "Could not open the application log directory.", result.Error)
 	assert.NotContains(t, result.Error, "raw native detail")
+}
+
+func TestDesktopServiceAgentAccessMethodsForwardToTheCore(t *testing.T) {
+	t.Parallel()
+
+	core := &recordingAgentAccessCore{
+		recorder: &callRecorder{},
+		status:   agentAccessStatus{State: agentAccessWaiting, Endpoint: agentTestEndpoint, KeyPresent: true, Revision: 4},
+	}
+	core.result = agentAccessResult{OK: true, Status: core.status}
+	service := newDesktopService(NewAppWithDependencies(t.Context(), AppDependencies{AgentAccess: core}))
+
+	snapshot := service.GetAgentAccess()
+	assert.Equal(t, "waiting", snapshot.State)
+	assert.Equal(t, agentTestEndpoint, snapshot.Address)
+	for _, run := range []func(AgentAccessCommandPayload) AgentAccessCommandResult{
+		service.EnableAgentAccess, service.DisableAgentAccess, service.ReplaceAgentAccessKey,
+	} {
+		result := run(AgentAccessCommandPayload{ExpectedRevision: 4})
+		require.True(t, result.OK)
+		assert.Equal(t, snapshot, result.Snapshot)
+	}
+	assert.Equal(t, []string{"enable", "disable", "replace"}, core.commands)
+	assert.Equal(t, []uint64{4, 4, 4}, core.revisions)
+}
+
+// recordingConfirmationDecider records the GM's card decisions.
+type recordingConfirmationDecider struct {
+	mu        sync.Mutex
+	decisions []string
+	outcome   agentv1.ConfirmationOutcome
+	ok        bool
+}
+
+func (decider *recordingConfirmationDecider) DecideConfirmation(_ context.Context, id string, decision agent.Decision) (agentv1.ConfirmationOutcome, bool) {
+	decider.mu.Lock()
+	defer decider.mu.Unlock()
+	name := "decline"
+	if decision == agent.DecisionConfirm {
+		name = "confirm"
+	}
+	decider.decisions = append(decider.decisions, id+":"+name)
+	return decider.outcome, decider.ok
+}
+
+func TestDesktopServiceDecideAgentConfirmationForwardsToTheAgent(t *testing.T) {
+	t.Parallel()
+
+	decider := &recordingConfirmationDecider{outcome: agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED, ok: true}
+	service := newDesktopService(NewAppWithDependencies(t.Context(), AppDependencies{AgentConfirmations: decider}))
+
+	confirmed := service.DecideAgentConfirmation(AgentConfirmationDecisionPayload{ConfirmationID: "c_door", Decision: "confirm"})
+	declined := service.DecideAgentConfirmation(AgentConfirmationDecisionPayload{ConfirmationID: "c_scene", Decision: "decline"})
+	invalid := service.DecideAgentConfirmation(AgentConfirmationDecisionPayload{ConfirmationID: "c_door", Decision: "maybe"})
+
+	assert.Equal(t, AgentConfirmationDecisionResult{OK: true, Outcome: "confirmed"}, confirmed)
+	assert.True(t, declined.OK)
+	assert.Equal(t, AgentConfirmationDecisionResult{}, invalid, "an unknown decision decides nothing")
+	assert.Equal(t, []string{"c_door:confirm", "c_scene:decline"}, decider.decisions)
+
+	unavailable := newDesktopService(NewAppWithDependencies(t.Context(), AppDependencies{}))
+	assert.Equal(t, AgentConfirmationDecisionResult{},
+		unavailable.DecideAgentConfirmation(AgentConfirmationDecisionPayload{ConfirmationID: "c_door", Decision: "confirm"}))
+}
+
+// TestDesktopServiceCheckSessionIsTheAppCheck covers «ПРОВЕРИТЬ СЕССИЮ»: the
+// desktop method returns App.CheckSession, the check the agent's
+// check_session runs, and nothing when no session is open.
+func TestDesktopServiceCheckSessionIsTheAppCheck(t *testing.T) {
+	t.Parallel()
+
+	session := demoSessionForAppTest(t)
+	session.Facility.Conditions = append(session.Facility.Conditions, domain.DiagnosticCondition{
+		ID: "console-locked", Name: "Пульт заблокирован",
+		Category: domain.DiagnosticConditionCategoryAuthorizationCorrupted,
+		Terminal: &domain.DiagnosticTerminalScope{TerminalID: "t_demo1"},
+		Effects: []domain.DiagnosticEffect{{
+			CapabilityBlock: &domain.CapabilityBlockEffect{Capability: domain.FacilityCapabilityExecuteCommand},
+		}},
+	})
+	app, sessions := openCheckedSessionForAppTest(t, session, true)
+	service := newDesktopService(app)
+
+	result := service.CheckSession()
+
+	require.True(t, result.OK)
+	active := sessions.Snapshot()
+	assert.Equal(t, active.SavedRevision, result.SessionRevision)
+	assert.Equal(t, active.AuthoringRevision, result.AuthoringRevision)
+	require.Len(t, result.Problems, 1)
+	assert.Equal(t, domain.FindingKindUnrecoverableBlock, result.Problems[0].Kind)
+	assert.Equal(t, "console-locked", result.Problems[0].ConditionID)
+	assert.Equal(t, app.CheckSession(), result)
+
+	unavailable := newDesktopService(NewAppWithDependencies(t.Context(), AppDependencies{}))
+	assert.Equal(t, SessionCheckResult{}, unavailable.CheckSession())
 }

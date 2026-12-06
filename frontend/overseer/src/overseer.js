@@ -120,6 +120,7 @@ const btnClosePlayerManagement = document.getElementById('btnClosePlayerManageme
 const playerManagementRowTemplate = document.getElementById('playerManagementRowTemplate');
 const playerDeleteDialog = document.getElementById('playerDeleteDialog');
 const playerDeleteDialogDescription = document.getElementById('playerDeleteDialogDescription');
+const playerDeleteError = document.getElementById('playerDeleteError');
 const btnConfirmPlayerDelete = document.getElementById('btnConfirmPlayerDelete');
 const btnCancelPlayerDelete = document.getElementById('btnCancelPlayerDelete');
 const terminalSwitchDialog = document.getElementById('terminalSwitchDialog');
@@ -178,6 +179,24 @@ const generatedPasswordDialog = document.getElementById('generatedPasswordDialog
 const generatedPasswordValue = document.getElementById('generatedPasswordValue');
 const btnCopyGeneratedPassword = document.getElementById('btnCopyGeneratedPassword');
 const btnDismissGeneratedPassword = document.getElementById('btnDismissGeneratedPassword');
+const agentAccessSection = document.getElementById('agentAccessSection');
+const agentAccessStateRow = document.querySelector('.agent-access-state-row');
+const agentAccessStatus = document.getElementById('agentAccessStatus');
+const agentAccessLastRequest = document.getElementById('agentAccessLastRequest');
+const agentAccessAddress = document.getElementById('agentAccessAddress');
+const agentAccessKeyState = document.getElementById('agentAccessKeyState');
+const agentAccessError = document.getElementById('agentAccessError');
+const btnEnableAgentAccess = document.getElementById('btnEnableAgentAccess');
+const btnDisableAgentAccess = document.getElementById('btnDisableAgentAccess');
+const btnReplaceAgentAccessKey = document.getElementById('btnReplaceAgentAccessKey');
+const agentAccessCommandDialog = document.getElementById('agentAccessCommandDialog');
+const agentAccessCommandValue = document.getElementById('agentAccessCommandValue');
+const agentAccessCopyStatus = document.getElementById('agentAccessCopyStatus');
+const btnCopyAgentAccessCommand = document.getElementById('btnCopyAgentAccessCommand');
+const btnCloseAgentAccessCommand = document.getElementById('btnCloseAgentAccessCommand');
+const agentAccessReplaceDialog = document.getElementById('agentAccessReplaceDialog');
+const btnConfirmAgentAccessReplace = document.getElementById('btnConfirmAgentAccessReplace');
+const btnCancelAgentAccessReplace = document.getElementById('btnCancelAgentAccessReplace');
 const applicationUpdateStatusPanel = document.getElementById('applicationUpdateStatusPanel');
 const applicationUpdateStatus = document.getElementById('applicationUpdateStatus');
 const applicationUpdateError = document.getElementById('applicationUpdateError');
@@ -392,8 +411,18 @@ let logicalSessionDialogOpener = null;
 let playerManagementOpener = null;
 let pendingPlayerDelete = null;
 let terminalGroupDraft = null;
+// terminalRenameDraft is the inline terminal rename in progress, as
+// startRenameTerminal describes it, or null.
+let terminalRenameDraft = null;
+// terminalListRendering is set while renderTermList rebuilds the list, so the
+// rename input it removes does not apply the rename.
+let terminalListRendering = false;
 let pendingTerminalGroupImpact = null;
+// terminalGroupSubmitting is set from the GM's group change submit until its
+// result is in; terminalGroupSending only while that change is on its way to
+// the server, after the saves before it (submitTerminalGroupCandidate).
 let terminalGroupSubmitting = false;
+let terminalGroupSending = false;
 let terminalGroupDialogOpener = null;
 let applicationUpdateSnapshot = null;
 let applicationUpdateDialogAttemptID = '';
@@ -639,7 +668,37 @@ if (typeof desktopAPI.onSessionState === 'function') {
     if (!event?.session || !Number.isSafeInteger(revision)) return;
     saveStatus.dataset.sessionStateRevision = String(revision);
     updateSessionStateEvidenceDescription();
-    if (!state.session || revision <= newestDurableRevision) return;
+    if (event.documentChange?.opened) {
+      applyDocumentChange(event.session, event.documentChange, revision);
+      return;
+    }
+    if (!state.session) return;
+    // The result of an Overseer change may have installed this Claude step
+    // already, and a group change's result its session revision too. A step
+    // before the installed one brings no newer live values.
+    const change = event.authoringChange;
+    if (change?.actor === 'agent' && attributeAdoptedStep(change, event.session)) {
+      if (revision > newestDurableRevision && !canonicalOutdated(change.authoringRevision, revision)) {
+        applyLiveSession(event.session, revision);
+      }
+      renderAll();
+      return;
+    }
+    // Claude's player-configuration link may lead to a Claude step that
+    // result installed too.
+    const linked = Boolean(event.documentChange) && attributeAdoptedLink(event.documentChange, event.session);
+    if (revision <= newestDurableRevision) {
+      if (linked) renderAll();
+      return;
+    }
+    if (event.documentChange) {
+      applyDocumentChange(event.session, event.documentChange, revision);
+      return;
+    }
+    if (change?.actor === 'agent' && applyAgentAuthoringChange(event.session, change, revision)) {
+      renderAll();
+      return;
+    }
     applyLiveSession(event.session, revision);
     renderAll();
   });
@@ -1342,6 +1401,338 @@ function showGeneratedPassword(oneTimeValue) {
 // The facade owns exact `public-access-status` event ordering and stale-snapshot suppression.
 desktopAPI.onPublicAccessStatus(renderPublicAccess);
 
+// ── Claude assistant access («ПОМОЩНИК CLAUDE») ──
+// The one-time connection command lives only in the open command dialog: it
+// is never kept in shared state or browser storage, and closing the dialog
+// clears it from the DOM and drops the last reference to it (SC-006).
+const agentAccessStateLabels = Object.freeze({
+  off: 'Выключен',
+  waiting: 'Ожидает подключения',
+  failed: 'Выключен',
+});
+
+const agentAccessFailureSentences = Object.freeze({
+  address_in_use: 'Адрес доступа занят другой программой: закройте её и включите доступ снова.',
+  secret_store_locked: 'Системное хранилище паролей заблокировано: разблокируйте его и повторите попытку.',
+  secret_store_denied: 'Системное хранилище паролей не дало доступа к ключу: разрешите доступ и повторите попытку.',
+  secret_store_unavailable: 'Системное хранилище паролей недоступно, поэтому доступ для Claude остаётся выключенным.',
+  key_missing: 'Ключ доступа не найден в системном хранилище: нажмите «Включить», чтобы создать новый ключ и показать команду подключения.',
+  conflict: 'Состояние доступа уже изменилось: проверьте его и повторите действие.',
+  internal: 'Не удалось изменить доступ для Claude: повторите попытку позже.',
+});
+
+let agentAccessSnapshot = null;
+let agentAccessCommandPending = false;
+// agentAccessCommandError is the error category of the GM's last panel
+// command that failed. It stays shown until the GM's next panel command,
+// whatever status events arrive meanwhile: a refused «Новый ключ» leaves the
+// old key working (US1/AC5).
+let agentAccessCommandError = '';
+
+function agentAccessStatusText(snapshot) {
+  if (snapshot.state === 'connected') return `Подключено: ${snapshot.openConnections}`;
+  return agentAccessStateLabels[snapshot.state] || 'Выключен';
+}
+
+function agentAccessTime(unixMs) {
+  return new Date(unixMs).toLocaleTimeString('ru-RU', {
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  });
+}
+
+function renderAgentAccessError(category) {
+  const sentence = agentAccessFailureSentences[category] || '';
+  agentAccessError.textContent = sentence;
+  agentAccessError.hidden = sentence === '';
+}
+
+function agentAccessSnapshotIsOlder(candidate, current) {
+  if (!current) return false;
+  if (candidate.revision !== current.revision) return candidate.revision < current.revision;
+  return (candidate.lastRequestUnixMs ?? 0) < (current.lastRequestUnixMs ?? 0);
+}
+
+function renderAgentAccess(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object' || agentAccessSnapshotIsOlder(snapshot, agentAccessSnapshot)) return;
+  agentAccessSnapshot = snapshot;
+  agentAccessSection.hidden = false;
+  const running = snapshot.state === 'waiting' || snapshot.state === 'connected';
+  agentAccessStatus.textContent = agentAccessStatusText(snapshot);
+  agentAccessStateRow.dataset.state = snapshot.state;
+  if (snapshot.lastRequestUnixMs !== null) {
+    const client = snapshot.lastClient ? ` · ${snapshot.lastClient}` : '';
+    agentAccessLastRequest.textContent = `Последний запрос: ${agentAccessTime(snapshot.lastRequestUnixMs)}${client}`;
+    agentAccessLastRequest.hidden = false;
+  } else {
+    agentAccessLastRequest.textContent = '';
+    agentAccessLastRequest.hidden = true;
+  }
+  agentAccessAddress.textContent = snapshot.address ? `Адрес: ${snapshot.address}` : '';
+  agentAccessKeyState.textContent = snapshot.keyPresent ? 'Ключ создан' : 'Ключ не создан';
+  renderAgentAccessError(snapshot.state === 'failed' ? snapshot.errorCategory : agentAccessCommandError);
+  btnEnableAgentAccess.hidden = running;
+  btnDisableAgentAccess.hidden = !running;
+  btnReplaceAgentAccessKey.hidden = !snapshot.keyPresent;
+  syncAgentAccessControls();
+}
+
+function syncAgentAccessControls() {
+  for (const button of [btnEnableAgentAccess, btnDisableAgentAccess, btnReplaceAgentAccessKey]) {
+    button.disabled = agentAccessCommandPending;
+  }
+}
+
+function showAgentAccessCommand(oneTimeCommand) {
+  let transientCommand = oneTimeCommand;
+  agentAccessCommandValue.textContent = transientCommand;
+  agentAccessCopyStatus.textContent = '';
+  const clearAndClose = () => {
+    transientCommand = '';
+    agentAccessCommandValue.textContent = '';
+    agentAccessCopyStatus.textContent = '';
+    btnCopyAgentAccessCommand.onclick = null;
+    btnCloseAgentAccessCommand.onclick = null;
+    agentAccessCommandDialog.oncancel = null;
+    if (agentAccessCommandDialog.open) agentAccessCommandDialog.close();
+    (btnReplaceAgentAccessKey.hidden ? btnEnableAgentAccess : btnReplaceAgentAccessKey).focus();
+  };
+  btnCopyAgentAccessCommand.onclick = () => {
+    void copyTransientText(transientCommand, 'Команда скопирована', agentAccessCopyStatus);
+  };
+  btnCloseAgentAccessCommand.onclick = clearAndClose;
+  agentAccessCommandDialog.oncancel = (event) => {
+    event.preventDefault();
+    clearAndClose();
+  };
+  agentAccessCommandDialog.showModal();
+  btnCopyAgentAccessCommand.focus();
+}
+
+// runAgentAccessCommand runs command, which the panel's control pressed
+// started. When pressed had focus, focus stays in the panel: the command
+// dialog returns it when it closes, and keepAgentAccessFocus otherwise.
+async function runAgentAccessCommand(command, pressed) {
+  if (agentAccessCommandPending) return;
+  const hadFocus = document.activeElement === pressed;
+  agentAccessCommandPending = true;
+  agentAccessCommandError = '';
+  renderAgentAccessError('');
+  syncAgentAccessControls();
+  const result = await command({ expectedRevision: agentAccessSnapshot?.revision ?? 0 });
+  agentAccessCommandPending = false;
+  const oneTimeCommand = result.connectionCommand;
+  result.connectionCommand = '';
+  if (!result.ok) agentAccessCommandError = result.errorCategory;
+  renderAgentAccess(result.snapshot);
+  syncAgentAccessControls();
+  if (!result.ok) renderAgentAccessError(result.errorCategory);
+  if (oneTimeCommand) showAgentAccessCommand(oneTimeCommand);
+  else if (hadFocus) keepAgentAccessFocus(pressed);
+}
+
+// keepAgentAccessFocus puts focus back on pressed after its command, unless
+// the GM moved it elsewhere meanwhile. A control disabled while the command
+// runs, or hidden by its result, drops focus to the page. When the command
+// hid pressed, focus goes to the control that took its place: «Включить» and
+// «Выключить» replace each other, and «Новый ключ» falls back to whichever
+// of them shows.
+function keepAgentAccessFocus(pressed) {
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== pressed) return;
+  [pressed, btnEnableAgentAccess, btnDisableAgentAccess, btnReplaceAgentAccessKey]
+    .find(button => !button.hidden && !button.disabled)?.focus();
+}
+
+// The facade orders `agent-access-status` events and drops stale snapshots.
+desktopAPI.onAgentAccessStatus(renderAgentAccess);
+
+
+// ── «Claude просит подтвердить» cards ──
+// Claude's requests from a client without dialogs wait here for the GM
+// (043 FR-035). A decision calls DecideAgentConfirmation; the card goes when
+// the next agent-confirmations event no longer lists it, so a decision that
+// did not take never hides a waiting request.
+const agentConfirmationPanel = document.getElementById('agentConfirmationPanel');
+const agentConfirmationList = document.getElementById('agentConfirmationList');
+const agentConfirmationOutcomeText = Object.freeze({
+  stale: 'Состояние уже изменилось: действие не применено.',
+  expired: 'Срок подтверждения истёк.',
+  withdrawn: 'Запрос отозван.',
+});
+let agentConfirmationCards = [];
+const agentConfirmationsDeciding = new Set();
+let agentConfirmationTimer = null;
+// A waiting player request is a modal dialog, and a modal dialog makes the
+// rest of the page inert. So while requests wait, the panel moves into the
+// newest open request dialog, where the GM can read and decide both, and it
+// returns to its corner when none is open. Moving the one panel keeps a single
+// set of cards, buttons, and countdowns.
+const agentConfirmationHome = agentConfirmationPanel.nextElementSibling;
+const agentConfirmationRequestDialogs = [];
+
+function hostAgentConfirmations(dialog, open) {
+  const at = agentConfirmationRequestDialogs.indexOf(dialog);
+  if (at !== -1) agentConfirmationRequestDialogs.splice(at, 1);
+  if (open) agentConfirmationRequestDialogs.push(dialog);
+  const host = agentConfirmationRequestDialogs.at(-1)?.querySelector('.terminal-switch-dialog-panel');
+  if (host) {
+    if (agentConfirmationPanel.parentElement !== host) host.append(agentConfirmationPanel);
+  } else if (agentConfirmationPanel.nextElementSibling !== agentConfirmationHome) {
+    agentConfirmationHome.before(agentConfirmationPanel);
+  }
+}
+
+// Keys pressed on Claude's cards stay with the cards (FR-036). Hosted in a
+// player request dialog, the panel would otherwise pass them to the dialog,
+// where Escape rejects the player's request and the arrows move focus to its
+// buttons. The arrows move between the card's own buttons instead, as they do
+// between the dialog's.
+agentConfirmationPanel.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    // A canceled Escape keydown makes no close request, so the request dialog
+    // gets no cancel.
+    event.preventDefault();
+    return;
+  }
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  event.stopPropagation();
+  const decision = event.key === 'ArrowLeft' ? 'confirm' : 'decline';
+  event.target.closest('.agent-confirmation-card')
+    ?.querySelector(`button[data-agent-decision="${decision}"]`)?.focus();
+});
+
+// agentConfirmationHasFocus reports whether the GM is on Claude's cards. A
+// request dialog's cancel checks it, because an engine may still fire cancel
+// for an Escape whose keydown a card canceled.
+function agentConfirmationHasFocus() {
+  return agentConfirmationPanel.contains(document.activeElement);
+}
+
+function agentConfirmationCountdown(expiresAtMs) {
+  const left = Math.ceil((expiresAtMs - Date.now()) / 1000);
+  if (left <= 0) return '';
+  return `ОСТАЛОСЬ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+}
+
+function syncAgentConfirmationCard(item, card) {
+  const countdown = agentConfirmationCountdown(card.expiresAtMs);
+  item.dataset.expired = String(!countdown);
+  item.querySelector('.agent-confirmation-countdown').textContent = countdown || 'ИСТЕКЛО';
+  for (const button of item.querySelectorAll('button[data-agent-decision]')) {
+    button.disabled = !countdown || agentConfirmationsDeciding.has(card.confirmationId);
+  }
+}
+
+function agentConfirmationCard(card) {
+  const item = document.createElement('li');
+  item.className = 'agent-confirmation-card';
+  item.dataset.confirmationId = card.confirmationId;
+  const title = document.createElement('div');
+  title.className = 'agent-confirmation-title';
+  title.textContent = card.title;
+  const effects = document.createElement('ul');
+  effects.className = 'agent-confirmation-effects';
+  for (const line of card.effects) {
+    const effect = document.createElement('li');
+    effect.textContent = line;
+    effects.appendChild(effect);
+  }
+  const countdown = document.createElement('div');
+  countdown.className = 'agent-confirmation-countdown';
+  countdown.setAttribute('role', 'timer');
+  const error = document.createElement('p');
+  error.className = 'agent-confirmation-error';
+  error.setAttribute('role', 'alert');
+  error.hidden = true;
+  const actions = document.createElement('div');
+  actions.className = 'agent-confirmation-actions';
+  for (const [decision, label, style] of [['confirm', 'Подтвердить', 'btn-primary'], ['decline', 'Отклонить', 'btn-danger']]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `btn ${style}`;
+    button.dataset.agentDecision = decision;
+    button.textContent = label;
+    button.addEventListener('click', () => { void decideAgentConfirmation(card, decision, item); });
+    actions.appendChild(button);
+  }
+  item.append(title, effects, countdown, error, actions);
+  syncAgentConfirmationCard(item, card);
+  return item;
+}
+
+function renderAgentConfirmations() {
+  const shown = new Map([...agentConfirmationList.children].map(item => [item.dataset.confirmationId, item]));
+  const items = agentConfirmationCards.map(card => {
+    const item = shown.get(card.confirmationId) ?? agentConfirmationCard(card);
+    syncAgentConfirmationCard(item, card);
+    return item;
+  });
+  agentConfirmationList.replaceChildren(...items);
+  agentConfirmationPanel.hidden = items.length === 0;
+  if (items.length && agentConfirmationTimer === null) {
+    agentConfirmationTimer = setInterval(() => {
+      for (const card of agentConfirmationCards) {
+        const item = agentConfirmationList.querySelector(`[data-confirmation-id="${CSS.escape(card.confirmationId)}"]`);
+        if (item) syncAgentConfirmationCard(item, card);
+      }
+    }, 1000);
+  } else if (!items.length && agentConfirmationTimer !== null) {
+    clearInterval(agentConfirmationTimer);
+    agentConfirmationTimer = null;
+  }
+}
+
+async function decideAgentConfirmation(card, decision, item) {
+  if (agentConfirmationsDeciding.has(card.confirmationId)) return;
+  agentConfirmationsDeciding.add(card.confirmationId);
+  const error = item.querySelector('.agent-confirmation-error');
+  error.hidden = true;
+  syncAgentConfirmationCard(item, card);
+  const result = await desktopAPI.decideAgentConfirmation({ confirmationId: card.confirmationId, decision });
+  if (result.ok) return;
+  agentConfirmationsDeciding.delete(card.confirmationId);
+  error.textContent = agentConfirmationOutcomeText[result.outcome] || 'Решение не принято: повторите попытку.';
+  error.hidden = false;
+  syncAgentConfirmationCard(item, card);
+}
+
+// The facade delivers only newer events, oldest card first.
+desktopAPI.onAgentConfirmations((confirmations) => {
+  agentConfirmationCards = [...confirmations.cards];
+  const waiting = new Set(agentConfirmationCards.map(card => card.confirmationId));
+  for (const id of [...agentConfirmationsDeciding]) {
+    if (!waiting.has(id)) agentConfirmationsDeciding.delete(id);
+  }
+  renderAgentConfirmations();
+});
+
+btnEnableAgentAccess.addEventListener('click', () => {
+  void runAgentAccessCommand(desktopAPI.enableAgentAccess, btnEnableAgentAccess);
+});
+btnDisableAgentAccess.addEventListener('click', () => {
+  void runAgentAccessCommand(desktopAPI.disableAgentAccess, btnDisableAgentAccess);
+});
+btnReplaceAgentAccessKey.addEventListener('click', () => {
+  if (agentAccessCommandPending) return;
+  agentAccessReplaceDialog.showModal();
+  btnCancelAgentAccessReplace.focus();
+});
+btnCancelAgentAccessReplace.addEventListener('click', () => {
+  agentAccessReplaceDialog.close();
+  btnReplaceAgentAccessKey.focus();
+});
+agentAccessReplaceDialog.addEventListener('cancel', (event) => {
+  event.preventDefault();
+  agentAccessReplaceDialog.close();
+  btnReplaceAgentAccessKey.focus();
+});
+btnConfirmAgentAccessReplace.addEventListener('click', () => {
+  agentAccessReplaceDialog.close();
+  btnReplaceAgentAccessKey.focus();
+  void runAgentAccessCommand(desktopAPI.replaceAgentAccessKey, btnReplaceAgentAccessKey);
+});
+
 publicAccessForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (publicAccessCommandPending) return;
@@ -1759,7 +2150,10 @@ function renderCommandRules() {
   container.replaceChildren(...groups);
 }
 
-async function loadSession(session, filePath, authoringRevision) {
+// installSession makes session, stored at filePath, the open document with
+// an empty undo history and no held edits.
+function installSession(session, filePath, authoringRevision) {
+  clearSessionCheck();
   newestDurableRevision = 0;
   delete saveStatus.dataset.savedRevision;
   state.session        = session;
@@ -1775,12 +2169,27 @@ async function loadSession(session, filePath, authoringRevision) {
   state.liveHack         = null;
 
   sessionFileLabel.textContent = filePath;
-  startScreen.style.display = 'none';
-  mainLayout.style.display  = 'flex';
+  showMainLayout();
   playerView.nodes = new Map();
   renderAll();
   void refreshPlayerView();
+}
 
+// showMainLayout leaves the start screen for the open session's layout. The
+// «ПОМОЩНИК CLAUDE» section, which the start screen shows so the GM can turn
+// access on before any session is open (043 FR-001), moves to the side
+// panel below «ПУБЛИЧНЫЙ ДОСТУП». It is the same section, so its state and
+// handlers stay, and its control that had focus keeps it.
+function showMainLayout() {
+  const focused = agentAccessSection.contains(document.activeElement) ? document.activeElement : null;
+  publicAccessSection.after(agentAccessSection);
+  startScreen.style.display = 'none';
+  mainLayout.style.display  = 'flex';
+  focused?.focus();
+}
+
+async function loadSession(session, filePath, authoringRevision) {
+  installSession(session, filePath, authoringRevision);
   if (session.playerConfig) {
     await runPlayerConfigCommand(
       () => desktopAPI.loadReferencedPlayerConfig(),
@@ -1791,12 +2200,59 @@ async function loadSession(session, filePath, authoringRevision) {
   }
 }
 
+// PLAYER_CONFIG_DIALOGS are the dialogs that act on the loaded player
+// configuration.
+const PLAYER_CONFIG_DIALOGS = '#playerDeleteDialog[open]';
+// DOCUMENT_DIALOGS are the dialogs that edit or act on the open session or
+// its player configuration.
+const DOCUMENT_DIALOGS = 'dialog.facility-dialog[open], dialog.terminal-group-dialog[open], '
+  + `#createTerminalDialog[open], #entryBlockCommandDialog[open], ${PLAYER_CONFIG_DIALOGS}`;
+
+// cancelDialogs closes the open dialogs that selector matches as on Escape.
+function cancelDialogs(selector) {
+  for (const dialog of document.querySelectorAll(selector)) {
+    dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+  }
+}
+
+// applyDocumentChange installs a session or player-configuration link that
+// Claude opened or created (FR-026), as the Overseer installs the result of
+// its own command. An opened session replaces the document: the dialogs
+// working on the old one close as on Escape, and the undo history and held
+// edits go. Claude's open loads the linked player configuration itself, and
+// the coordination state shows it. A new link closes the dialogs working on
+// the player configuration it replaced, even one with the same characters.
+function applyDocumentChange(session, change, revision) {
+  if (change.opened) {
+    cancelDialogs(DOCUMENT_DIALOGS);
+    installSession(session, change.filePath, change.authoringRevision);
+    setPlayerConfigError(session.playerConfig ? '' : 'ВЫБЕРИТЕ ИЛИ СОЗДАЙТЕ КОНФИГУРАЦИЮ ИГРОКОВ');
+    return;
+  }
+  cancelDialogs(PLAYER_CONFIG_DIALOGS);
+  applyAuthoredSession(session, change.authoringRevision, revision);
+  setPlayerConfigError('');
+  renderAll();
+}
+
 // ── Authoring: one save model ───────────────────────────────
 // Every applied edit is one SaveAuthoring request. Requests go one at a time
-// and in order; a rejected edit reverts only itself. The server keeps every
-// live value (executed commands, device states, fault activity), so authoring
-// never overwrites live play.
+// and in order; a rejected edit reverts only itself. The GM's group changes
+// take turns with them (submitTerminalGroupCandidate), so the window never
+// takes the result of its own change for another action's. The server keeps
+// every live value (executed commands, device states, fault activity), so
+// authoring never overwrites live play.
 const AUTHORING_HISTORY_LIMIT = 20;
+// STALE_EDIT_MESSAGE says why an edit based on an older session is not saved.
+const STALE_EDIT_MESSAGE = 'СЕССИЯ ИЗМЕНИЛАСЬ ДРУГИМ ДЕЙСТВИЕМ — ПРАВКА НЕ ПРИМЕНЕНА';
+// DELETED_ITEM_REASON says why an edit of an item another action deleted
+// meanwhile is not saved. Alone, it serves the edits without a dialog to
+// close or whose item no undo brings back: the inline terminal rename and a
+// group rename (a group change forms no undo entry).
+const DELETED_ITEM_REASON = 'ЭЛЕМЕНТ УДАЛЁН ДРУГИМ ДЕЙСТВИЕМ — ПРАВКА НЕ ПРИМЕНЕНА';
+// DELETED_EDIT_MESSAGE says why a dialog's edit of an item another action
+// deleted meanwhile is not saved, and how to bring the item back.
+const DELETED_EDIT_MESSAGE = `${DELETED_ITEM_REASON}; ЧТОБЫ ВЕРНУТЬ ЕГО, ЗАКРОЙТЕ ОКНО И ОТМЕНИТЕ УДАЛЕНИЕ`;
 const authoring = {
   generation: 0,
   revision: 0,
@@ -1804,6 +2260,18 @@ const authoring = {
   lastSavedAt: null,
   queue: [],
   inFlight: null,
+  // overtaking keeps the Claude steps whose events arrived during the save in
+  // flight without following the revision the window holds.
+  overtaking: [],
+  // adopted keeps, oldest first, one { from, to, before, after, redo, steps }
+  // range for each result of an Overseer change that installed a newer
+  // authoring revision before the events of the Claude steps it carried:
+  // from and before are the revision and the session the window held until
+  // then, to and after the ones the result installed, redo the redo entries
+  // the window held then, and steps the Claude steps of the range whose
+  // events arrived, by the revision each follows (attributeAdoptedStep,
+  // attributeAdoptedLink).
+  adopted: [],
   held: [],
   error: null,
   historyError: null,
@@ -1821,6 +2289,8 @@ function resetAuthoring(session, authoringRevision) {
   authoring.lastSavedAt = null;
   authoring.queue = [];
   authoring.inFlight = null;
+  authoring.overtaking = [];
+  authoring.adopted = [];
   authoring.held = [];
   authoring.error = null;
   authoring.historyError = null;
@@ -1828,6 +2298,7 @@ function resetAuthoring(session, authoringRevision) {
   authoring.undo = [];
   authoring.redo = [];
   unappliedInputs.clear();
+  terminalRenameDraft = null;
   for (const resolve of authoring.idleWaiters.splice(0)) resolve();
 }
 
@@ -1864,9 +2335,27 @@ function mergeLiveValues(target, source) {
   return target;
 }
 
+// stableKey is a comparison key for an authored value: sorted keys and no
+// empty values, so local and server copies compare equal.
+function stableKey(value) {
+  const normalize = item => {
+    if (Array.isArray(item)) return item.map(normalize);
+    if (!item || typeof item !== 'object') return item;
+    const result = {};
+    for (const key of Object.keys(item).sort((a, b) => a.localeCompare(b))) {
+      const normalized = normalize(item[key]);
+      const empty = normalized === undefined || normalized === null || normalized === ''
+        || (Array.isArray(normalized) && !normalized.length)
+        || (typeof normalized === 'object' && !Object.keys(normalized).length);
+      if (!empty) result[key] = normalized;
+    }
+    return result;
+  };
+  return JSON.stringify(normalize(value) ?? null);
+}
+
 // authoredKey is a stable comparison key for the authored configuration: the
-// session without live values or terminal groups, with sorted keys and
-// without empty values, so local and server documents compare equal.
+// session without live values or terminal groups.
 function authoredKey(session) {
   if (!session) return '';
   const copy = structuredClone(session);
@@ -1877,19 +2366,7 @@ function authoredKey(session) {
     for (const device of copy.facility.devices || []) delete device.currentStateId;
     for (const condition of copy.facility.conditions || []) delete condition.currentActive;
   }
-  const normalize = value => {
-    if (Array.isArray(value)) return value.map(normalize);
-    if (!value || typeof value !== 'object') return value;
-    const result = {};
-    for (const key of Object.keys(value).sort()) {
-      const item = normalize(value[key]);
-      const empty = item === undefined || item === null || item === ''
-        || (Array.isArray(item) && !item.length) || (typeof item === 'object' && !Object.keys(item).length);
-      if (!empty) result[key] = item;
-    }
-    return result;
-  };
-  return JSON.stringify(normalize(copy));
+  return stableKey(copy);
 }
 
 // replaceAuthoredContent swaps the authored configuration of session for that
@@ -1901,11 +2378,30 @@ function replaceAuthoredContent(session, source) {
   Object.assign(session, replacement);
 }
 
+// installTerminalGroups shows the terminal groups of a newer server session.
+// Groups change only by a group replacement, the Overseer's or Claude's:
+// saves keep the server's groups, as they keep its live values. So the window
+// takes them from every newer session, and a group edit is based on the
+// groups of the session revision it names.
+function installTerminalGroups(session) {
+  if (!session?.terminalGroups?.length) return;
+  for (const target of [state.session, authoring.lastSaved]) {
+    if (target) target.terminalGroups = structuredClone(session.terminalGroups);
+  }
+}
+
 // applyLiveSession installs a server result that changed live values only.
-function applyLiveSession(session, revision = 0) {
-  if (!session || !state.session) return;
+// generation is the authoring generation the result was requested in. A
+// result of a document the window no longer holds changes nothing: it brings
+// none of that document's live values or groups into the open one and never
+// raises the revision the open document's events must pass. Session-state
+// events need no generation, because the App announces an opened document
+// after every event of the one it replaces.
+function applyLiveSession(session, revision = 0, generation = authoring.generation) {
+  if (!session || !state.session || generation !== authoring.generation) return;
   mergeLiveValues(state.session, session);
   if (authoring.lastSaved) mergeLiveValues(authoring.lastSaved, session);
+  if (Number(revision) > newestDurableRevision) installTerminalGroups(session);
   // A live change may make a rejected undo or redo possible again.
   authoring.historyError = null;
   newestDurableRevision = Math.max(newestDurableRevision, Number(revision) || 0);
@@ -1913,10 +2409,37 @@ function applyLiveSession(session, revision = 0) {
   void refreshPlayerView();
 }
 
+// canonicalOutdated reports whether a canonical session the server returned
+// at authoringRevision and session revision is older than what the window
+// installed: a Claude step's event can reach the window before the result
+// of an Overseer change the server applied or refused before that step
+// (FR-018, FR-058). The authoring revision orders authored content; at the
+// same authoring revision, or when it is unknown (0), the session revision
+// orders the rest. An unknown session revision (0) is never older.
+function canonicalOutdated(authoringRevision, revision) {
+  const authored = Number(authoringRevision) || 0;
+  if (authored && authored !== authoring.revision) return authored < authoring.revision;
+  const durable = Number(revision) || 0;
+  return durable > 0 && durable < newestDurableRevision;
+}
+
 // applyAuthoredSession installs a server result that changed the authored
 // configuration outside the save pipeline (groups, player configuration).
-function applyAuthoredSession(session, authoringRevision, revision = 0) {
-  if (!session) return;
+// A result older than what the window installed changes nothing, so it
+// never takes back a newer Claude step or its undo entry. fromResult marks
+// the result of the Overseer's own change, which may already carry a Claude
+// step whose event has not arrived; unapplied form input on an item such a
+// step changed becomes stale, as when its event installs the step (043 Edge
+// Case). Only a refused change can carry such a step, so only its result is
+// adopted (adoptResultRevision): a change the server applied was checked
+// against the session revision the window held, so its result brings the
+// change's own revision alone.
+function applyAuthoredSession(session, authoringRevision, revision = 0, { fromResult = false, refused = false } = {}) {
+  if (!session || canonicalOutdated(authoringRevision, revision)) return;
+  if (fromResult) {
+    if (refused) adoptResultRevision(authoringRevision, session);
+    markStaleUnappliedInputs(authoring.lastSaved, session);
+  }
   if (Number(authoringRevision) > 0) authoring.revision = Number(authoringRevision);
   authoring.lastSaved = structuredClone(session);
   if (authoringBusy()) mergeLiveValues(state.session, session);
@@ -1924,6 +2447,130 @@ function applyAuthoredSession(session, authoringRevision, revision = 0) {
   newestDurableRevision = Math.max(newestDurableRevision, Number(revision) || 0);
   saveStatus.dataset.savedRevision = String(newestDurableRevision);
   void refreshPlayerView();
+}
+
+// applyAgentAuthoringChange installs a step Claude saved (feature 043). When
+// the step follows the authoring revision the Overseer works on, it becomes
+// one undo entry labelled as Claude's, so one «ОТМЕНИТЬ» removes all of it.
+// That holds while a save is queued or in flight too: the server accepted
+// Claude's step against the revision the Overseer holds, so a save sent
+// against it comes back stale and its edits are held for «ПРИМЕНИТЬ СНОВА»;
+// the working copy keeps them until then. When the Overseer is idle on
+// another revision, the step shows without an entry; while it is busy on
+// another revision, or its own group change is in flight, this returns false
+// and the event applies as a live change. The step then waits in
+// authoring.overtaking: it may follow the save or group change in flight,
+// whose result has not arrived yet, and installOvertakingSteps brings it in
+// with its entry once that result does. A step that changed only terminal
+// groups, Claude's group replacement, shows at once, also while a save is in
+// flight, and forms no entry, as the Overseer's own group changes do not:
+// «ОТМЕНИТЬ» saves authored content, and a save keeps the groups. Unapplied
+// form input on an item the step changed becomes stale (043 Edge Case).
+function applyAgentAuthoringChange(session, change, revision) {
+  const attributable = change.previousAuthoringRevision === authoring.revision;
+  if (!attributable && (authoringBusy() || terminalGroupSending)) {
+    if (overseerChangeInFlight()) authoring.overtaking.push({ session, change, revision });
+    return false;
+  }
+  const before = authoring.lastSaved;
+  applyAuthoredSession(session, change.authoringRevision, revision);
+  installTerminalGroups(session);
+  markStaleUnappliedInputs(before, authoring.lastSaved);
+  authoring.historyError = null;
+  if (attributable) recordAgentStep(change.label, before, authoring.lastSaved, authoring.revision, authoring.redo);
+  return true;
+}
+
+// recordAgentStep makes Claude's step from before to after, which brought
+// authoring revision revision, one undo entry labelled as Claude's
+// (addUndoEntry). A step that changed only terminal groups forms none, as
+// the Overseer's own group changes do not. An entry drops the redo entries
+// of staleRedo: the window held them when the step landed, and the step
+// changed the session they would restore.
+function recordAgentStep(label, before, after, revision, staleRedo) {
+  if (authoredKey(before) === authoredKey(after)) return;
+  authoring.redo = authoring.redo.filter(entry => !staleRedo.includes(entry));
+  addUndoEntry({ label: `CLAUDE: ${label}`, before, after, revision });
+}
+
+// addUndoEntry adds entry to the undo history in the order of the authoring
+// revisions the entries' steps brought, so a Claude step whose event arrives
+// after the window's own newer saves goes below their entries
+// (attributeAdoptedStep). The history keeps the newest
+// AUTHORING_HISTORY_LIMIT entries.
+function addUndoEntry(entry) {
+  const newer = authoring.undo.findIndex(other => other.revision > entry.revision);
+  authoring.undo.splice(newer < 0 ? authoring.undo.length : newer, 0, entry);
+  if (authoring.undo.length > AUTHORING_HISTORY_LIMIT) {
+    authoring.undo.shift();
+    authoring.historyTrimmed = true;
+  }
+}
+
+// adoptResultRevision remembers the range of Claude steps the result of an
+// Overseer change, a stale save refusal or a refused group change, carries
+// before their events arrive: from the revision and the session the window
+// held until then to the newer authoring revision authoringRevision and its
+// session. The range waits for those events also after the window's later
+// changes move its authoring revision on (attributeAdoptedStep).
+function adoptResultRevision(authoringRevision, session) {
+  const to = Number(authoringRevision) || 0;
+  if (to <= authoring.revision) return;
+  authoring.adopted.push({
+    from: authoring.revision, to, before: authoring.lastSaved, after: structuredClone(session),
+    redo: authoring.redo.slice(), steps: new Map(),
+  });
+}
+
+// attributeAdoptedStep gives Claude's steps their «CLAUDE: …» undo entries
+// when the result of an Overseer change already installed them before their
+// events arrived (FR-018, FR-058): one after another, the steps lead from the
+// revision the window held before that result to the one the result
+// installed. Their events then follow older revisions, so
+// applyAgentAuthoringChange alone would show them without entries. It keeps
+// each event of such a range, given with its session, until the steps it
+// has cover the whole range, then adds one entry per step in revision order,
+// so one «ОТМЕНИТЬ» removes only Claude's last step. That holds after the
+// window's own later saves too: their entries are newer and stay above the
+// steps', so «ОТМЕНИТЬ» takes them back first, and the redo entries they
+// left stay. A step with a null label, Claude's player-configuration link
+// (attributeAdoptedLink), forms no entry but is the next step's before. It
+// reports whether the event belongs to a range.
+function attributeAdoptedStep(change, session) {
+  const from = change.previousAuthoringRevision;
+  const to = change.authoringRevision;
+  const index = authoring.adopted.findIndex(range => range.from <= from && from < to && to <= range.to);
+  if (index < 0) return false;
+  const range = authoring.adopted[index];
+  range.steps.set(from, { label: change.label, session, to });
+  const chain = [];
+  for (let revision = range.from; revision !== range.to; revision = chain.at(-1).to) {
+    const step = range.steps.get(revision);
+    if (!step) return true;
+    chain.push(step);
+  }
+  authoring.adopted.splice(index, 1);
+  let before = range.before;
+  for (const [position, step] of chain.entries()) {
+    const after = position === chain.length - 1 ? range.after : structuredClone(step.session);
+    if (step.label !== null) recordAgentStep(step.label, before, after, step.to, range.redo);
+    before = after;
+  }
+  return true;
+}
+
+// attributeAdoptedLink counts the step of Claude's player-configuration link,
+// which an agent path command announces with its document change and no
+// attribution, as a step of the range attributeAdoptedStep follows, so the
+// Claude step after it still forms its entry (FR-018, FR-058). A link that
+// changed the reference moved the authoring revision by one; it forms no
+// entry, as the GM's own link does not. A link the range already holds a
+// step for, as one that left the reference and the revision unchanged, adds
+// nothing. It reports whether the link completed or joined the range.
+function attributeAdoptedLink(documentChange, session) {
+  const to = Number(documentChange.authoringRevision) || 0;
+  if (!to || authoring.adopted.some(range => range.steps.has(to - 1))) return false;
+  return attributeAdoptedStep({ previousAuthoringRevision: to - 1, authoringRevision: to, label: null }, session);
 }
 
 // commitAuthoringEdit applies one edit to the working copy and queues its
@@ -1951,7 +2598,9 @@ function commitAuthoringEdit({ label, scope = 'terminal', mutate, reopen = null,
 }
 
 async function pumpAuthoringQueue() {
-  if (authoring.inFlight) return;
+  // A save waits for the GM's group change on its way: its result moves the
+  // authoring revision the save is checked against.
+  if (authoring.inFlight || terminalGroupSending) return;
   if (!authoring.queue.length) {
     for (const resolve of authoring.idleWaiters.splice(0)) resolve();
     return;
@@ -1970,8 +2619,39 @@ async function pumpAuthoringQueue() {
   if (result.ok) acceptAuthoringSave(edit, result);
   else if (result.failure === 'stale-revision') holdStaleAuthoringEdits(edit, result);
   else rejectAuthoringEdit(edit, result);
+  installOvertakingSteps();
   renderAll();
   void pumpAuthoringQueue();
+}
+
+// overseerChangeInFlight reports whether an Overseer save or group change
+// is on its way to the server, so a Claude step that does not follow the
+// window's authoring revision may follow that change.
+function overseerChangeInFlight() {
+  return Boolean(authoring.inFlight) || terminalGroupSending;
+}
+
+// installOvertakingSteps installs, in order, the Claude steps whose events
+// reached the window before the result of an Overseer change, once that
+// result is in (FR-018, FR-058). A step that follows the revision the
+// result brought forms its «CLAUDE: …» undo entry above the change's own; a
+// step the canonical session already holds is dropped; one that may follow
+// another Overseer change still in flight keeps waiting; any other newer
+// step shows without an entry. Edits queued behind an installed step were
+// made on the session before it, and the server would refuse them as stale,
+// so they are held for «ПРИМЕНИТЬ СНОВА» at once.
+function installOvertakingSteps() {
+  let installed = false;
+  for (const step of authoring.overtaking.splice(0)) {
+    const { session, change, revision } = step;
+    if (change.authoringRevision <= authoring.revision) continue;
+    if (change.previousAuthoringRevision !== authoring.revision && overseerChangeInFlight()) {
+      authoring.overtaking.push(step);
+      continue;
+    }
+    installed = applyAgentAuthoringChange(session, change, revision) || installed;
+  }
+  if (installed && authoring.queue.length) holdEdits(authoring.queue);
 }
 
 function acceptAuthoringSave(edit, result) {
@@ -1983,17 +2663,14 @@ function acceptAuthoringSave(edit, result) {
   saveStatus.dataset.savedRevision = String(newestDurableRevision);
   if (result.changed) {
     if (edit.kind === 'edit') {
-      authoring.undo.push({ label: edit.label, before: previous, after: authoring.lastSaved });
-      if (authoring.undo.length > AUTHORING_HISTORY_LIMIT) {
-        authoring.undo.shift();
-        authoring.historyTrimmed = true;
-      }
+      addUndoEntry({ label: edit.label, before: previous, after: authoring.lastSaved, revision: authoring.revision });
     } else if (edit.kind === 'undo') {
       authoring.undo = authoring.undo.filter(entry => entry !== edit.entry);
       authoring.redo.push(edit.entry);
     } else if (edit.kind === 'redo') {
       authoring.redo = authoring.redo.filter(entry => entry !== edit.entry);
-      authoring.undo.push(edit.entry);
+      edit.entry.revision = authoring.revision;
+      addUndoEntry(edit.entry);
     }
   }
   if (authoring.queue.length) mergeLiveValues(state.session, result.session);
@@ -2027,13 +2704,29 @@ function rejectAuthoringEdit(edit, result) {
   edit.reopen?.(message, failure);
 }
 
+// holdStaleAuthoringEdits installs the session that won over a stale save and
+// holds the save's edits and those queued behind it. A refusal older than
+// what the window installed meanwhile, a Claude step whose event arrived
+// first, installs nothing: the held edits then show over that newer step.
+// A refusal that brings a Claude step before its event is remembered, so the
+// event still forms the step's undo entry (attributeAdoptedStep).
 function holdStaleAuthoringEdits(edit, result) {
-  if (Number(result.authoringRevision) > 0) authoring.revision = result.authoringRevision;
-  if (result.session) authoring.lastSaved = structuredClone(result.session);
-  authoring.held = [edit, ...authoring.queue].filter(held => held.kind === 'edit');
+  if (result.session && !canonicalOutdated(result.authoringRevision, result.sessionRevision)) {
+    adoptResultRevision(result.authoringRevision, result.session);
+    if (Number(result.authoringRevision) > 0) authoring.revision = result.authoringRevision;
+    markStaleUnappliedInputs(authoring.lastSaved, result.session);
+    authoring.lastSaved = structuredClone(result.session);
+  }
+  holdEdits([edit, ...authoring.queue]);
+}
+
+// holdEdits holds edits that another change made stale for «ПРИМЕНИТЬ
+// СНОВА» and shows the last saved session without them.
+function holdEdits(edits) {
+  authoring.held = edits.filter(held => held.kind === 'edit');
   authoring.queue = [];
   state.session = structuredClone(authoring.lastSaved);
-  authoring.error = { message: 'СЕССИЯ ИЗМЕНИЛАСЬ ДРУГИМ ДЕЙСТВИЕМ — ПРАВКА НЕ ПРИМЕНЕНА', label: edit.label, stale: true };
+  authoring.error = { message: STALE_EDIT_MESSAGE, label: edits[0].label, stale: true };
 }
 
 // reapplyHeldEdits runs the edits rejected as stale again, in order, on the
@@ -2070,6 +2763,182 @@ function renderSaveStatus() {
   renderAuthoringControls();
 }
 
+// ── Session check («ПРОВЕРИТЬ СЕССИЮ», 043 User Story 7) ────
+// The report of the check Claude's check_session runs: the checked
+// revision, the problems, then the notes, each with its Russian kind and its
+// item, which opens the item's editor where one exists. The next check
+// replaces it, and another session opening clears it.
+const btnCheckSession = document.getElementById('btnCheckSession');
+const sessionCheckReport = document.getElementById('sessionCheckReport');
+const sessionCheckRevision = document.getElementById('sessionCheckRevision');
+const sessionCheckSummary = document.getElementById('sessionCheckSummary');
+const sessionCheckError = document.getElementById('sessionCheckError');
+const sessionCheckProblems = document.getElementById('sessionCheckProblems');
+const sessionCheckNotes = document.getElementById('sessionCheckNotes');
+
+const SESSION_FINDING_KIND_LABELS = Object.freeze({
+  validation: 'ОШИБКА ПРОВЕРКИ',
+  'unrecoverable-block': 'БЛОКИРОВКА БЕЗ ВОССТАНОВЛЕНИЯ',
+  'group-membership': 'ГРУППЫ ТЕРМИНАЛОВ',
+  'player-config-missing': 'НЕТ КОНФИГУРАЦИИ ИГРОКОВ',
+  'character-field': 'ОШИБКА ПЕРСОНАЖА',
+  'unreached-state': 'НЕДОСТИЖИМОЕ СОСТОЯНИЕ',
+  'unused-transition': 'НЕИСПОЛЬЗУЕМЫЙ ПЕРЕХОД',
+  'empty-content': 'ПУСТОЕ СОДЕРЖИМОЕ',
+});
+
+// sessionCheckRequest numbers the checks. Only the newest one shows, and
+// clearing the report makes every check still running stale.
+let sessionCheckRequest = 0;
+
+function clearSessionCheck() {
+  sessionCheckRequest++;
+  btnCheckSession.disabled = false;
+  sessionCheckReport.hidden = true;
+  sessionCheckReport.removeAttribute('aria-busy');
+  sessionCheckRevision.textContent = '';
+  sessionCheckSummary.textContent = '';
+  setOverseerSinkText(sessionCheckError, '');
+  sessionCheckError.hidden = true;
+  sessionCheckProblems.replaceChildren();
+  sessionCheckNotes.replaceChildren();
+}
+
+async function runSessionCheck() {
+  if (!state.session) return;
+  const request = ++sessionCheckRequest;
+  btnCheckSession.disabled = true;
+  sessionCheckReport.hidden = false;
+  sessionCheckReport.setAttribute('aria-busy', 'true');
+  sessionCheckSummary.textContent = 'ПРОВЕРКА…';
+  const result = await desktopAPI.checkSession();
+  if (request !== sessionCheckRequest) return;
+  btnCheckSession.disabled = false;
+  sessionCheckReport.removeAttribute('aria-busy');
+  if (!result.ok) {
+    sessionCheckSummary.textContent = '';
+    setOverseerSinkText(sessionCheckError, 'НЕ УДАЛОСЬ ПРОВЕРИТЬ СЕССИЮ: СЕССИЯ НЕ ОТКРЫТА');
+    sessionCheckError.hidden = false;
+    return;
+  }
+  renderSessionCheck(result);
+}
+
+function renderSessionCheck(result) {
+  setOverseerSinkText(sessionCheckError, '');
+  sessionCheckError.hidden = true;
+  sessionCheckReport.dataset.sessionRevision = String(result.sessionRevision);
+  sessionCheckReport.dataset.authoringRevision = String(result.authoringRevision);
+  sessionCheckRevision.textContent = `ПРОВЕРЕНА РЕВИЗИЯ СЕССИИ ${result.sessionRevision}`;
+  sessionCheckSummary.textContent = [
+    result.problems.length ? `ПРОБЛЕМ: ${result.problems.length}` : 'ПРОБЛЕМ НЕТ',
+    result.notes.length ? `ЗАМЕТОК: ${result.notes.length}` : 'ЗАМЕТОК НЕТ',
+  ].join(' · ');
+  renderSessionFindings(sessionCheckProblems, result.problems, 'ПРОБЛЕМ НЕ НАЙДЕНО');
+  renderSessionFindings(sessionCheckNotes, result.notes, 'ЗАМЕТОК НЕТ');
+}
+
+function renderSessionFindings(list, findings, empty) {
+  if (!findings.length) {
+    const item = document.createElement('li');
+    item.className = 'session-check-empty';
+    item.textContent = empty;
+    list.replaceChildren(item);
+    return;
+  }
+  list.replaceChildren(...findings.map(sessionFindingItem));
+}
+
+function sessionFindingItem(finding) {
+  const item = document.createElement('li');
+  item.className = 'session-check-finding';
+  item.dataset.kind = finding.kind;
+  item.dataset.severity = finding.severity;
+  const kind = document.createElement('span');
+  kind.className = 'session-check-kind';
+  kind.textContent = SESSION_FINDING_KIND_LABELS[finding.kind];
+  const message = document.createElement('span');
+  message.className = 'session-check-message';
+  message.textContent = finding.message;
+  item.append(kind, message);
+  const target = sessionFindingTarget(finding);
+  if (target.label) {
+    const link = document.createElement(target.open ? 'button' : 'span');
+    link.className = 'session-check-item';
+    link.textContent = target.label;
+    if (target.open) {
+      link.type = 'button';
+      link.addEventListener('click', target.open);
+    }
+    item.append(link);
+  }
+  return item;
+}
+
+// sessionFindingTarget names the item a finding concerns with the names of
+// the open session, and opens the item's editor: a fault, a device with its
+// transition, a menu item, a terminal, or the roster.
+function sessionFindingTarget(finding) {
+  const session = state.session;
+  const facility = session?.facility;
+  const terminal = session?.terminals?.find(value => value.id === finding.terminalId);
+  const node = terminal && finding.nodeId ? locateNode(terminal.root, finding.nodeId)?.node : null;
+  const device = facility?.devices?.find(value => value.id === finding.deviceId);
+  const transition = device?.transitions?.find(value => value.id === finding.transitionId);
+  const condition = facility?.conditions?.find(value => value.id === finding.conditionId);
+  const group = session?.terminalGroups?.find(value => value.id === finding.groupId);
+  const character = state.coordination?.roster?.find(value => value.id === finding.characterId);
+  const parts = [];
+  if (finding.conditionId) parts.push(`неисправность «${condition?.name || finding.conditionId}»`);
+  if (finding.deviceId) {
+    const facets = [`устройство «${device?.name || finding.deviceId}»`];
+    if (finding.stateId) facets.push(`состояние «${facilityStateName(device, finding.stateId)}»`);
+    if (finding.transitionId) facets.push(`переход «${transition?.name || finding.transitionId}»`);
+    parts.push(facets.join(', '));
+  }
+  if (finding.terminalId) parts.push(`терминал «${terminal?.name || finding.terminalId}»`);
+  if (finding.nodeId) parts.push(`пункт «${node?.name || finding.nodeId}»`);
+  if (finding.groupId) parts.push(`группа «${group?.name || finding.groupId}»`);
+  if (finding.characterId) parts.push(`персонаж «${character?.name || finding.characterId}»`);
+  const text = parts.join(' · ');
+  const label = text && text[0].toUpperCase() + text.slice(1);
+
+  let open = null;
+  if (condition) {
+    open = () => { selectWorkspace('facility'); openFacilityConditionDialog(condition.id); };
+  } else if (device && transition) {
+    open = () => { selectWorkspace('facility'); openFacilityDeviceTransition(device.id, transition.id); };
+  } else if (device) {
+    open = () => {
+      selectWorkspace('facility');
+      selectedFacilityDeviceID = device.id;
+      renderFacilityWorkspace();
+      openFacilityDeviceDialog(device.id);
+    };
+  } else if (terminal) {
+    open = () => showSessionFindingTerminal(terminal, node);
+  } else if (character) {
+    open = showPlayerManagement;
+  }
+  return { label, open };
+}
+
+// showSessionFindingTerminal opens the «ТЕРМИНАЛЫ» workspace on terminal,
+// with node selected and its folders expanded when one is given.
+function showSessionFindingTerminal(terminal, node) {
+  state.editTerminalId = terminal.id;
+  state.selectedNodeId = node?.id || null;
+  for (let located = node && locateNode(terminal.root, node.id); located?.parent;
+    located = locateNode(terminal.root, located.parent.id)) {
+    state.expanded.add(located.parent.id);
+  }
+  selectWorkspace('terminal');
+  renderAll();
+}
+
+btnCheckSession.addEventListener('click', () => { void runSessionCheck(); });
+document.getElementById('btnCloseSessionCheck').addEventListener('click', clearSessionCheck);
+
 // ── Unapplied input (R7) ────────────────────────────────────
 // unappliedInputs keeps form input that is not applied yet, keyed by surface
 // and entity, so a tab switch or a live re-render shows it again.
@@ -2097,7 +2966,8 @@ function surfaceFields(container, surface) {
 
 // showUnappliedInput fills container's fields for surface: staged input where
 // there is some, the applied values elsewhere. surface is { key, label,
-// exists, applied, blocks? }, or null when the form shows no entity.
+// exists, item, applied, blocks? }, or null when the form shows no entity;
+// item(session) returns what the form edits of its entity in session.
 function showUnappliedInput(container, surface) {
   if (!surface) unappliedSurfaces.delete(container);
   else unappliedSurfaces.set(container, surface);
@@ -2121,20 +2991,192 @@ function showUnappliedInput(container, surface) {
   return staged || null;
 }
 
+// stageUnappliedInput keeps the fields of container the GM changed. Only
+// those: the other fields show the item as it is now, so when another actor
+// changes the item, they show its newer values and applying the input never
+// takes those values back (043 Edge Case).
 function stageUnappliedInput(container) {
   const surface = unappliedSurfaces.get(container);
   if (!surface || unappliedRestoring) return;
   const values = {};
-  let changed = false;
   for (const field of surfaceFields(container, surface)) {
-    values[field.id] = fieldValue(field);
-    if (values[field.id] !== surface.applied[field.id]) changed = true;
+    const value = fieldValue(field);
+    if (value !== surface.applied[field.id]) values[field.id] = value;
   }
   const blocks = surface.blocks?.() || null;
-  if (changed || blocks) unappliedInputs.set(surface.key, { label: surface.label, exists: surface.exists, values, blocks });
-  else unappliedInputs.delete(surface.key);
+  if (Object.keys(values).length || blocks) {
+    // Input stays based on the item it was typed on, so more typing keeps
+    // a stale mark.
+    const stale = Boolean(unappliedInputs.get(surface.key)?.stale);
+    unappliedInputs.set(surface.key, {
+      label: surface.label, exists: surface.exists, item: surface.item, values, blocks, stale,
+    });
+  } else {
+    unappliedInputs.delete(surface.key);
+  }
   markUnappliedFields(container);
   renderSaveStatus();
+}
+
+// markStaleUnappliedInputs marks the unapplied input and the facility dialog
+// drafts whose item a change made outside this window, a Claude step or the
+// session a stale save brings in, changed from before to after: the input
+// was typed on the older item. A draft whose item the change deleted is
+// marked deleted until a later change brings the item back.
+function markStaleUnappliedInputs(before, after) {
+  if (!before || !after) return;
+  const changed = item => stableKey(item(before)) !== stableKey(item(after));
+  for (const staged of unappliedInputs.values()) {
+    if (changed(staged.item)) staged.stale = true;
+  }
+  for (const draft of facilityDialogDrafts.values()) {
+    if (!changed(draft.item)) continue;
+    draft.stale = true;
+    draft.deleted = !draft.item(after);
+  }
+}
+
+// refuseStaleUnappliedInput refuses to apply container's input, before any
+// save, when its item changed outside this window after the input was typed
+// on it (043 Edge Case, the GM edits the same item while Claude's edit
+// arrives). The form keeps the input and the bar shows the reason, as for any
+// stale save. Knowing why, the GM can apply the input again on the newer item.
+function refuseStaleUnappliedInput(container, label) {
+  const surface = unappliedSurfaces.get(container);
+  const staged = surface && unappliedInputs.get(surface.key);
+  if (!staged?.stale) return false;
+  staged.stale = false;
+  refuseStaleEdit(label);
+  return true;
+}
+
+// refuseStaleEdit shows on the bar why the edit label names was refused as
+// stale before any save.
+function refuseStaleEdit(label, message = STALE_EDIT_MESSAGE) {
+  authoring.error = { message, label, stale: true };
+  renderSaveStatus();
+}
+
+// sameEditedName reports whether a rename input showing value leaves the
+// name base unchanged, as the rename saves the trimmed value. A stale
+// rename that changed nothing shows the other action's name instead, so
+// the next save cannot silently restore the older one (043 Edge Case).
+function sameEditedName(value, base) {
+  return value.trim() === base.trim();
+}
+
+// ── Facility dialog drafts (043 Edge Case) ──────────────────
+// facilityDialogDrafts maps each facility dialog, and the entry-block
+// command dialog, to the draft it shows, as trackFacilityDialogDraft
+// describes it, and base, the form values of the item the draft was typed
+// on. stale is set when that item changed outside this window, and deleted
+// while such a change has left it deleted.
+const facilityDialogDrafts = new Map();
+
+// trackFacilityDialogDraft starts tracking the draft dialog shows, filled
+// from its item just now. draft is { item, values, read, fill, opened? }:
+// item(session) is the item the dialog edits in session, or null;
+// values(item) are the form values that show item; read() returns the form
+// values the dialog shows; fill(values) shows form values; and opened(),
+// when given, records what the dialog shows as the draft it opened on.
+function trackFacilityDialogDraft(dialog, draft) {
+  facilityDialogDrafts.set(dialog, { ...draft, base: draft.read(), stale: false, deleted: false });
+}
+
+// refuseStaleFacilityDialog refuses dialog's «ГОТОВО», before any save, when
+// its item changed outside this window after the dialog opened on it (043
+// Edge Case), as refuseStaleUnappliedInput refuses a form's input. The draft
+// keeps what the GM changed and shows the item's newer values everywhere
+// else, error and the bar show the reason, and the next «ГОТОВО» saves the
+// draft on the newer item. While the item stays deleted, every «ГОТОВО» is
+// refused with DELETED_EDIT_MESSAGE and the draft stays for the GM to read:
+// saving it would recreate the item without what the deletion removed with
+// it, so the way back is undoing the deletion, which restores all of that.
+function refuseStaleFacilityDialog(dialog, error, label) {
+  const draft = facilityDialogDrafts.get(dialog);
+  if (draft?.deleted) {
+    refuseStaleEdit(label, DELETED_EDIT_MESSAGE);
+    setFacilityFeedback(error, DELETED_EDIT_MESSAGE);
+    return true;
+  }
+  if (!draft?.stale) return false;
+  draft.stale = false;
+  const current = draft.item(state.session);
+  if (current) {
+    // Both sides are compared as the form shows them, so a value the form
+    // normalizes is no edit.
+    const mine = draft.read();
+    draft.fill(draft.values(current));
+    draft.opened?.();
+    const theirs = draft.read();
+    draft.fill(mergeEdits(draft.base, mine, theirs));
+    draft.base = theirs;
+  }
+  refuseStaleEdit(label);
+  setFacilityFeedback(error, STALE_EDIT_MESSAGE);
+  return true;
+}
+
+// sameAuthored reports whether two authored values are equal, with empty
+// values counting as absent, as authored comparisons do.
+function sameAuthored(left, right) {
+  return stableKey({ value: left }) === stableKey({ value: right });
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isItemList(value) {
+  return Array.isArray(value) && value.every(isPlainObject);
+}
+
+function hasItemIDs(list) {
+  return list.every(item => typeof item.id === 'string' && item.id);
+}
+
+// mergeEdits merges mine, a draft typed on base, into theirs, the same item
+// as another actor has left it since: what the draft left as it was takes
+// theirs, what it changed keeps mine. Objects merge key by key, and lists of
+// objects item by item, matched by ID or, without IDs, by value; any other
+// value both sides changed keeps mine.
+function mergeEdits(base, mine, theirs) {
+  if (sameAuthored(mine, base)) return structuredClone(theirs);
+  if (sameAuthored(theirs, base) || sameAuthored(theirs, mine)) return structuredClone(mine);
+  const sides = [base, mine, theirs];
+  if (sides.every(isItemList)) {
+    return mergeEditLists(base, mine, theirs, sides.every(hasItemIDs) ? item => item.id : stableKey);
+  }
+  if (!sides.every(isPlainObject)) return structuredClone(mine);
+  const merged = {};
+  for (const key of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
+    const value = mergeEdits(base[key], mine[key], theirs[key]);
+    if (value !== undefined) merged[key] = value;
+  }
+  return merged;
+}
+
+// mergeEditLists merges lists whose items keyOf matches, in theirs' order:
+// an item the draft removed stays removed, and an item the draft added, or
+// changed while theirs removed it, follows.
+function mergeEditLists(base, mine, theirs, keyOf) {
+  const byKey = list => new Map(list.map(item => [keyOf(item), item]));
+  const baseItems = byKey(base);
+  const mineItems = byKey(mine);
+  const theirItems = byKey(theirs);
+  const merged = [];
+  for (const item of theirs) {
+    const key = keyOf(item);
+    if (!baseItems.has(key)) merged.push(structuredClone(mineItems.get(key) ?? item));
+    else if (mineItems.has(key)) merged.push(mergeEdits(baseItems.get(key), mineItems.get(key), item));
+  }
+  for (const item of mine) {
+    const key = keyOf(item);
+    if (theirItems.has(key)) continue;
+    const original = baseItems.get(key);
+    if (!original || !sameAuthored(item, original)) merged.push(structuredClone(item));
+  }
+  return merged;
 }
 
 function markUnappliedFields(container) {
@@ -2373,7 +3415,6 @@ function openEntryBlockCommandDialog(term, blockID) {
   const owner = entryBlockOwners(term).get(blockID) || null;
   const completedOwner = owner ? commandExecutionState(term, owner.id) : null;
   const locked = Boolean(completedOwner);
-  const candidates = entryBlockCommandCandidates(term, blockID, owner?.id);
 
   entryBlockCommandDraft = { terminalID: term.id, blockID };
   entryBlockCommandForm.reset();
@@ -2386,18 +3427,23 @@ function openEntryBlockCommandDialog(term, blockID) {
     entryBlockCommandDialogDescription.textContent += ` · ${effectiveNodeName(term, owner)} · СНАЧАЛА СБРОСЬТЕ СОСТОЯНИЕ КОМАНДЫ`;
   }
 
-  entryBlockExistingCommand.innerHTML = '<option value="">ВЫБЕРИТЕ КОМАНДУ</option>'
-    + candidates.map(command =>
-      `<option value="${escAttr(command.id)}">${escHtml(effectiveNodeName(term, command))}</option>`
-    ).join('');
+  fillEntryBlockCommandChoices(term, blockID);
   entryBlockExistingCommand.value = owner?.id || '';
   entryBlockCompletedText.value = completedOwner?.entryContentChange?.completedText
     ?? owner?.stateChange?.entryContentChange?.completedText
     ?? '';
-  entryBlockNewDestinationFolder.innerHTML = '<option value="">ВЫБЕРИТЕ ПАПКУ</option>'
-    + entryBlockFolderCatalog(term).map(({ folder, label }) =>
-      `<option value="${escAttr(folder.id)}">${escHtml(label)}</option>`
-    ).join('');
+  const terminalID = term.id;
+  const ownerID = owner?.id || '';
+  trackFacilityDialogDraft(entryBlockCommandDialog, {
+    item: session => entryBlockCommandItem(session, terminalID, blockID, ownerID),
+    values: entryBlockCommandValues,
+    read: readEntryBlockCommandDraft,
+    fill: values => {
+      const current = state.session?.terminals.find(candidate => candidate.id === terminalID);
+      if (current) fillEntryBlockCommandChoices(current, blockID);
+      fillEntryBlockCommandDraft(values);
+    },
+  });
 
   entryBlockCommandModeInputs.forEach(input => { input.disabled = locked; });
   entryBlockExistingCommand.disabled = locked;
@@ -2411,6 +3457,78 @@ function openEntryBlockCommandDialog(term, blockID) {
 
   showEntryBlockCommandDialog();
   (completedOwner ? btnCancelEntryBlockCommand : entryBlockExistingCommand).focus();
+}
+
+// fillEntryBlockCommandChoices lists the commands of term that may change
+// blockID, and the folders a new command may go to.
+function fillEntryBlockCommandChoices(term, blockID) {
+  const owner = entryBlockOwners(term).get(blockID) || null;
+  entryBlockExistingCommand.innerHTML = '<option value="">ВЫБЕРИТЕ КОМАНДУ</option>'
+    + entryBlockCommandCandidates(term, blockID, owner?.id).map(command =>
+      `<option value="${escAttr(command.id)}">${escHtml(effectiveNodeName(term, command))}</option>`
+    ).join('');
+  entryBlockNewDestinationFolder.innerHTML = '<option value="">ВЫБЕРИТЕ ПАПКУ</option>'
+    + entryBlockFolderCatalog(term).map(({ folder, label }) =>
+      `<option value="${escAttr(folder.id)}">${escHtml(label)}</option>`
+    ).join('');
+}
+
+// entryBlockCommandItem is what the «КОМАНДА ДЛЯ ТЕКСТОВОГО БЛОКА» dialog
+// opened on blockID of terminalID edits in session: the block and the
+// command that changes it. It is null once the block, or ownerID, the
+// command the dialog opened on, is gone (043 Edge Case).
+function entryBlockCommandItem(session, terminalID, blockID, ownerID) {
+  const term = session?.terminals?.find(candidate => candidate.id === terminalID);
+  const location = entryBlockLocation(term, blockID);
+  if (!location || (ownerID && !locateNode(term.root, ownerID))) return null;
+  return { block: location.block, owner: entryBlockOwners(term).get(blockID) || null };
+}
+
+// entryBlockCommandValues are the dialog's form values for item.
+function entryBlockCommandValues(item) {
+  return {
+    mode: 'existing',
+    commandID: item.owner?.id || '',
+    completedText: item.owner?.stateChange?.entryContentChange?.completedText ?? '',
+    name: '',
+    completedName: '',
+    confirmationText: '',
+    resultText: '',
+    destinationFolderID: '',
+  };
+}
+
+function readEntryBlockCommandDraft() {
+  return {
+    mode: selectedEntryBlockCommandMode(),
+    commandID: entryBlockExistingCommand.value,
+    completedText: entryBlockCompletedText.value,
+    name: entryBlockNewCommandName.value,
+    completedName: entryBlockNewCompletedName.value,
+    confirmationText: entryBlockNewConfirmationText.value,
+    resultText: entryBlockNewResultText.value,
+    destinationFolderID: entryBlockNewDestinationFolder.value,
+  };
+}
+
+function fillEntryBlockCommandDraft(values) {
+  entryBlockCommandModeInputs.forEach(input => { input.checked = input.value === values.mode; });
+  entryBlockExistingCommand.value = values.commandID;
+  entryBlockCompletedText.value = values.completedText;
+  entryBlockNewCommandName.value = values.name;
+  entryBlockNewCompletedName.value = values.completedName;
+  entryBlockNewConfirmationText.value = values.confirmationText;
+  entryBlockNewResultText.value = values.resultText;
+  entryBlockNewDestinationFolder.value = values.destinationFolderID;
+  updateEntryBlockCommandMode();
+}
+
+// refuseStaleEntryBlockCommand refuses the dialog's «ПРИМЕНИТЬ» or «УБРАТЬ
+// СВЯЗЬ», before any save, when another action changed or deleted its block
+// or the block's command after the dialog opened, as a facility dialog's
+// «ГОТОВО» is refused (refuseStaleFacilityDialog).
+function refuseStaleEntryBlockCommand() {
+  return refuseStaleFacilityDialog(entryBlockCommandDialog, entryBlockCommandError, 'СВЯЗЬ БЛОКА С КОМАНДОЙ');
 }
 
 function showEntryBlockCommandDialog() {
@@ -2452,7 +3570,7 @@ function commitEntryBlockCommandEdit(label, draft, mutate) {
 
 function applyEntryBlockCommandDialog() {
   const draft = entryBlockCommandDraft;
-  if (!draft || !state.session) return;
+  if (!draft || !state.session || refuseStaleEntryBlockCommand()) return;
   const term = state.session.terminals.find(candidate => candidate.id === draft.terminalID);
   const location = entryBlockLocation(term, draft.blockID);
   if (!location) {
@@ -2540,7 +3658,7 @@ function applyEntryBlockCommandDialog() {
 
 function removeEntryBlockCommand() {
   const draft = entryBlockCommandDraft;
-  if (!draft || !state.session) return;
+  if (!draft || !state.session || refuseStaleEntryBlockCommand()) return;
   const term = state.session.terminals.find(candidate => candidate.id === draft.terminalID);
   if (!entryBlockLocation(term, draft.blockID)) {
     setEntryBlockCommandError('БЛОК БОЛЬШЕ НЕ СУЩЕСТВУЕТ');
@@ -2644,7 +3762,7 @@ function entryContentBlockMarkup(term, block, index, { legacyDraft = false, owne
   </div>`;
 }
 
-function renderSessionStateResult(result, successMessage, acceptsCanonicalResult = null) {
+function renderSessionStateResult(result, successMessage, acceptsCanonicalResult = null, generation = authoring.generation) {
   if (!result?.ok || !result.session) {
     setCoordinationError(result, 'commands', { prefix: 'ОШИБКА ИЗМЕНЕНИЯ СОСТОЯНИЯ:' });
     return false;
@@ -2654,7 +3772,7 @@ function renderSessionStateResult(result, successMessage, acceptsCanonicalResult
     return false;
   }
 
-  applyLiveSession(result.session, Number(result.revision || result.savedRevision || 0));
+  applyLiveSession(result.session, Number(result.revision || result.savedRevision || 0), generation);
   setCoordinationStatus(successMessage);
   renderAll();
   return true;
@@ -2682,8 +3800,9 @@ async function runSessionStateCommand(command, successMessage, acceptsCanonicalR
   renderSettingsPanel();
   renderNodeForm();
   try {
+    const generation = authoring.generation;
     const result = await command();
-    renderSessionStateResult(result, successMessage, acceptsCanonicalResult);
+    renderSessionStateResult(result, successMessage, acceptsCanonicalResult, generation);
   } catch (error) {
     setCoordinationError(error instanceof Error ? error.message : String(error), 'commands',
       { prefix: 'ОШИБКА ИЗМЕНЕНИЯ СОСТОЯНИЯ:' });
@@ -3480,6 +4599,11 @@ function renderFacilityPlayCard(device, facility) {
   renderFacilityPlayFeed();
 }
 
+// Who an Overseer-side feed entry names: the Overseer, or Claude for a
+// change Claude made through the agent endpoint (043 FR-058). A player
+// entry names its terminal.
+const FACILITY_FEED_AUTHORS = Object.freeze({ overseer: 'Смотритель', agent: 'Claude' });
+
 const FACILITY_REFUSAL_TEXT = Object.freeze({
   declined: 'Смотрителем',
   'precondition-failed': 'предусловие не выполнено',
@@ -3531,7 +4655,7 @@ function facilityFeedText(device, change) {
   const terminal = state.session?.terminals?.find(value => value.id === change.terminalId);
   const command = terminal && locateNode(terminal.root, change.commandId)?.node;
   const commandName = `«${command?.name || change.commandId}»`;
-  const author = change.author === 'terminal' ? terminal?.name || change.terminalId : 'Смотритель';
+  const author = FACILITY_FEED_AUTHORS[change.author] ?? (terminal?.name || change.terminalId);
   const restored = change.fromStateId === change.toStateId ? 'неисправности восстановлены' : move;
   switch (change.kind) {
     case 'transition': {
@@ -3683,6 +4807,7 @@ async function runFacilityPlayChange(call, successMessage, statusID = 'facilityP
   facilityPlayPending = true;
   setFacilityPlayStatus('', '', statusID);
   renderFacilityWorkspace();
+  const generation = authoring.generation;
   let result;
   try {
     result = await call();
@@ -3690,7 +4815,7 @@ async function runFacilityPlayChange(call, successMessage, statusID = 'facilityP
     facilityPlayPending = false;
   }
   const stale = result?.failure === 'stale-revision' && result.session;
-  if ((result?.ok || stale) && result.session) applyLiveSession(result.session, result.sessionRevision);
+  if ((result?.ok || stale) && result.session) applyLiveSession(result.session, result.sessionRevision, generation);
   if (result?.ok) {
     setFacilityPlayStatus(successMessage, 'ok', statusID);
   } else {
@@ -4170,6 +5295,7 @@ async function confirmSceneReset() {
   sceneResetSubmitting = true;
   btnConfirmSceneReset.disabled = true;
   btnCancelSceneReset.disabled = true;
+  const generation = authoring.generation;
   const result = await desktopAPI.resetScene({
     expectedSessionRevision: sceneResetCounted.sessionRevision,
     expectedFacilityRevision: sceneResetCounted.facilityRevision,
@@ -4184,14 +5310,14 @@ async function confirmSceneReset() {
   delete saveStatus.dataset.wailsTerminalId;
   updateSessionStateEvidenceDescription();
   if (result.ok && result.session) {
-    applyLiveSession(result.session, result.sessionRevision);
+    applyLiveSession(result.session, result.sessionRevision, generation);
     closeSceneResetDialog();
     setCoordinationStatus('СЦЕНА СБРОШЕНА');
     renderAll();
     return;
   }
   if (result.failure === 'stale-revision' && result.session) {
-    applyLiveSession(result.session, result.sessionRevision);
+    applyLiveSession(result.session, result.sessionRevision, generation);
     renderAll();
     renderSceneResetDialog(result.sessionRevision, result.previousFacilityRevision);
     setSceneResetStatus('СЦЕНА ИЗМЕНИЛАСЬ — ПРОВЕРЬТЕ СПИСОК');
@@ -4937,6 +6063,41 @@ function closeFacilityTransitionPanel() {
 }
 
 function openFacilityDeviceDialog(deviceID = '') {
+  editingFacilityDeviceID = deviceID;
+  fillFacilityDeviceDraft(facilityDeviceByID(deviceID));
+  facilityDeviceForm.facilityOpenedKey = facilityDeviceDraftKey();
+  renderFacilityDeviceDraft();
+  trackFacilityDialogDraft(facilityDeviceDialog, {
+    item: session => facilityDeviceItem(deviceID, session),
+    values: device => device,
+    read: () => authoredFacilityDevice(readFacilityDeviceDraft()),
+    fill: device => {
+      fillFacilityDeviceDraft(device);
+      renderFacilityDeviceDraft();
+    },
+    opened: () => { facilityDeviceForm.facilityOpenedKey = facilityDeviceDraftKey(); },
+  });
+  setFacilityFeedback(facilityDeviceError);
+  showFacilityDialog(facilityDeviceDialog, facilityDeviceName);
+}
+
+// facilityDeviceItem is what the device dialog edits of deviceID in
+// session, or null.
+function facilityDeviceItem(deviceID, session) {
+  const device = facilityDeviceByID(deviceID, session);
+  return device && authoredFacilityDevice(device);
+}
+
+// authoredFacilityDevice is device without its live state.
+function authoredFacilityDevice(device) {
+  const authored = structuredClone(device);
+  delete authored.currentStateId;
+  return authored;
+}
+
+// fillFacilityDeviceDraft shows device in the device dialog, or an empty
+// draft when device is null, with every panel closed.
+function fillFacilityDeviceDraft(device) {
   facilityDeviceForm.reset();
   facilityDeviceStateIDs.replaceChildren();
   facilityDeviceTransitionIDs.replaceChildren();
@@ -4948,24 +6109,17 @@ function openFacilityDeviceDialog(deviceID = '') {
   facilityTransitionPanel.facilityCell = null;
   facilityDeviceTechnical.open = false;
   facilityDeviceStatus.textContent = '';
-  editingFacilityDeviceID = deviceID;
   delete facilityDeviceID.dataset.manual;
-  const device = facilityDeviceByID(deviceID);
   facilityDeviceID.readOnly = Boolean(device);
-  if (device) {
-    facilityDeviceID.dataset.manual = 'true';
-    facilityDeviceID.value = device.id;
-    facilityDeviceName.value = device.name;
-    facilityDeviceKind.value = device.kind;
-    for (const value of device.states || []) {
-      appendFacilityStateRow(value).dataset.initial = String(value.id === device.initialStateId);
-    }
-    for (const transition of device.transitions || []) appendFacilityTransitionRow(transition);
+  if (!device) return;
+  facilityDeviceID.dataset.manual = 'true';
+  facilityDeviceID.value = device.id;
+  facilityDeviceName.value = device.name;
+  facilityDeviceKind.value = device.kind;
+  for (const value of device.states || []) {
+    appendFacilityStateRow(value).dataset.initial = String(value.id === device.initialStateId);
   }
-  facilityDeviceForm.facilityOpenedKey = facilityDeviceDraftKey();
-  renderFacilityDeviceDraft();
-  setFacilityFeedback(facilityDeviceError);
-  showFacilityDialog(facilityDeviceDialog, facilityDeviceName);
+  for (const transition of device.transitions || []) appendFacilityTransitionRow(transition);
 }
 
 // openFacilityDeviceTransition opens a device's dialog with one of its saved
@@ -5354,21 +6508,76 @@ function openFacilityConditionDialog(conditionID = '') {
   delete facilityConditionID.dataset.manual;
   facilityConditionID.readOnly = Boolean(condition);
   facilityConditionID.value = condition?.id || '';
-  facilityConditionName.value = condition?.name || '';
-  facilityConditionCategory.value = condition?.category || '';
   if (condition) facilityConditionID.dataset.manual = 'true';
-  facilityConditionScope.value = condition?.terminal ? 'terminal' : 'device';
-  populateFacilityDeviceSelect(facilityConditionDevice, condition?.device?.deviceId || selectedFacilityDeviceID);
-  populateSelect(facilityConditionTerminal,
-    (state.session?.terminals || []).map(terminal => ({ id: terminal.id, name: terminal.name })),
-    condition?.terminal?.terminalId || '', 'ВЫБЕРИТЕ ТЕРМИНАЛ');
-  facilityConditionCapability.value = condition?.effects
-    ?.find(effect => effect.capabilityBlock)?.capabilityBlock?.capability || '';
-  (condition?.initialActive ? facilityConditionInitialActive : facilityConditionInitialWorking).checked = true;
+  fillFacilityConditionDraft(facilityConditionValues(condition));
   facilityConditionForm.facilityOpenedKey = facilityConditionDraftKey();
   renderFacilityFaultDraft();
+  trackFacilityDialogDraft(facilityConditionDialog, {
+    item: session => facilityConditionItem(conditionID, session),
+    values: item => facilityConditionValues(item.condition),
+    read: readFacilityConditionDraft,
+    fill: values => {
+      fillFacilityConditionDraft(values);
+      renderFacilityFaultDraft();
+    },
+    opened: () => { facilityConditionForm.facilityOpenedKey = facilityConditionDraftKey(); },
+  });
   setFacilityFeedback(facilityConditionError);
   showFacilityDialog(facilityConditionDialog, facilityConditionName);
+}
+
+// facilityConditionItem is what the fault dialog edits of conditionID in
+// session: the fault without its live activity, and the transition effects
+// that turn it on or clear it. It is null for a missing fault.
+function facilityConditionItem(conditionID, session) {
+  const facility = session?.facility;
+  const condition = facility?.conditions?.find(value => value.id === conditionID);
+  if (!condition) return null;
+  const authored = structuredClone(condition);
+  delete authored.currentActive;
+  const effects = (facility.devices || []).flatMap(device => (device.transitions || [])
+    .flatMap(transition => (transition.conditionEffects || [])
+      .filter(effect => effect.conditionId === conditionID)
+      .map(effect => ({ deviceId: device.id, transitionId: transition.id, active: effect.active === true }))));
+  return { condition: authored, effects };
+}
+
+// facilityConditionValues are the fault dialog's fields for condition, or
+// for a new fault of the selected device when condition is absent.
+function facilityConditionValues(condition) {
+  return {
+    name: condition?.name || '',
+    category: condition?.category || '',
+    scope: condition?.terminal ? 'terminal' : 'device',
+    deviceId: condition?.device?.deviceId || selectedFacilityDeviceID,
+    terminalId: condition?.terminal?.terminalId || '',
+    capability: condition?.effects?.find(effect => effect.capabilityBlock)?.capabilityBlock?.capability || '',
+    initialActive: Boolean(condition?.initialActive),
+  };
+}
+
+function readFacilityConditionDraft() {
+  return {
+    name: facilityConditionName.value,
+    category: facilityConditionCategory.value,
+    scope: facilityConditionScope.value,
+    deviceId: facilityConditionDevice.value,
+    terminalId: facilityConditionTerminal.value,
+    capability: facilityConditionCapability.value,
+    initialActive: facilityConditionInitialActive.checked,
+  };
+}
+
+function fillFacilityConditionDraft(values) {
+  facilityConditionName.value = values.name;
+  facilityConditionCategory.value = values.category;
+  facilityConditionScope.value = values.scope;
+  populateFacilityDeviceSelect(facilityConditionDevice, values.deviceId);
+  populateSelect(facilityConditionTerminal,
+    (state.session?.terminals || []).map(terminal => ({ id: terminal.id, name: terminal.name })),
+    values.terminalId, 'ВЫБЕРИТЕ ТЕРМИНАЛ');
+  facilityConditionCapability.value = values.capability;
+  (values.initialActive ? facilityConditionInitialActive : facilityConditionInitialWorking).checked = true;
 }
 
 function closeFacilityConditionDialog() {
@@ -5490,16 +6699,28 @@ function openFacilityRecoveryProgramDialog(programID = '', { opener = null, faul
   delete facilityRecoveryProgramID.dataset.manual;
   facilityRecoveryProgramID.readOnly = Boolean(program);
   facilityRecoveryProgramID.value = program?.id || '';
-  facilityRecoveryProgramName.value = program?.name || '';
   if (program) facilityRecoveryProgramID.dataset.manual = 'true';
   facilityRecoveryProgramFault.hidden = !faultName;
   facilityRecoveryProgramFault.textContent = faultName ? `Для неисправности «${faultName}»` : '';
-  facilityProgramTransitions.replaceChildren();
   const fresh = facilityProgramFromFault ? [request].filter(Boolean) : [{}];
-  for (const value of program?.transitions || fresh) appendFacilityActionRequest(value, facilityProgramTransitions);
+  fillFacilityProgramDraft({ name: program?.name || '', transitions: program?.transitions || fresh });
   renderFacilityProgramCommands(program?.id || '');
+  trackFacilityDialogDraft(facilityRecoveryProgramDialog, {
+    item: session => session?.facility?.recoveryPrograms?.find(value => value.id === programID) || null,
+    values: value => ({ name: value.name, transitions: value.transitions || [] }),
+    read: () => ({
+      name: facilityRecoveryProgramName.value, transitions: readFacilityActionRows(facilityProgramTransitions),
+    }),
+    fill: fillFacilityProgramDraft,
+  });
   setFacilityFeedback(facilityRecoveryProgramError);
   showFacilityDialog(facilityRecoveryProgramDialog, facilityRecoveryProgramName);
+}
+
+function fillFacilityProgramDraft({ name, transitions }) {
+  facilityRecoveryProgramName.value = name;
+  facilityProgramTransitions.replaceChildren();
+  for (const value of transitions) appendFacilityActionRequest(value, facilityProgramTransitions);
 }
 
 // closeFacilityRecoveryProgramDialog returns focus to the control that
@@ -5635,13 +6856,34 @@ function openFacilityBindingDialog(binding = null, target = binding) {
   renderFacilityRuleTabs();
   updateFacilityBindingNodes(index >= 0 ? String(index) : '');
   updateFacilityBindingBlocks(binding?.block?.id || '');
-  populateFacilityDeviceSelect(facilityBindingDevice, binding?.variant.when.deviceId || selectedFacilityDeviceID);
-  updateFacilityBindingStates();
-  if (binding) facilityBindingState.value = binding.variant.when.stateId;
-  facilityBindingText.value = binding?.variant.text || '';
+  fillFacilityRuleDraft(binding ? facilityRuleValues(binding.variant)
+    : { deviceId: selectedFacilityDeviceID, stateId: '', text: '' });
+  const key = binding && JSON.stringify(facilityBindingKey(binding));
+  trackFacilityDialogDraft(facilityBindingDialog, {
+    item: session => (key && facilityBindingCatalog(session)
+      .find(candidate => JSON.stringify(facilityBindingKey(candidate)) === key)?.variant) || null,
+    values: facilityRuleValues,
+    read: () => ({
+      deviceId: facilityBindingDevice.value, stateId: facilityBindingState.value, text: facilityBindingText.value,
+    }),
+    fill: fillFacilityRuleDraft,
+  });
   showFacilityRuleConflict(null);
   setFacilityFeedback(facilityBindingError);
   showFacilityDialog(facilityBindingDialog, facilityRuleTabs.querySelector('[aria-selected="true"]'));
+}
+
+// facilityRuleValues are the rule dialog's «КОГДА» and «ТЕКСТ» for a saved
+// rule's variant; the tab and «ГДЕ» name the rule.
+function facilityRuleValues(variant) {
+  return { deviceId: variant.when.deviceId, stateId: variant.when.stateId, text: variant.text || '' };
+}
+
+function fillFacilityRuleDraft({ deviceId, stateId, text }) {
+  populateFacilityDeviceSelect(facilityBindingDevice, deviceId);
+  updateFacilityBindingStates();
+  if (stateId) facilityBindingState.value = stateId;
+  facilityBindingText.value = text;
 }
 
 // findFacilityRuleConflict finds the saved rule the draft contradicts
@@ -5760,22 +7002,51 @@ function openFacilityCommandActionDialog(terminalID = '', nodeID = '', {
   facilityCommandActionCommandFixed.hidden = pick;
   facilityCommandActionCommand.hidden = !pick;
   facilityCommandActionForm.querySelector('label[for="facilityCommandActionCommand"]').hidden = !pick;
-  showFacilityCommandAction(choice?.node.stateChange?.facilityAction);
+  showFacilityCommandAction();
   setFacilityFeedback(facilityCommandActionError);
   showFacilityDialog(facilityCommandActionDialog,
     pick ? facilityCommandActionCommand : facilityCommandActionMode.querySelector(':checked'));
 }
 
-// showFacilityCommandAction fills the draft from action, the chosen
-// command's stored action: its mode, its transition rows and its program.
-function showFacilityCommandAction(action) {
-  const programID = action?.recoveryProgramId || '';
-  (programID ? facilityCommandActionModeProgram : facilityCommandActionModeTransitions).checked = true;
+// showFacilityCommandAction fills the draft from the chosen command's
+// stored action: its mode, its transition rows and its program.
+function showFacilityCommandAction() {
+  const choice = facilityCommandActionChoice();
+  fillFacilityCommandActionDraft(facilityCommandActionValues(choice?.node.stateChange?.facilityAction));
+  const terminalID = choice?.terminal.id;
+  const nodeID = choice?.node.id;
+  trackFacilityDialogDraft(facilityCommandActionDialog, {
+    item: session => facilityCommandActionItem(terminalID, nodeID, session),
+    values: facilityCommandActionValues,
+    read: () => ({
+      program: facilityCommandActionModeProgram.checked,
+      programId: facilityCommandActionProgram.value,
+      transitions: readFacilityActionRows(facilityCommandActionTransitions),
+    }),
+    fill: fillFacilityCommandActionDraft,
+  });
+}
+
+// facilityCommandActionItem is the stored action of the command nodeID of
+// terminalID in session, which «ДЕЙСТВИЕ КОМАНДЫ» edits, or null.
+function facilityCommandActionItem(terminalID, nodeID, session) {
+  const terminal = terminalID && session?.terminals?.find(candidate => candidate.id === terminalID);
+  return (terminal && locateNode(terminal.root, nodeID)?.node.stateChange?.facilityAction) || null;
+}
+
+function facilityCommandActionValues(action) {
+  return {
+    program: Boolean(action?.recoveryProgramId),
+    programId: action?.recoveryProgramId || '',
+    transitions: action?.transitions?.transitions || [],
+  };
+}
+
+function fillFacilityCommandActionDraft({ program, programId, transitions }) {
+  (program ? facilityCommandActionModeProgram : facilityCommandActionModeTransitions).checked = true;
   facilityCommandActionTransitions.replaceChildren();
-  for (const value of action?.transitions?.transitions || []) {
-    appendFacilityActionRequest(value, facilityCommandActionTransitions);
-  }
-  populateSelect(facilityCommandActionProgram, authoredFacility().recoveryPrograms, programID, 'ВЫБЕРИТЕ ПРОГРАММУ');
+  for (const value of transitions) appendFacilityActionRequest(value, facilityCommandActionTransitions);
+  populateSelect(facilityCommandActionProgram, authoredFacility().recoveryPrograms, programId, 'ВЫБЕРИТЕ ПРОГРАММУ');
   renderFacilityCommandActionDraft();
 }
 
@@ -6002,18 +7273,47 @@ async function inspectSelectedFacilityDevice() {
   facilityDependencyStatus.textContent = 'ПОИСК ЗАВИСИМОСТЕЙ…';
   setFacilityFeedback(facilityDependencyError);
   showFacilityDialog(facilityDependencyDialog, btnCloseFacilityDependencies);
-  const result = await desktopAPI.inspectFacilityDependencies({
-    target: { kind: 'device', entityId: device.id },
-    expectedSessionRevision: currentSessionRevision(),
-    expectedFacilityRevision: Number(state.session.facility?.revision || 0),
-  });
-  if (!result?.ok || !result.report) {
+  const result = await requestCurrentFacilityDependencies(device);
+  if (!result) return null;
+  if (!result.ok || !result.report) {
     facilityDependencyStatus.textContent = '';
     setFacilityFailure(facilityDependencyError, result);
     return null;
   }
   renderFacilityDependencies(result.report);
   return result.report;
+}
+
+// requestCurrentFacilityDependencies asks the App what depends on device
+// until a report covers the authoring revision the window holds. The App may
+// answer from before a Claude step whose event reaches the window first, and
+// such a report misses the step's references while the repair dialog would
+// count the step as reviewed (043 Edge Case), so the report is requested
+// again once the window's revision moved. A device such a step deleted keeps
+// the report it has. It resolves null once another session replaced the one
+// the report was requested in.
+async function requestCurrentFacilityDependencies(device) {
+  const { generation } = authoring;
+  let requested = device;
+  let revision;
+  let result;
+  do {
+    revision = authoring.revision;
+    result = await requestFacilityDependencies(requested);
+    if (generation !== authoring.generation) return null;
+    requested = facilityDeviceByID(device.id, state.session);
+  } while (requested && revision !== authoring.revision);
+  return result;
+}
+
+// requestFacilityDependencies asks the App what in the session the window
+// holds depends on device.
+function requestFacilityDependencies(device) {
+  return desktopAPI.inspectFacilityDependencies({
+    target: { kind: 'device', entityId: device.id },
+    expectedSessionRevision: currentSessionRevision(),
+    expectedFacilityRevision: Number(state.session.facility?.revision || 0),
+  });
 }
 
 function replacementTransitionID(device, transitionID) {
@@ -6025,53 +7325,82 @@ function replacementStateID(device, stateID) {
   return device.states?.some(value => value.id === stateID) ? stateID : device.initialStateId;
 }
 
-function rewriteFacilityDeviceReferences(session, oldID, replacementID) {
-  const replacement = facilityDeviceByID(replacementID, session);
-  let changes = 0;
-  const equality = value => {
-    if (value?.deviceId !== oldID) return;
-    value.deviceId = replacementID;
-    value.stateId = replacementStateID(replacement, value.stateId);
-    changes++;
-  };
-  const request = value => {
-    if (value?.deviceId !== oldID) return;
-    value.deviceId = replacementID;
-    value.transitionId = replacementTransitionID(replacement, value.transitionId);
-    changes++;
+// forEachFacilityDeviceReference calls visit(reference, kind, where) for
+// each value in session that refers to deviceID. kind is 'state' for a
+// device-state check, 'transition' for a transition request, and 'device'
+// for the device a fault watches; where names the item that holds it.
+function forEachFacilityDeviceReference(session, deviceID, visit) {
+  const at = (kind, where) => reference => {
+    if (reference?.deviceId === deviceID) visit(reference, kind, where);
   };
   for (const device of session.facility.devices || []) {
     for (const transition of device.transitions || []) {
-      (transition.preconditions || []).forEach(equality);
+      (transition.preconditions || []).forEach(at('state', `transition:${device.id}/${transition.id}`));
     }
   }
   for (const condition of session.facility.conditions || []) {
-    if (condition.device?.deviceId === oldID) {
-      condition.device.deviceId = replacementID;
-      changes++;
-    }
-    for (const recovery of condition.recovery || []) request(recovery.transition);
+    const where = `condition:${condition.id}`;
+    at('device', where)(condition.device);
+    for (const recovery of condition.recovery || []) at('transition', where)(recovery.transition);
   }
-  for (const program of session.facility.recoveryPrograms || []) (program.transitions || []).forEach(request);
-  for (const { node } of facilityNodeCatalog(session)) {
+  for (const program of session.facility.recoveryPrograms || []) {
+    (program.transitions || []).forEach(at('transition', `program:${program.id}`));
+  }
+  for (const { terminal, node } of facilityNodeCatalog(session)) {
+    const where = `node:${terminal.id}/${node.id}`;
+    const equality = at('state', where);
     (node.facilityNameVariants || []).forEach(variant => equality(variant.when));
     equality(node.visibleWhen);
     equality(node.availableWhen);
     for (const block of node.blocks || []) {
       (block.facilityTextVariants || []).forEach(variant => equality(variant.when));
     }
-    const action = node.stateChange?.facilityAction;
-    (action?.transitions?.transitions || []).forEach(request);
+    (node.stateChange?.facilityAction?.transitions?.transitions || []).forEach(at('transition', where));
   }
+}
+
+function rewriteFacilityDeviceReferences(session, oldID, replacementID) {
+  const replacement = facilityDeviceByID(replacementID, session);
+  let changes = 0;
+  forEachFacilityDeviceReference(session, oldID, (reference, kind) => {
+    reference.deviceId = replacementID;
+    if (kind === 'state') reference.stateId = replacementStateID(replacement, reference.stateId);
+    if (kind === 'transition') reference.transitionId = replacementTransitionID(replacement, reference.transitionId);
+    changes++;
+  });
   return changes;
+}
+
+// facilityRepairItem is what the repair dialog reviews of sourceID's
+// deletion in session: the device, each reference to it, and the chosen
+// replacement; or null once the device is gone.
+function facilityRepairItem(sourceID, session) {
+  const device = facilityDeviceItem(sourceID, session);
+  if (!device) return null;
+  const references = [];
+  forEachFacilityDeviceReference(session, sourceID, (reference, kind, where) => references.push({ where, reference }));
+  return { device, references, replacement: facilityDeviceItem(facilityRepairTarget.value, session) };
 }
 
 function prepareFacilityRepair(report) {
   const source = facilityDeviceByID(selectedFacilityDeviceID);
   if (!source) return;
+  fillFacilityRepair(source, report);
+  hideFacilityDialog(facilityDependencyDialog);
+  showFacilityDialog(facilityRepairDialog,
+    pendingFacilityRepair.dependencies.length ? facilityRepairTarget : btnDeleteFacilityWithoutRepair);
+}
+
+// fillFacilityRepair shows in the repair dialog the review of source's
+// deletion: report's references to it, the devices that can replace it,
+// with replacementID chosen, and which deletion it allows. The dialog
+// tracks what it reviewed: another action's change to the device, its
+// references, or the replacement refuses the next deletion
+// (refuseStaleFacilityRepair).
+function fillFacilityRepair(source, report, replacementID = '') {
   const dependencies = report?.dependencies || [];
   populateSelect(facilityRepairTarget,
-    authoredFacility().devices.filter(device => device.id !== source.id), '', 'ВЫБЕРИТЕ УСТРОЙСТВО');
+    authoredFacility().devices.filter(device => device.id !== source.id), replacementID, 'ВЫБЕРИТЕ УСТРОЙСТВО');
   pendingFacilityRepair = { sourceID: source.id, dependencies, candidate: null };
   setFacilityFeedback(facilityRepairError, dependencies.length
     ? `Устройство используется: ${dependencies.length} ссылок. Выполните полное переназначение.`
@@ -6083,8 +7412,52 @@ function prepareFacilityRepair(report) {
   btnDeleteFacilityWithoutRepair.disabled = dependencies.length > 0;
   btnApplyFacilityRepair.disabled = true;
   btnApplyFacilityRepair.hidden = true;
-  hideFacilityDialog(facilityDependencyDialog);
-  showFacilityDialog(facilityRepairDialog, dependencies.length ? facilityRepairTarget : btnDeleteFacilityWithoutRepair);
+  // The dialog has no typed values to merge: a stale review is made again.
+  trackFacilityDialogDraft(facilityRepairDialog, {
+    item: session => facilityRepairItem(source.id, session),
+    values: () => null,
+    read: () => null,
+    fill: () => {},
+  });
+}
+
+// refuseStaleFacilityRepair refuses the repair dialog's deletion, before any
+// save, when another action changed the device, its references, or the
+// chosen replacement after the dialog reviewed them (043 Edge Case): the
+// deletion would otherwise re-point references the GM never reviewed. The
+// dialog then reviews the deletion again with the same replacement, and
+// the next press applies that review. While the device stays deleted,
+// every press is refused, as in the other facility dialogs. It reports
+// whether the press was refused.
+async function refuseStaleFacilityRepair() {
+  const label = 'Удаление устройства';
+  const pending = pendingFacilityRepair;
+  if (pending.reviewing) return true;
+  const draft = facilityDialogDrafts.get(facilityRepairDialog);
+  if (!draft?.stale || draft.deleted) return refuseStaleFacilityDialog(facilityRepairDialog, facilityRepairError, label);
+  draft.stale = false;
+  pending.reviewing = true;
+  const result = await requestFacilityDependencies(facilityDeviceByID(pending.sourceID));
+  pending.reviewing = false;
+  if (pendingFacilityRepair !== pending) return true;
+  if (draft.deleted) return refuseStaleFacilityDialog(facilityRepairDialog, facilityRepairError, label);
+  if (!result?.ok || !result.report) {
+    draft.stale = true;
+    setFacilityFailure(facilityRepairError, result);
+    return true;
+  }
+  // A step that came in meanwhile may be missing from the report, so the
+  // draft stays stale and the next press reviews the deletion again.
+  if (!draft.stale) {
+    fillFacilityRepair(facilityDeviceByID(pending.sourceID), result.report, facilityRepairTarget.value);
+    if (pending.replacementID) validateFacilityRepair();
+    // When the newer review allows no deletion yet, focus moves to the
+    // replacement it asks for.
+    if (btnDeleteFacilityWithoutRepair.disabled && btnApplyFacilityRepair.hidden) facilityRepairTarget.focus();
+  }
+  refuseStaleEdit(label);
+  setFacilityFeedback(facilityRepairError, STALE_EDIT_MESSAGE);
+  return true;
 }
 
 async function openFacilityRepair() {
@@ -6357,6 +7730,8 @@ facilityDeviceDialog.addEventListener('cancel', event => {
 facilityDeviceForm.addEventListener('submit', event => {
   event.preventDefault();
   clearFacilityDeviceProblems();
+  if (refuseStaleFacilityDialog(facilityDeviceDialog, facilityDeviceError,
+    `Устройство «${facilityDeviceName.value.trim()}»`)) return;
   const device = readFacilityDeviceDraft();
   const invalid = validateFacilityDeviceDraft(device);
   if (invalid) {
@@ -6435,6 +7810,8 @@ btnAddFaultRecoveryProgram.addEventListener('click', () => {
 // touched, and the recovery entries those effects stop backing (R2, R3).
 facilityConditionForm.addEventListener('submit', event => {
   event.preventDefault();
+  if (refuseStaleFacilityDialog(facilityConditionDialog, facilityConditionError,
+    `Неисправность «${facilityConditionName.value.trim()}»`)) return;
   const id = facilityConditionID.value.trim();
   const name = facilityConditionName.value.trim();
   const original = authoredFacility().conditions.find(condition => condition.id === editingFacilityConditionID);
@@ -6525,6 +7902,8 @@ facilityRecoveryProgramDialog.addEventListener('cancel', event => {
 // the entries the edit stops backing (R2).
 facilityRecoveryProgramForm.addEventListener('submit', event => {
   event.preventDefault();
+  if (refuseStaleFacilityDialog(facilityRecoveryProgramDialog, facilityRecoveryProgramError,
+    `Программа «${facilityRecoveryProgramName.value.trim()}»`)) return;
   const id = facilityRecoveryProgramID.value.trim();
   const name = facilityRecoveryProgramName.value.trim();
   if (!name) return setFacilityFeedback(facilityRecoveryProgramError, 'УКАЖИТЕ НАЗВАНИЕ ПРОГРАММЫ', facilityRecoveryProgramName);
@@ -6599,6 +7978,7 @@ facilityBindingDialog.addEventListener('cancel', event => {
 facilityBindingForm.addEventListener('submit', event => {
   event.preventDefault();
   showFacilityRuleConflict(null);
+  if (refuseStaleFacilityDialog(facilityBindingDialog, facilityBindingError, 'Правило')) return;
   const kind = facilityRuleKind;
   const { clauses } = FACILITY_RULE_TYPES[kind];
   const device = facilityDeviceByID(facilityBindingDevice.value);
@@ -6641,7 +8021,7 @@ facilityBindingForm.addEventListener('submit', event => {
 btnAddFacilityActionBinding.addEventListener('click', () => openFacilityCommandActionDialog());
 // Choosing another command shows its action, or starts a new one.
 facilityCommandActionCommand.addEventListener('change', () => {
-  showFacilityCommandAction(facilityCommandActionChoice()?.node.stateChange?.facilityAction);
+  showFacilityCommandAction();
   setFacilityFeedback(facilityCommandActionError);
 });
 facilityCommandActionMode.addEventListener('change', renderFacilityCommandActionDraft);
@@ -6657,6 +8037,7 @@ facilityCommandActionDialog.addEventListener('cancel', event => {
 // command without stateChange. The other stateChange fields stay.
 facilityCommandActionForm.addEventListener('submit', event => {
   event.preventDefault();
+  if (refuseStaleFacilityDialog(facilityCommandActionDialog, facilityCommandActionError, 'Действие команды')) return;
   const choice = facilityCommandActionChoice();
   const commandField = facilityCommandActionFixed ? null : facilityCommandActionCommand;
   if (!choice) {
@@ -6816,11 +8197,12 @@ facilityRepairTarget.addEventListener('change', () => {
   facilityRepairImpact.textContent = '';
 });
 btnValidateFacilityRepair.addEventListener('click', validateFacilityRepair);
-btnApplyFacilityRepair.addEventListener('click', () => {
-  if (pendingFacilityRepair?.replacementID) applyFacilityDeletion(pendingFacilityRepair.replacementID);
+btnApplyFacilityRepair.addEventListener('click', async () => {
+  if (!pendingFacilityRepair?.replacementID || await refuseStaleFacilityRepair()) return;
+  applyFacilityDeletion(pendingFacilityRepair.replacementID);
 });
-btnDeleteFacilityWithoutRepair.addEventListener('click', () => {
-  if (!pendingFacilityRepair || pendingFacilityRepair.dependencies.length) return;
+btnDeleteFacilityWithoutRepair.addEventListener('click', async () => {
+  if (!pendingFacilityRepair || pendingFacilityRepair.dependencies.length || await refuseStaleFacilityRepair()) return;
   applyFacilityDeletion('');
 });
 
@@ -7007,6 +8389,70 @@ function findRosterCharacter(characterId) {
   return roster.find(character => character.id === characterId) || null;
 }
 
+// ── Character editor drafts (043 Edge Case) ─────────────────
+// STALE_CHARACTER_MESSAGE says why a character edit typed before another
+// action changed that character is not saved.
+const STALE_CHARACTER_MESSAGE = 'ПРОФИЛЬ ИГРОКА ИЗМЕНИЛСЯ ДРУГИМ ДЕЙСТВИЕМ — ПРАВКА НЕ ПРИМЕНЕНА';
+// CHARACTER_FIELDS are the character editor's fields by their key in
+// characterFields.
+const CHARACTER_FIELDS = Object.freeze({
+  name: '.player-name-input',
+  intelligence: '.player-intelligence-input',
+  hacker: '.player-hacker-perk-availability',
+});
+// characterDrafts keeps, by character ID, the character-editor input the GM
+// has not saved, so a roster re-render shows it again. A draft is { file,
+// base, values }: file is the player configuration it was typed in, base the
+// character's fields as the editor showed them when the GM started typing,
+// and values the fields the GM changed.
+const characterDrafts = new Map();
+
+// characterFields are character's fields as the character editor shows them.
+function characterFields(character) {
+  return {
+    name: character.name || '',
+    intelligence: String(Number.isInteger(character.intelligence) ? character.intelligence : 1),
+    hacker: character.hackerPerkAvailable === true ? 'true' : 'false',
+  };
+}
+
+function playerConfigFile() {
+  return state.coordination?.playerConfig?.filePath || '';
+}
+
+// stageCharacterDraft keeps the fields of characterID that shown changes from
+// the character as it is now. The draft stays based on the character as it
+// was when the GM started typing, so a change made since stays detectable.
+function stageCharacterDraft(characterID, shown) {
+  const character = findRosterCharacter(characterID);
+  if (!character) return;
+  const applied = characterFields(character);
+  const values = Object.fromEntries(Object.entries(shown).filter(([key, value]) => value !== applied[key]));
+  if (!Object.keys(values).length) {
+    characterDrafts.delete(characterID);
+    return;
+  }
+  const base = characterDrafts.get(characterID)?.base ?? applied;
+  characterDrafts.set(characterID, { file: playerConfigFile(), base, values });
+}
+
+// refuseStaleCharacterDraft refuses to save the draft of characterID, before
+// any save, when another action changed the character after the GM started
+// typing on it, as the other Overseer forms refuse a stale edit. The editor
+// keeps the GM's fields and shows the character's newer values in the
+// others, the dialog shows the reason, and the next save applies the draft
+// on the newer character.
+function refuseStaleCharacterDraft(characterID) {
+  const draft = characterDrafts.get(characterID);
+  const character = findRosterCharacter(characterID);
+  if (!draft || !character) return false;
+  const current = characterFields(character);
+  if (stableKey(draft.base) === stableKey(current)) return false;
+  draft.base = current;
+  setPlayerManagementFeedback(STALE_CHARACTER_MESSAGE, true);
+  return true;
+}
+
 function renderPlayerManagementRoster(roster, broadcastActive, playerConfigActive) {
   const readOnly = broadcastActive || !playerConfigActive;
   playerManagementDialog.setAttribute('aria-readonly', String(readOnly));
@@ -7017,19 +8463,36 @@ function renderPlayerManagementRoster(roster, broadcastActive, playerConfigActiv
   const addDisabled = coordinationCommandPending || readOnly;
   for (const control of playerManagementAddForm.elements) control.disabled = addDisabled;
   syncPlayerDeleteDialogControls();
+  for (const [characterID, draft] of characterDrafts) {
+    if (draft.file !== playerConfigFile() || !roster.some(character => character.id === characterID)) {
+      characterDrafts.delete(characterID);
+    }
+  }
+  // The rebuilt editor keeps the field the GM is typing in focused, and the
+  // row button the GM is on, such as the delete button a closed confirmation
+  // returned focus to.
+  const focused = playerManagementRoster.contains(document.activeElement) ? document.activeElement : null;
+  const focusedID = focused?.closest('.player-management-row')?.dataset.characterId;
+  const focusedControl = focused && [...Object.values(CHARACTER_FIELDS), '.player-save', '.player-delete']
+    .find(selector => focused.matches(selector));
   playerManagementRoster.replaceChildren();
   playerManagementEmpty.hidden = roster.length > 0;
 
   for (const character of roster) {
     const fragment = playerManagementRowTemplate.content.cloneNode(true);
     const row = fragment.querySelector('.player-management-row');
-    const nameInput = row.querySelector('.player-name-input');
-    const intelligenceInput = row.querySelector('.player-intelligence-input');
-    const hackerInput = row.querySelector('.player-hacker-perk-availability');
+    const nameInput = row.querySelector(CHARACTER_FIELDS.name);
+    const intelligenceInput = row.querySelector(CHARACTER_FIELDS.intelligence);
+    const hackerInput = row.querySelector(CHARACTER_FIELDS.hacker);
     row.dataset.characterId = character.id;
-    nameInput.value = character.name || '';
-    intelligenceInput.value = String(Number.isInteger(character.intelligence) ? character.intelligence : 1);
-    hackerInput.value = character.hackerPerkAvailable === true ? 'true' : 'false';
+    // A read-only editor shows the character as players have it.
+    const shown = { ...characterFields(character), ...(readOnly ? {} : characterDrafts.get(character.id)?.values) };
+    nameInput.value = shown.name;
+    intelligenceInput.value = shown.intelligence;
+    hackerInput.value = shown.hacker;
+    row.addEventListener('input', () => stageCharacterDraft(character.id, {
+      name: nameInput.value, intelligence: intelligenceInput.value, hacker: hackerInput.value,
+    }));
     const saveButton = row.querySelector('.player-save');
     const deleteButton = row.querySelector('.player-delete');
     for (const control of row.querySelectorAll('input, select, button')) {
@@ -7037,6 +8500,7 @@ function renderPlayerManagementRoster(roster, broadcastActive, playerConfigActiv
     }
     saveButton.addEventListener('click', async () => {
       if (!playerMutationAllowed()) return;
+      if (refuseStaleCharacterDraft(character.id)) return;
       const name = nameInput.value.trim();
       const intelligence = intelligenceInput.valueAsNumber;
       const hackerChoice = hackerInput.value;
@@ -7055,6 +8519,9 @@ function renderPlayerManagementRoster(roster, broadcastActive, playerConfigActiv
         hackerInput.focus();
         return;
       }
+      // The save's result shows the character as it is saved, or as it
+      // stays after a refusal.
+      characterDrafts.delete(character.id);
       await runPlayerManagementMutation(
         () => desktopAPI.updateCharacter({
           characterId: character.id,
@@ -7069,9 +8536,12 @@ function renderPlayerManagementRoster(roster, broadcastActive, playerConfigActiv
     });
     deleteButton.addEventListener('click', () => {
       if (!playerMutationAllowed()) return;
-      showPlayerDeleteConfirmation(character.id, character.name || '', deleteButton);
+      showPlayerDeleteConfirmation(character.id, deleteButton);
     });
     playerManagementRoster.appendChild(fragment);
+  }
+  if (focusedControl) {
+    playerManagementRoster.querySelector(`[data-character-id="${CSS.escape(focusedID)}"] ${focusedControl}`)?.focus();
   }
 }
 
@@ -7089,10 +8559,17 @@ function syncPlayerDeleteDialogControls() {
   btnCancelPlayerDelete.disabled = coordinationCommandPending;
 }
 
-function showPlayerDeleteConfirmation(characterId, name, opener) {
-  if (!playerMutationAllowed()) return;
-  pendingPlayerDelete = { characterId, opener };
-  playerDeleteDialogDescription.textContent = `Удалить игрока «${name}»? Это действие нельзя отменить.`;
+// showPlayerDeleteConfirmation asks the GM to confirm deleting characterId.
+// The confirmation keeps the player configuration and the character's fields
+// it asks about, so a confirm made after another action changed them deletes
+// nothing (refuseStalePlayerDelete).
+function showPlayerDeleteConfirmation(characterId, opener) {
+  const character = findRosterCharacter(characterId);
+  if (!playerMutationAllowed() || !character) return;
+  const base = characterFields(character);
+  pendingPlayerDelete = { characterId, opener, file: playerConfigFile(), base };
+  describePlayerDelete(base.name);
+  setPlayerDeleteError('');
   playerDeleteDialog.hidden = false;
   syncPlayerDeleteDialogControls();
   if (!playerDeleteDialog.open) playerDeleteDialog.showModal();
@@ -7104,6 +8581,7 @@ function hidePlayerDeleteConfirmation(restoreFocus = true) {
   pendingPlayerDelete = null;
   if (playerDeleteDialog.open) playerDeleteDialog.close();
   playerDeleteDialog.hidden = true;
+  setPlayerDeleteError('');
   btnConfirmPlayerDelete.disabled = false;
   btnCancelPlayerDelete.disabled = false;
   if (!restoreFocus) return;
@@ -7112,6 +8590,37 @@ function hidePlayerDeleteConfirmation(restoreFocus = true) {
     : null;
   if (currentDelete instanceof HTMLElement) currentDelete.focus();
   else if (pending?.opener?.isConnected) pending.opener.focus();
+}
+
+function describePlayerDelete(name) {
+  playerDeleteDialogDescription.textContent = `Удалить игрока «${name}»? Это действие нельзя отменить.`;
+}
+
+function setPlayerDeleteError(message) {
+  playerDeleteError.textContent = message;
+  playerDeleteError.hidden = !message;
+}
+
+// refuseStalePlayerDelete refuses, before any call, a deletion the GM
+// confirmed after another action changed what the confirmation asked about,
+// as refuseStaleCharacterDraft refuses a stale character edit (043 Edge
+// Case). When the character changed, the confirmation shows the reason and
+// asks about the character as it is now, so the GM can confirm again. When
+// it is gone, or another player configuration replaced the one it was in,
+// the confirmation closes and the player dialog shows the reason.
+function refuseStalePlayerDelete(pending) {
+  const character = pending.file === playerConfigFile() ? findRosterCharacter(pending.characterId) : null;
+  const current = character ? characterFields(character) : null;
+  if (current && stableKey(current) === stableKey(pending.base)) return false;
+  if (!current) {
+    hidePlayerDeleteConfirmation(true);
+    setPlayerManagementFeedback(STALE_CHARACTER_MESSAGE, true);
+    return true;
+  }
+  pending.base = current;
+  describePlayerDelete(current.name);
+  setPlayerDeleteError(STALE_CHARACTER_MESSAGE);
+  return true;
 }
 
 async function runPlayerManagementMutation(command, successMessage, pendingMessage) {
@@ -7557,6 +9066,7 @@ function hideCommandExecutionDialog() {
   } else {
     commandExecutionDialog.removeAttribute('open');
   }
+  hostAgentConfirmations(commandExecutionDialog, false);
   btnApproveCommandExecution.disabled = false;
   btnRejectCommandExecution.disabled = false;
   renderCommandExecutionFacilityImpact(null);
@@ -7590,6 +9100,7 @@ function showCommandExecutionDialog(pending) {
   } else {
     commandExecutionDialog.setAttribute('open', '');
   }
+  hostAgentConfirmations(commandExecutionDialog, true);
   btnApproveCommandExecution.focus();
 }
 
@@ -7622,6 +9133,7 @@ function hideTerminalNavigationDialog() {
   terminalNavigationDialog.hidden = true;
   if (terminalNavigationDialog.open) terminalNavigationDialog.close();
   else terminalNavigationDialog.removeAttribute('open');
+  hostAgentConfirmations(terminalNavigationDialog, false);
   btnApproveTerminalNavigation.disabled = false;
   btnRejectTerminalNavigation.disabled = false;
   terminalNavigationStatus.textContent = '';
@@ -7643,6 +9155,7 @@ function showTerminalNavigationDialog(pending) {
   terminalNavigationStatus.textContent = 'ИСХОДНЫЙ ТЕРМИНАЛ ОСТАЁТСЯ АКТИВНЫМ ДО РЕШЕНИЯ';
   terminalNavigationDialog.hidden = false;
   if (!terminalNavigationDialog.open) terminalNavigationDialog.showModal();
+  hostAgentConfirmations(terminalNavigationDialog, true);
   btnApproveTerminalNavigation.focus();
 }
 
@@ -7735,6 +9248,7 @@ terminalNavigationDialog.addEventListener('keydown', (event) => {
 });
 terminalNavigationDialog.addEventListener('cancel', (event) => {
   event.preventDefault();
+  if (agentConfirmationHasFocus()) return;
   void resolveTerminalNavigation('reject');
 });
 
@@ -7809,6 +9323,7 @@ commandExecutionDialog.addEventListener('keydown', (event) => {
 });
 commandExecutionDialog.addEventListener('cancel', (event) => {
   event.preventDefault();
+  if (agentConfirmationHasFocus()) return;
   void resolveCommandExecution('reject');
 });
 
@@ -7981,7 +9496,32 @@ function inboundTerminalTransitions(targetTerminalID) {
   return inbound;
 }
 
+// renderTermList rebuilds the group list. An inline terminal rename survives
+// it with its text, focus, and caret; one whose terminal another action
+// deleted is refused with the reason (043 Edge Case).
 function renderTermList() {
+  const rename = terminalRenameDraft;
+  if (rename && !state.session.terminals.some(term => term.id === rename.terminalID)) {
+    terminalRenameDraft = null;
+    refuseStaleEdit('НАЗВАНИЕ ТЕРМИНАЛА', DELETED_ITEM_REASON);
+  }
+  const input = terminalRenameDraft?.input;
+  const caret = input && input === document.activeElement
+    ? [input.selectionStart, input.selectionEnd, input.selectionDirection] : null;
+  terminalListRendering = true;
+  try {
+    buildTermList();
+  } finally {
+    terminalListRendering = false;
+  }
+  if (caret && terminalRenameDraft?.input?.isConnected) {
+    terminalRenameDraft.input.focus();
+    terminalRenameDraft.input.setSelectionRange(...caret);
+  }
+  refreshTerminalMoveDraft();
+}
+
+function buildTermList() {
   termList.innerHTML = '';
   if (!state.session.terminals.length) {
     termList.innerHTML = '<div class="tree-empty-hint">Нет терминалов</div>';
@@ -8260,7 +9800,7 @@ function showTerminalGroupRename(groupID) {
   if (!group) return;
   setTerminalGroupError();
   terminalGroupDraftForm.reset();
-  terminalGroupDraft = { kind: 'rename', groupID };
+  terminalGroupDraft = { kind: 'rename', groupID, baseName: group.name };
   configureTerminalGroupDraft('rename');
   terminalGroupNameInput.value = group.name;
   showTerminalGroupDialog(terminalGroupDraftDialog, terminalGroupNameInput);
@@ -8273,22 +9813,73 @@ function showTerminalMoveDraft(terminalID) {
   terminalGroupDraftForm.reset();
   terminalGroupDraft = { kind: 'move', terminalID, sourceGroupID: source.id };
   configureTerminalGroupDraft('move');
-  terminalGroupDestinationSelect.innerHTML = '<option value="">ВЫБЕРИТЕ ГРУППУ</option>';
-  if (source.terminalIds.length > 1) {
-    const singletonOption = document.createElement('option');
-    singletonOption.value = 'new-singleton';
-    singletonOption.dataset.newSingleton = 'true';
-    singletonOption.textContent = 'НОВАЯ ОДИНОЧНАЯ ГРУППА';
-    terminalGroupDestinationSelect.appendChild(singletonOption);
-  }
-  for (const group of state.session.terminalGroups) {
-    if (group.id === source.id) continue;
-    const option = document.createElement('option');
-    option.value = group.id;
-    option.textContent = group.name;
-    terminalGroupDestinationSelect.appendChild(option);
-  }
+  populateTerminalMoveDestinations(source);
   showTerminalGroupDialog(terminalGroupDraftDialog, terminalGroupDestinationSelect);
+}
+
+// populateTerminalMoveDestinations offers the groups a terminal of source
+// can move to, under their current names, and a new singleton group while
+// source keeps another terminal. A destination chosen before stays chosen
+// while it is offered. An unchanged offer leaves the list as it is.
+function populateTerminalMoveDestinations(source) {
+  const destinations = [['', 'ВЫБЕРИТЕ ГРУППУ']];
+  if (source.terminalIds.length > 1) destinations.push(['new-singleton', 'НОВАЯ ОДИНОЧНАЯ ГРУППА']);
+  for (const group of state.session.terminalGroups) {
+    if (group.id !== source.id) destinations.push([group.id, group.name]);
+  }
+  const offered = [...terminalGroupDestinationSelect.options].map(option => [option.value, option.textContent]);
+  if (JSON.stringify(offered) === JSON.stringify(destinations)) return;
+  const chosen = terminalGroupDestinationSelect.value;
+  terminalGroupDestinationSelect.replaceChildren(...destinations.map(([value, name]) => {
+    const option = new Option(name, value);
+    if (value === 'new-singleton') option.dataset.newSingleton = 'true';
+    return option;
+  }));
+  if (destinations.some(([value]) => value === chosen)) terminalGroupDestinationSelect.value = chosen;
+}
+
+// refreshTerminalMoveDraft offers the destinations the groups allow now
+// while the move draft is open and another action changes the groups (043
+// Edge Case). The GM's choice stays while it is offered, under its group's
+// new name when another action renamed it. When another action removed the
+// chosen group, or left the terminal alone in its group so that «НОВАЯ
+// ОДИНОЧНАЯ ГРУППА» is no longer offered, the choice empties, and the next
+// «ПРОСМОТРЕТЬ ИЗМЕНЕНИЯ» is refused once with the reason
+// (reviewTerminalGroupDraft), unless the GM picks again first.
+// While another action has removed the terminal or moved it out of the
+// draft's group, the list waits for refuseStaleTerminalMove.
+function refreshTerminalMoveDraft() {
+  const draft = terminalGroupDraft;
+  if (draft?.kind !== 'move') return;
+  const source = state.session.terminalGroups?.find(group => group.id === draft.sourceGroupID);
+  if (!source?.terminalIds.includes(draft.terminalID)) return;
+  const chosen = terminalGroupDestinationSelect.value;
+  populateTerminalMoveDestinations(source);
+  if (!chosen || terminalGroupDestinationSelect.value === chosen) return;
+  draft.withdrawnReason = chosen === 'new-singleton' ? STALE_EDIT_MESSAGE : DELETED_ITEM_REASON;
+}
+
+// refuseStaleTerminalMove refuses to review the move draft, before any
+// request, when another action changed what it moves (043 Edge Case).
+// While the terminal or the group it moves out of stays removed, every
+// review says so. When the terminal now sits in another group, or alone in
+// its group while the draft splits it into a new singleton, the draft is
+// refused once and then moves the terminal out of the group that holds it
+// now, offering the destinations the groups allow now.
+function refuseStaleTerminalMove(splitToSingleton) {
+  const { terminalID, sourceGroupID } = terminalGroupDraft;
+  const groups = state.session.terminalGroups;
+  const source = groups.find(group => group.id === sourceGroupID);
+  const current = groups.find(group => group.terminalIds.includes(terminalID));
+  if (!source || !current) {
+    setTerminalGroupError(DELETED_ITEM_REASON);
+    return true;
+  }
+  if (current === source && (!splitToSingleton || source.terminalIds.length > 1)) return false;
+  terminalGroupDraft.sourceGroupID = current.id;
+  populateTerminalMoveDestinations(current);
+  setTerminalGroupError(STALE_EDIT_MESSAGE);
+  return true;
 }
 
 function terminalName(terminalID) {
@@ -8367,14 +9958,22 @@ function reviewTerminalGroupDraft() {
     const destinationGroupID = terminalGroupDestinationSelect.value;
     const sourceGroupID = terminalGroupDraft.sourceGroupID;
     const terminalID = terminalGroupDraft.terminalID;
+    // Another action withdrew the chosen destination (refreshTerminalMoveDraft).
+    const withdrawn = terminalGroupDraft.withdrawnReason;
+    if (withdrawn) {
+      terminalGroupDraft.withdrawnReason = '';
+      setTerminalGroupError(withdrawn);
+      return;
+    }
     if (!destinationGroupID) {
       setTerminalGroupError('ВЫБЕРИТЕ ГРУППУ НАЗНАЧЕНИЯ');
       return;
     }
+    const splitToSingleton = terminalGroupDestinationSelect.selectedOptions[0]?.dataset.newSingleton === 'true';
+    if (refuseStaleTerminalMove(splitToSingleton)) return;
     const candidate = before
       .map(group => ({ ...group, terminalIds: group.terminalIds.filter(id => id !== terminalID) }))
       .filter(group => group.terminalIds.length);
-    const splitToSingleton = terminalGroupDestinationSelect.selectedOptions[0]?.dataset.newSingleton === 'true';
     if (splitToSingleton) {
       const singleton = newLocalSingletonGroup(terminalID, candidate);
       candidate.push(singleton);
@@ -8542,19 +10141,47 @@ function showTerminalGroupImpact(impact) {
   );
 }
 
+// submitTerminalGroupCandidate sends the GM's group change once the saves
+// queued or in flight before it have their results, and saves made
+// meanwhile wait for its own result (pumpAuthoringQueue). Each result moves
+// the authoring revision the next change is checked against, so the window
+// never takes the result of its own save or group change for another
+// action's (FR-018, FR-058, 043 Edge Case). A change decided on a document
+// the window no longer holds is not sent.
 async function submitTerminalGroupCandidate(candidate, expectedSessionRevision, expectedCoordinationRevision) {
   if (terminalGroupSubmitting) return false;
   terminalGroupSubmitting = true;
   const controls = terminalGroupImpactDialog.querySelectorAll('button');
   controls.forEach(control => { control.disabled = true; });
-  const result = await desktopAPI.replaceTerminalGroups({
-    terminalGroups: structuredClone(candidate), expectedSessionRevision, expectedCoordinationRevision,
-  });
-  terminalGroupSubmitting = false;
-  controls.forEach(control => { control.disabled = false; });
+  const generation = authoring.generation;
+  let authored;
+  let result;
+  try {
+    await authoringIdle();
+    if (generation !== authoring.generation) return false;
+    authored = authoredKey(authoring.lastSaved);
+    terminalGroupSending = true;
+    result = await desktopAPI.replaceTerminalGroups({
+      terminalGroups: structuredClone(candidate), expectedSessionRevision, expectedCoordinationRevision,
+    });
+  } finally {
+    terminalGroupSubmitting = false;
+    terminalGroupSending = false;
+    controls.forEach(control => { control.disabled = false; });
+  }
   const revision = Number(result?.sessionRevision || 0);
-  if (result?.session) applyAuthoredSession(result.session, result.authoringRevision, revision);
+  if (result?.session) {
+    applyAuthoredSession(result.session, result.authoringRevision, revision, { fromResult: true, refused: !result.ok });
+  }
   if (result?.coordinationState) applyCoordinationState(result.coordinationState);
+  installOvertakingSteps();
+  // Saves queued behind the change may be based on the session from before
+  // it was sent. The change alone leaves them valid, as saves keep the
+  // server's groups; when another action's step came in meanwhile, by its
+  // event or in the result, they are held, as installOvertakingSteps does.
+  if (generation === authoring.generation && authoring.queue.length
+      && authoredKey(authoring.lastSaved) !== authored) holdEdits(authoring.queue);
+  void pumpAuthoringQueue();
   if (!result?.ok) {
     renderOverseerError(terminalGroupError, result, 'terminal-groups');
     const rejections = authoredTransitionRejections(result?.error);
@@ -8576,9 +10203,26 @@ async function submitTerminalGroupCandidate(candidate, expectedSessionRevision, 
 
 async function saveTerminalGroupRename() {
   const group = state.session.terminalGroups.find(candidate => candidate.id === terminalGroupDraft?.groupID);
+  // 043 Edge Case: another action removed the group after the dialog opened
+  // on it. Every save says so and keeps the typed name; a group change forms
+  // no undo entry, so the reason offers no way back.
+  if (!group) {
+    setTerminalGroupError(DELETED_ITEM_REASON);
+    return;
+  }
   const name = terminalGroupNameInput.value.trim();
-  if (!group || !name) {
+  if (!name) {
     setTerminalGroupError('НАЗВАНИЕ ГРУППЫ НЕ ДОЛЖНО БЫТЬ ПУСТЫМ');
+    return;
+  }
+  // 043 Edge Case: another action renamed the group after the dialog opened
+  // on it. The GM's name is refused once with the reason and kept, or
+  // replaced by the newer name when the GM left the name unchanged, and the
+  // next save applies the field over the newer name.
+  if (group.name !== terminalGroupDraft.baseName) {
+    if (sameEditedName(name, terminalGroupDraft.baseName)) terminalGroupNameInput.value = group.name;
+    terminalGroupDraft.baseName = group.name;
+    setTerminalGroupError(STALE_EDIT_MESSAGE);
     return;
   }
   if (state.session.terminalGroups.some(candidate => candidate.id !== group.id && candidate.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())) {
@@ -8593,6 +10237,12 @@ async function saveTerminalGroupRename() {
 
 btnCreateTerminalGroup.addEventListener('click', showTerminalGroupCreate);
 terminalGroupDraftDialog.querySelector('[data-action="review-terminal-group-change"]').addEventListener('click', reviewTerminalGroupDraft);
+// A destination the GM picks after another action withdrew the chosen one
+// is picked from the groups as they are now, so the review that follows
+// needs no reason for the withdrawn choice (refreshTerminalMoveDraft).
+terminalGroupDestinationSelect.addEventListener('change', () => {
+  if (terminalGroupDraft?.kind === 'move') terminalGroupDraft.withdrawnReason = '';
+});
 terminalGroupDraftDialog.querySelector('[data-action="save-terminal-group-rename"]').addEventListener('click', () => { void saveTerminalGroupRename(); });
 for (const action of ['close-terminal-group-draft', 'cancel-terminal-group-draft']) {
   terminalGroupDraftDialog.querySelector(`[data-action="${action}"]`).addEventListener('click', () => closeTerminalGroupDraft());
@@ -8622,10 +10272,14 @@ function buildTerminalRow(term, group, memberIndex) {
   row.setAttribute('role', 'listitem');
   row.setAttribute('aria-current', String(selected));
 
-  const nameRow = document.createElement('div');
-  nameRow.className = 'term-row-name';
-  nameRow.textContent = term.name;
-  row.appendChild(nameRow);
+  if (terminalRenameDraft?.terminalID === term.id) {
+    row.appendChild(terminalRenameInput(terminalRenameDraft));
+  } else {
+    const nameRow = document.createElement('div');
+    nameRow.className = 'term-row-name';
+    nameRow.textContent = term.name;
+    row.appendChild(nameRow);
+  }
 
   const metaRow = document.createElement('div');
   metaRow.className = 'term-row-meta';
@@ -8637,7 +10291,7 @@ function buildTerminalRow(term, group, memberIndex) {
     ownerID: term.id,
     ownerName: term.name,
     items: [
-      { label: 'ПЕРЕИМЕНОВАТЬ ТЕРМИНАЛ', action: 'rename-terminal', handler: () => startRenameTerminal(term, nameRow) },
+      { label: 'ПЕРЕИМЕНОВАТЬ ТЕРМИНАЛ', action: 'rename-terminal', handler: () => startRenameTerminal(term) },
       { label: 'ПЕРЕМЕСТИТЬ В ДРУГУЮ ГРУППУ', action: 'move-terminal', handler: () => showTerminalMoveDraft(term.id) },
       { label: 'ПЕРЕМЕСТИТЬ ТЕРМИНАЛ ВВЕРХ', action: 'move-terminal-up', handler: () => prepareTerminalMemberOrder(group.id, term.id, -1), disabled: memberIndex === 0 },
       { label: 'ПЕРЕМЕСТИТЬ ТЕРМИНАЛ ВНИЗ', action: 'move-terminal-down', handler: () => prepareTerminalMemberOrder(group.id, term.id, 1), disabled: memberIndex === group.terminalIds.length - 1 },
@@ -8691,26 +10345,61 @@ function deleteTerminal(term) {
   renderAll();
 }
 
-function startRenameTerminal(term, nameRow) {
+// startRenameTerminal swaps term's name in the list for an inline input. The
+// rename is { terminalID, baseName, value, input }: baseName is the name the
+// GM renames, value what the GM typed, and input the input showing it now,
+// which renderTermList rebuilds.
+function startRenameTerminal(term) {
+  terminalRenameDraft = { terminalID: term.id, baseName: term.name, value: term.name, input: null };
+  renderTermList();
+  terminalRenameDraft?.input?.focus();
+  terminalRenameDraft?.input?.select();
+}
+
+// terminalRenameInput builds the input that shows rename. Enter and leaving
+// the input apply it; Escape drops it.
+function terminalRenameInput(rename) {
   const input = document.createElement('input');
   input.className = 'field-input';
-  input.value = term.name;
-  nameRow.replaceWith(input);
-  input.focus();
-  input.select();
-
-  const commit = () => {
-    const val = input.value.trim();
-    if (val) {
-      commitTerminalEdit('НАЗВАНИЕ ТЕРМИНАЛА', term.id, target => { target.name = val; });
+  input.value = rename.value;
+  rename.input = input;
+  input.addEventListener('input', () => { rename.value = input.value; });
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      applyTerminalRename(input);
     }
-    renderAll();
-  };
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') input.blur();
-    if (e.key === 'Escape') renderAll();
+    if (event.key === 'Escape') {
+      terminalRenameDraft = null;
+      renderAll();
+    }
   });
-  input.addEventListener('blur', commit);
+  input.addEventListener('blur', () => applyTerminalRename(input));
+  return input;
+}
+
+// applyTerminalRename applies the inline rename input shows. When another
+// action renamed the terminal after the rename started, the first apply is
+// refused with the reason and keeps the typed name, or shows the newer name
+// when the GM left the name unchanged; the next one applies the input over
+// the newer name (043 Edge Case).
+function applyTerminalRename(input) {
+  const rename = terminalRenameDraft;
+  if (terminalListRendering || rename?.input !== input) return;
+  const term = state.session?.terminals.find(candidate => candidate.id === rename.terminalID);
+  if (term && term.name !== rename.baseName) {
+    if (sameEditedName(rename.value, rename.baseName)) {
+      rename.value = term.name;
+      input.value = term.name;
+    }
+    rename.baseName = term.name;
+    refuseStaleEdit('НАЗВАНИЕ ТЕРМИНАЛА');
+    return;
+  }
+  terminalRenameDraft = null;
+  const name = rename.value.trim();
+  if (term && name) commitTerminalEdit('НАЗВАНИЕ ТЕРМИНАЛА', term.id, target => { target.name = name; });
+  renderAll();
 }
 
 // ── Render: tree header + toolbar state ──────────────────────
@@ -8746,6 +10435,10 @@ function renderSettingsPanel() {
     key: `settings:${terminalID}`,
     label: `Настройки «${term.name}»`,
     exists: () => Boolean(state.session?.terminals.some(candidate => candidate.id === terminalID)),
+    item: session => {
+      const terminal = session.terminals?.find(candidate => candidate.id === terminalID);
+      return terminal && { hackLevel: terminal.hackLevel || 0, introText: terminal.introText || '' };
+    },
     applied,
   });
 }
@@ -9256,7 +10949,9 @@ function renderNodeForm() {
 
     const blocks = currentEntryBlocks();
     const nodeID = node.id;
-    commitTerminalEdit(`${nodeKindLabel(node)} «${name}»`, term.id, candidateTerm => {
+    const label = `${nodeKindLabel(node)} «${name}»`;
+    if (refuseStaleUnappliedInput(nodeForm, label)) return;
+    commitTerminalEdit(label, term.id, candidateTerm => {
       const target = locateNode(candidateTerm.root, nodeID)?.node;
       if (!target) throw new Error('node removed');
       if (commandEdit) {
@@ -9341,6 +11036,15 @@ function renderNodeForm() {
       const terminal = state.session?.terminals.find(candidate => candidate.id === terminalID);
       return Boolean(terminal && locateNode(terminal.root, nodeID));
     },
+    // The form edits the node itself, not what a folder contains.
+    item: session => {
+      const terminal = session.terminals?.find(candidate => candidate.id === terminalID);
+      const found = terminal && locateNode(terminal.root, nodeID)?.node;
+      if (!found) return null;
+      const own = { ...found };
+      delete own.children;
+      return own;
+    },
     applied: appliedNodeFields,
     blocks: currentEntryBlocks,
   });
@@ -9399,11 +11103,12 @@ playerDeleteDialog.addEventListener('cancel', (event) => {
   if (!coordinationCommandPending) hidePlayerDeleteConfirmation(true);
 });
 btnConfirmPlayerDelete.addEventListener('click', async () => {
-  const characterId = pendingPlayerDelete?.characterId || '';
-  if (!characterId || !playerMutationAllowed()) return;
+  const pending = pendingPlayerDelete;
+  if (!pending || !playerMutationAllowed()) return;
+  if (refuseStalePlayerDelete(pending)) return;
   const result = await runPlayerManagementMutation(
     () => desktopAPI.deleteCharacter({
-      characterId,
+      characterId: pending.characterId,
       expectedRevision: coordinationRevision(state.coordination),
     }),
     'ИГРОК УДАЛЁН',
@@ -9598,6 +11303,7 @@ btnApplySettings.addEventListener('click', () => {
   if (!term) return;
   const hackLevel = Number(hackLevelSelect.value) || 0;
   const introText = introTextArea.value;
+  if (refuseStaleUnappliedInput(termSettings, 'НАСТРОЙКИ ТЕРМИНАЛА')) return;
   // The save reaches players at once; a new hack level applies on the next
   // activation so it never disrupts an in-progress hack.
   commitTerminalEdit('НАСТРОЙКИ ТЕРМИНАЛА', term.id, target => {

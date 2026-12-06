@@ -444,6 +444,39 @@ Public access is fail-closed and optional. Provider, network, account, or secure
 must not prevent local and LAN play. Status projections are redacted and never contain reusable
 credentials.
 
+## Local Agent Access
+
+Feature 043 adds an optional loopback MCP endpoint for Claude Code, governed by constitution 8.5.0
+(Local Agent Access). It is a second privileged client of Overseer-level operations and never a new
+source of domain rules.
+
+- `internal/agent/` is the transport-independent core: the 20-tool catalogue, tool dispatch with
+  strict ProtoJSON decoding, confirmations, dependency guards, long operations (MCP tasks), the
+  player-action history, and the `agent.*` log records. It reaches the application only through the
+  `agent.Overseer` port.
+- `internal/agent/mcp/` adapts the core to MCP revision 2026-07-28 over stateless Streamable HTTP
+  with the skills and tasks extensions: admission (Host, Origin, key, limits), JSON-RPC dispatch of
+  a closed method set, JSON Schemas derived from the `fallout.terminal.agent.v1` descriptors,
+  `requestState` signing, and listen streams. It uses only the standard library and protojson.
+- `internal/agent/runcard/` renders the Overseer-only run card; `internal/agent/playbooks/` embeds
+  the four playbooks served as skills.
+- Root composition owns the rest: `agent_access.go` (key lifecycle, listener, panel status, card
+  sink), `agent_access_settings.go` (the `agent-access.json` preference), and `agent_overseer.go`,
+  which implements the port by calling the same `*App` methods the desktop service uses. Tool
+  payloads are protobuf messages; the panel and card bridge messages live in
+  `fallout.terminal.agentaccess.v1`.
+
+The endpoint binds `127.0.0.1:3691` on its own `http.Server`, never the player listener or the
+tunnel. Every request needs the access key, whose SHA-256 is compared in constant time; any
+`Origin` header and any foreign `Host` are refused. The key lives only in the OS secure store and
+leaves the Go boundary once, in the one-time connection command. Player-visible and destructive
+actions wait for the GM's confirmation in a Claude Code dialog or on an Overseer card, bound to a
+dependency guard that withdraws the confirmation when its state changes. A state observer and an
+activity observer fan out from App publication and the audit trail outside App locks, to drive
+withdrawal, the history, and event waits. `internal/agent` imports neither Wails nor an MCP SDK nor
+the root package; `internal/agent/imports_test.go` enforces it. `task agent:conformance` runs the
+pinned conformance suite, with its baseline recorded in the feature plan.
+
 ## Lifecycle and Concurrency
 
 The root `App` owns startup and shutdown ordering. Resource acquisition occurs during startup, not

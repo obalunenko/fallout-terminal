@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "description": "Аргументы create_session.",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "Абсолютный путь нового файла сессии .json в существующей папке."
+    },
+    "name": {
+      "type": "string",
+      "description": "Название новой сессии."
+    },
+    "basedOnAuthoringRevision": {
+      "type": "string",
+      "description": "Ревизия авторского содержимого, на которую опирается вызов; 0, если сессия не открыта.",
+      "pattern": "^[0-9]+$"
+    }
+  },
+  "additionalProperties": false
+}

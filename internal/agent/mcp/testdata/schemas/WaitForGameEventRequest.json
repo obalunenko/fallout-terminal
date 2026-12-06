@@ -1,0 +1,42 @@
+{
+  "type": "object",
+  "description": "Аргументы wait_for_game_event.",
+  "properties": {
+    "kinds": {
+      "type": "array",
+      "description": "Какие события ждать; пусто — любое событие.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.agent.v1.GameEventKind"
+      }
+    },
+    "afterSequence": {
+      "type": "string",
+      "description": "Учитывать только действия с номером больше этого; без значения — только новые. Номер больше 0 передавайте вместе с broadcast_id.",
+      "pattern": "^[0-9]+$"
+    },
+    "timeoutSeconds": {
+      "type": "integer",
+      "description": "Сколько ждать, 1..3600 секунд, по умолчанию 600.",
+      "minimum": 0
+    },
+    "broadcastId": {
+      "type": "string",
+      "description": "ID трансляции, в которой прочитан after_sequence: broadcast_id прошлого ожидания или revisions.broadcast_id ситуации. Обязателен, если after_sequence больше 0: номера в каждой трансляции начинаются с 1, поэтому номер без трансляции отклоняется (INVALID_ARGUMENT). Если эта трансляция закончилась, её история уже очищена. Пока о её окончании не сообщило ни одно ожидание или после действий такого ответа оставались другие (more), ожидание сразу вернёт BROADCAST_ENDED без действий, с undelivered_actions: так об окончании сообщается один раз. В остальных случаях, если сейчас идёт другая трансляция или никакая, after_sequence не учитывается: считаются все действия трансляции с первого. Без after_sequence не учитывается."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "fallout.terminal.agent.v1.GameEventKind": {
+      "type": "string",
+      "description": "Вид игрового события.\n\nGAME_EVENT_KIND_DECISION_NEEDED — Появился запрос игрока, ждущий решения.\nGAME_EVENT_KIND_PLAYER_ACTION — Игрок что-то сделал.\nGAME_EVENT_KIND_CONTROLLER_CHANGED — Сменился игрок, управляющий терминалом.\nGAME_EVENT_KIND_PLAYER_CONNECTION — Игрок подключился или отключился.\nGAME_EVENT_KIND_FACILITY_CHANGED — Изменилось состояние объекта.\nGAME_EVENT_KIND_BROADCAST_ENDED — Трансляция закончилась.",
+      "enum": [
+        "GAME_EVENT_KIND_DECISION_NEEDED",
+        "GAME_EVENT_KIND_PLAYER_ACTION",
+        "GAME_EVENT_KIND_CONTROLLER_CHANGED",
+        "GAME_EVENT_KIND_PLAYER_CONNECTION",
+        "GAME_EVENT_KIND_FACILITY_CHANGED",
+        "GAME_EVENT_KIND_BROADCAST_ENDED"
+      ]
+    }
+  }
+}

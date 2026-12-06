@@ -68,6 +68,21 @@ func PreviewDifferences(
 	return appendPreviewDifferences(nil, authored, before, after, true), nil
 }
 
+// CandidateDifferences lists what players of terminal would see change if
+// its facility became after and its executed commands afterCommands: the
+// comparison of PreviewDifferences for a change of several devices, faults,
+// and command states at once, such as a reset. before is the current
+// facility. It never changes its inputs.
+func CandidateDifferences(
+	terminal domain.Terminal,
+	before, after *domain.Facility,
+	afterCommands map[string]domain.CommandExecutionState,
+) []PreviewDifference {
+	current := newPreviewSide(terminal.Root, terminal.CommandStates, before, terminal.ID)
+	candidate := newPreviewSide(terminal.Root, afterCommands, after, terminal.ID)
+	return appendPreviewDifferences(nil, terminal.Root, current, candidate, true)
+}
+
 // previewFacilityCandidate validates an override against the checkpoint and
 // facility like PreviewFacility and returns a detached facility carrying it.
 func previewFacilityCandidate(

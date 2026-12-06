@@ -753,9 +753,19 @@ func TestSaveAuthoringRevisionAdvancesOnlyOnAuthoredChange(t *testing.T) {
 				t.Helper()
 				opened := service.Open(t.Context())
 				require.True(t, opened.OK, "Open() = %#v", opened)
-				assert.Equal(t, uint64(1), opened.AuthoringRevision)
+				assert.Equal(t, uint64(4), opened.AuthoringRevision, "an opened document never reuses a revision")
 			},
-			want: 1,
+			want: 4,
+		},
+		{
+			name: "save based on the document before reopening",
+			run: func(t *testing.T) {
+				t.Helper()
+				result := save(t, 3, func(candidate *domain.Session) { candidate.Name = "Edit of the closed document" })
+				require.Equal(t, domain.FacilityFailureStaleRevision, result.Failure)
+				assert.Equal(t, uint64(4), result.AuthoringRevision)
+			},
+			want: 4,
 		},
 	}
 
@@ -769,6 +779,97 @@ func TestSaveAuthoringRevisionAdvancesOnlyOnAuthoredChange(t *testing.T) {
 			return
 		}
 	}
+}
+
+// TestSaveAuthoringNeverLandsInAnotherDocument covers the Overseer window
+// that still holds the previous document when another one opens without its
+// dialog: its save, based on the previous document's revision, must not
+// reach the new file.
+func TestSaveAuthoringNeverLandsInAnotherDocument(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		replace func(t *testing.T, service *Service, target string) SessionResult
+	}{
+		{
+			name: "opened",
+			replace: func(t *testing.T, service *Service, target string) SessionResult {
+				t.Helper()
+				return service.OpenAt(t.Context(), target)
+			},
+		},
+		{
+			name: "created",
+			replace: func(t *testing.T, service *Service, target string) SessionResult {
+				t.Helper()
+				return service.CreateAt(t.Context(), target, "")
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			service, fileSystem, _ := openAuthoringTestService(t, authoringTestSession())
+			previous := service.Snapshot()
+			target := filepath.Join(testCampaignsRoot, "authoring", "replacement", test.name+".json")
+			fileSystem.SeedFile(target, mustEncodeSession(t, authoringTestSession()))
+
+			replaced := test.replace(t, service, target)
+			require.True(t, replaced.OK, "replace = %#v", replaced)
+			assert.Greater(t, replaced.AuthoringRevision, previous.AuthoringRevision,
+				"a new document continues the authoring revisions of the one it replaced")
+			written := fileSystemFileData(t, fileSystem, target)
+
+			candidate := domain.CloneSession(*previous.Session)
+			candidate.Name = "Edit of the replaced document"
+			result := service.SaveAuthoring(t.Context(), AuthoringSaveRequest{
+				Candidate: candidate, ExpectedAuthoringRevision: previous.AuthoringRevision, CorrelationID: "stale-window",
+			})
+
+			assert.False(t, result.OK)
+			assert.Equal(t, domain.FacilityFailureStaleRevision, result.Failure)
+			assert.Equal(t, replaced.AuthoringRevision, service.Snapshot().AuthoringRevision)
+			assert.Equal(t, written, fileSystemFileData(t, fileSystem, target), "the new file is unchanged")
+		})
+	}
+}
+
+// TestActivationChangesOnlyWhenADocumentBecomesActive covers the document
+// identity the agent's guards compare: two copies of one session share
+// their facility revision and restart their session revisions alike, so
+// only the activation tells them apart. Edits and play never change it.
+func TestActivationChangesOnlyWhenADocumentBecomesActive(t *testing.T) {
+	t.Parallel()
+
+	service, fileSystem, original := openAuthoringTestService(t, authoringTestSession())
+	first := service.Snapshot()
+	require.NotZero(t, first.Activation, "an open document has an activation")
+
+	candidate := domain.CloneSession(*first.Session)
+	candidate.Name = "Edited"
+	edited := service.SaveAuthoring(t.Context(), AuthoringSaveRequest{
+		Candidate: candidate, ExpectedAuthoringRevision: first.AuthoringRevision, CorrelationID: "activation-edit",
+	})
+	require.True(t, edited.OK, "SaveAuthoring() = %#v", edited)
+	executeAuthoringLegacyCommand(t, service)
+	assert.Equal(t, first.Activation, service.Snapshot().Activation, "an edit and play keep the document")
+
+	copyPath := filepath.Join(testCampaignsRoot, "authoring", "copy.json")
+	fileSystem.SeedFile(copyPath, fileSystemFileData(t, fileSystem, original))
+	copied := service.OpenAt(t.Context(), copyPath)
+	require.True(t, copied.OK, "OpenAt(copy) = %#v", copied)
+	second := service.Snapshot()
+	assert.NotEqual(t, first.Activation, second.Activation, "a copy is another document")
+
+	reopened := service.OpenAt(t.Context(), copyPath)
+	require.True(t, reopened.OK, "OpenAt(again) = %#v", reopened)
+	third := service.Snapshot()
+	assert.NotEqual(t, second.Activation, third.Activation, "opening the same file again is another document")
+
+	refused := service.OpenAt(t.Context(), filepath.Join(testCampaignsRoot, "authoring", "missing.json"))
+	require.False(t, refused.OK)
+	assert.Equal(t, third.Activation, service.Snapshot().Activation, "a refused open keeps the open document")
 }
 
 func TestSaveAuthoringRoundTripsEverySessionFileWithIdenticalProjections(t *testing.T) {

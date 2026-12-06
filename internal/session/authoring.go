@@ -172,8 +172,8 @@ func mergeAuthoringCommandStates(candidate *domain.Session, canonical domain.Ses
 // session it replaces: no new cross-group terminal transition, every removed
 // facility entity unreferenced, and a valid private session contract.
 func validateAuthoringCandidate(candidate, canonical domain.Session) []domain.FacilityIssue {
-	if err := validateAuthoredTransitionChanges(candidate, canonical); err != nil {
-		return []domain.FacilityIssue{authoringIssue("terminal-transition", "")}
+	if _, crosses := FindCrossGroupTransition(candidate, canonical); crosses {
+		return []domain.FacilityIssue{authoringIssue(CrossGroupTransitionEntity, "")}
 	}
 	if issues := domain.ValidateFacilityAuthoringCandidate(canonical, candidate); len(issues) != 0 {
 		return issues

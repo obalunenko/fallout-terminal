@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "description": "Аргументы create_player_config.",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "Абсолютный путь нового player-config .json в существующей папке."
+    },
+    "name": {
+      "type": "string",
+      "description": "Название нового player-config."
+    },
+    "basedOnAuthoringRevision": {
+      "type": "string",
+      "description": "Ревизия авторского содержимого открытой сессии, на которую опирается вызов.",
+      "pattern": "^[0-9]+$"
+    }
+  },
+  "additionalProperties": false
+}

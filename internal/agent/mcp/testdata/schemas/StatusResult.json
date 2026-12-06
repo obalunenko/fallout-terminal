@@ -1,0 +1,107 @@
+{
+  "type": "object",
+  "description": "Состояние приложения.",
+  "properties": {
+    "applicationVersion": {
+      "type": "string",
+      "description": "Версия приложения."
+    },
+    "protocolRevision": {
+      "type": "string",
+      "description": "Ревизия схемы протокола инструментов."
+    },
+    "sessionOpen": {
+      "type": "boolean",
+      "description": "true, если сессия открыта."
+    },
+    "sessionPath": {
+      "type": "string",
+      "description": "Абсолютный путь открытой сессии."
+    },
+    "sessionName": {
+      "type": "string",
+      "description": "Название открытой сессии."
+    },
+    "playerConfigPath": {
+      "type": "string",
+      "description": "Абсолютный путь загруженного player-config."
+    },
+    "playerConfigStatus": {
+      "type": "string",
+      "description": "Состояние player-config, как его показывает Смотритель."
+    },
+    "broadcastRunning": {
+      "type": "boolean",
+      "description": "true, если идёт трансляция."
+    },
+    "activeTerminalId": {
+      "type": "string",
+      "description": "ID терминала, который сейчас видят игроки."
+    },
+    "publicAccessState": {
+      "type": "string",
+      "description": "Состояние публичного доступа."
+    },
+    "playerAddresses": {
+      "type": "array",
+      "description": "Адреса, по которым игроки открывают терминал.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "playbooks": {
+      "type": "array",
+      "description": "Имена доступных сценариев работы (playbooks).",
+      "items": {
+        "type": "string"
+      }
+    },
+    "revisions": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.Revisions",
+      "description": "Текущие ревизии."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "fallout.terminal.agent.v1.Revisions": {
+      "type": "object",
+      "description": "Ревизии состояния, которое отражает результат. 64-битные числа передаются строками JSON.",
+      "properties": {
+        "sessionRevision": {
+          "type": "string",
+          "description": "Ревизия канонической сессии.",
+          "pattern": "^[0-9]+$"
+        },
+        "authoringRevision": {
+          "type": "string",
+          "description": "Ревизия авторского содержимого; передавайте её в based_on_authoring_revision.",
+          "pattern": "^[0-9]+$"
+        },
+        "facilityRevision": {
+          "type": "string",
+          "description": "Ревизия состояния объекта (устройств и неисправностей); передавайте её в based_on_facility_revision.",
+          "pattern": "^[0-9]+$"
+        },
+        "coordinationRevision": {
+          "type": "string",
+          "description": "Ревизия координации игроков и трансляции.",
+          "pattern": "^[0-9]+$"
+        },
+        "broadcastId": {
+          "type": "string",
+          "description": "ID текущей трансляции; пусто, если трансляция не идёт."
+        },
+        "rosterDigest": {
+          "type": "string",
+          "description": "SHA-256 канонического состава персонажей; передавайте его в based_on_roster_digest."
+        },
+        "document": {
+          "type": "string",
+          "description": "Открытый документ: меняется при каждом открытии сессии, даже того же файла или её копии, и никогда — при правке, сохранении или игре; 0, если сессия не открыта. Передавайте его в based_on_document.",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

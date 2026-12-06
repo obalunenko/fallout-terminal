@@ -282,6 +282,16 @@ export class FacilityChange {
         }
         if (/** @type {any} */(false)) {
             /**
+             * Actor names who made an Overseer-side change: a card transition, a
+             * forced state, a fault switch, or a device or scene reset. Player
+             * entries leave it empty.
+             * @member
+             * @type {FacilityChangeActor | undefined}
+             */
+            this["actor"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
              * @member
              * @type {FacilityChangeTransition | null | undefined}
              */
@@ -339,38 +349,55 @@ export class FacilityChange {
      * @returns {FacilityChange}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType1;
-        const $$createField4_0 = $$createType3;
-        const $$createField5_0 = $$createType5;
-        const $$createField6_0 = $$createType7;
+        const $$createField4_0 = $$createType1;
+        const $$createField5_0 = $$createType3;
+        const $$createField6_0 = $$createType5;
         const $$createField7_0 = $$createType7;
-        const $$createField8_0 = $$createType9;
-        const $$createField9_0 = $$createType11;
+        const $$createField8_0 = $$createType7;
+        const $$createField9_0 = $$createType9;
+        const $$createField10_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("transition" in $$parsedSource) {
-            $$parsedSource["transition"] = $$createField3_0($$parsedSource["transition"]);
+            $$parsedSource["transition"] = $$createField4_0($$parsedSource["transition"]);
         }
         if ("forced" in $$parsedSource) {
-            $$parsedSource["forced"] = $$createField4_0($$parsedSource["forced"]);
+            $$parsedSource["forced"] = $$createField5_0($$parsedSource["forced"]);
         }
         if ("fault" in $$parsedSource) {
-            $$parsedSource["fault"] = $$createField5_0($$parsedSource["fault"]);
+            $$parsedSource["fault"] = $$createField6_0($$parsedSource["fault"]);
         }
         if ("reset" in $$parsedSource) {
-            $$parsedSource["reset"] = $$createField6_0($$parsedSource["reset"]);
+            $$parsedSource["reset"] = $$createField7_0($$parsedSource["reset"]);
         }
         if ("sceneReset" in $$parsedSource) {
-            $$parsedSource["sceneReset"] = $$createField7_0($$parsedSource["sceneReset"]);
+            $$parsedSource["sceneReset"] = $$createField8_0($$parsedSource["sceneReset"]);
         }
         if ("playerCommand" in $$parsedSource) {
-            $$parsedSource["playerCommand"] = $$createField8_0($$parsedSource["playerCommand"]);
+            $$parsedSource["playerCommand"] = $$createField9_0($$parsedSource["playerCommand"]);
         }
         if ("playerRefusal" in $$parsedSource) {
-            $$parsedSource["playerRefusal"] = $$createField9_0($$parsedSource["playerRefusal"]);
+            $$parsedSource["playerRefusal"] = $$createField10_0($$parsedSource["playerRefusal"]);
         }
         return new FacilityChange(/** @type {Partial<FacilityChange>} */($$parsedSource));
     }
 }
+
+/**
+ * FacilityChangeActor names who made a change: the Overseer in its own
+ * interface, or the local agent through the agent endpoint. It is runtime
+ * only and never saved.
+ * @readonly
+ * @enum {string}
+ */
+export const FacilityChangeActor = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    FacilityChangeActorOverseer: "overseer",
+    FacilityChangeActorAgent: "agent",
+};
 
 /**
  * FacilityChangeFault records a fault the Overseer switched. Active is the
@@ -1204,6 +1231,80 @@ export class FacilityOperationResult {
  * FacilityStateEquality requires one device to equal one of its named states.
  * @typedef {any} FacilityStateEquality
  */
+
+/**
+ * FindingKind is the closed category of one session-check finding.
+ * @readonly
+ * @enum {string}
+ */
+export const FindingKind = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    /**
+     * FindingKindValidation is an issue the Overseer's session and facility
+     * validation reports.
+     */
+    FindingKindValidation: "validation",
+
+    /**
+     * FindingKindUnrecoverableBlock is a diagnostic condition that blocks
+     * players and has no recovery path.
+     */
+    FindingKindUnrecoverableBlock: "unrecoverable-block",
+
+    /**
+     * FindingKindGroupMembership is a terminal outside exactly one group.
+     */
+    FindingKindGroupMembership: "group-membership",
+
+    /**
+     * FindingKindPlayerConfigMissing is a player configuration that is not
+     * linked or did not resolve.
+     */
+    FindingKindPlayerConfigMissing: "player-config-missing",
+
+    /**
+     * FindingKindCharacterField is a roster entry with a missing or
+     * out-of-range field.
+     */
+    FindingKindCharacterField: "character-field",
+
+    /**
+     * FindingKindUnreachedState is a device state that no authored transition
+     * reaches from the initial state.
+     */
+    FindingKindUnreachedState: "unreached-state",
+
+    /**
+     * FindingKindUnusedTransition is a transition that only the Overseer's
+     * play controls run.
+     */
+    FindingKindUnusedTransition: "unused-transition",
+
+    /**
+     * FindingKindEmptyContent is an empty folder, entry, or command.
+     */
+    FindingKindEmptyContent: "empty-content",
+};
+
+/**
+ * FindingSeverity separates findings that can stop play from findings that
+ * are only worth a look.
+ * @readonly
+ * @enum {string}
+ */
+export const FindingSeverity = {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero: "",
+
+    FindingSeverityProblem: "problem",
+    FindingSeverityNote: "note",
+};
 
 /**
  * HackColumn is one 192-character public hacking column.
@@ -2447,6 +2548,109 @@ export class ServerInfo {
  * Session is the durable version-1 campaign document.
  * @typedef {any} Session
  */
+
+/**
+ * SessionFinding is one session-check result with the IDs of the item it
+ * concerns. IDs that do not apply to the kind are empty.
+ */
+export class SessionFinding {
+    /**
+     * Creates a new SessionFinding instance.
+     * @param {Partial<SessionFinding>} [$$source = {}] - The source object to create the SessionFinding.
+     */
+    constructor($$source = {}) {
+        if (!("kind" in $$source)) {
+            /**
+             * @member
+             * @type {FindingKind}
+             */
+            this["kind"] = FindingKind.$zero;
+        }
+        if (!("severity" in $$source)) {
+            /**
+             * @member
+             * @type {FindingSeverity}
+             */
+            this["severity"] = FindingSeverity.$zero;
+        }
+        if (!("message" in $$source)) {
+            /**
+             * Message is the Russian sentence the Overseer and Claude show.
+             * @member
+             * @type {string}
+             */
+            this["message"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["terminalId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["nodeId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["groupId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["deviceId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["stateId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["transitionId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["conditionId"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {CharacterID | undefined}
+             */
+            this["characterId"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SessionFinding instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SessionFinding}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SessionFinding(/** @type {Partial<SessionFinding>} */($$parsedSource));
+    }
+}
 
 /**
  * SwitchID identifies one pending terminal-switch decision.

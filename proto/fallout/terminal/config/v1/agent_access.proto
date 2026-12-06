@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package fallout.terminal.config.v1;
+
+option go_package = "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/config/v1;configv1";
+
+// AgentAccessPreferences is the version-1, secret-free Application Support
+// contract for local agent access. The access key lives only in the OS secure
+// store; the presence hint is non-authoritative and must be reconciled with
+// secure-store presence at startup.
+message AgentAccessPreferences {
+  // Document version; exactly 1.
+  uint32 version = 1;
+  // Whether the Overseer enabled agent access; defaults to false.
+  bool enabled_preference = 2;
+  // Non-authoritative hint that an access key is stored.
+  bool key_present_hint = 3;
+  // Advances on every accepted change; commands carry it as expected_revision.
+  uint64 revision = 4;
+}
+
+// AgentServerConfig configures the loopback-only agent endpoint listener.
+message AgentServerConfig {
+  // Loopback listen address, 127.0.0.1:3691 by default.
+  string address = 1;
+  // Maximum concurrently open listen streams, 4 by default.
+  uint32 max_connections = 2;
+  // Maximum concurrently served requests, 32 by default.
+  uint32 max_in_flight = 3;
+  // Maximum request body size in bytes, 4 MiB by default.
+  uint32 max_body_bytes = 4;
+}
