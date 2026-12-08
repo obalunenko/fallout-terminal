@@ -1974,6 +1974,21 @@ func TestPerformLiveActionBatchAsksOnceAndAppliesInOrder(t *testing.T) {
 		assert.Equal(t, "partially_applied", records[len(records)-1].fields["outcome"])
 	})
 
+	runLiveBatchLaterActionSubtests(t)
+	runLiveBatchPartialResultSubtests(t)
+	runLiveBatchForesightSubtests(t)
+	runLiveBatchStopSubtests(t)
+}
+
+// liveBatchShowArchive opens perform_live_action arguments whose first action
+// shows the archive terminal; a test appends the actions that follow it.
+const liveBatchShowArchive = `{"activateTerminal":{"terminalId":"t-archive","onExistingProgress":"PROGRESS_CHOICE_PRESERVE"},`
+
+// runLiveBatchLaterActionSubtests runs the subtests of
+// TestPerformLiveActionBatchAsksOnceAndAppliesInOrder in which later actions
+// are described, guarded, and applied on the state the earlier ones leave,
+// and in which the request ends part way.
+func runLiveBatchLaterActionSubtests(t *testing.T) {
 	// T214 (FR-034, US4): a later action is described on the state the
 	// earlier ones leave, so showing a terminal after approving the waiting
 	// request does not say it cancels that request, and it applies.
@@ -2078,7 +2093,6 @@ func TestPerformLiveActionBatchAsksOnceAndAppliesInOrder(t *testing.T) {
 	// state the earlier ones leave. Stopping the broadcast after showing
 	// another terminal waits for the GM and applies, rather than reading
 	// the terminal the players leave.
-	const showArchive = `{"activateTerminal":{"terminalId":"t-archive","onExistingProgress":"PROGRESS_CHOICE_PRESERVE"},`
 	t.Run("a terminal change, then stopping the broadcast, applies in full", func(t *testing.T) {
 		h := liveHarness(t, liveActionSnapshot())
 		h.overseer.liveAnswer = func(call liveCall) LiveResult {
@@ -2094,7 +2108,7 @@ func TestPerformLiveActionBatchAsksOnceAndAppliesInOrder(t *testing.T) {
 			return LiveResult{OK: true}
 		}
 
-		message, complete := h.confirmCall(t, "perform_live_action", showArchive+`"then":[{"stopBroadcast":{}}]}`, DecisionConfirm)
+		message, complete := h.confirmCall(t, "perform_live_action", liveBatchShowArchive+`"then":[{"stopBroadcast":{}}]}`, DecisionConfirm)
 
 		require.Nil(t, complete.Error, "asked: %s", message)
 		result := complete.Result.(*agentv1.LiveActionResult)
@@ -2173,7 +2187,13 @@ func TestPerformLiveActionBatchAsksOnceAndAppliesInOrder(t *testing.T) {
 		// terminal change cancelled included.
 		assert.Contains(t, result.GetOutcome().GetEffects(), "Запрос игрока «Открыть гермодверь»: ждёт решения → отменён")
 	})
+}
 
+// runLiveBatchPartialResultSubtests runs the subtests of
+// TestPerformLiveActionBatchAsksOnceAndAppliesInOrder in which a batch that
+// panics or stops part way reports what applied, and its result keeps the
+// newest facility result.
+func runLiveBatchPartialResultSubtests(t *testing.T) {
 	// Third code review (FR-036, SC-008): a panic after the batch stopped
 	// part way, or after every action applied, does not make the result
 	// deny the changes that stay.
@@ -2303,7 +2323,15 @@ func TestPerformLiveActionBatchAsksOnceAndAppliesInOrder(t *testing.T) {
 		require.Len(t, records, 1)
 		assert.Equal(t, "partially_applied", records[0].fields["outcome"])
 	})
+}
 
+// runLiveBatchForesightSubtests runs the subtests of
+// TestPerformLiveActionBatchAsksOnceAndAppliesInOrder about what a batch
+// foresees: a cleared screen or a forced hack success lets a later terminal
+// change apply, while a broadcast start or end, a forced hack success, and a
+// terminal change make some later actions impossible. It also covers how a
+// refused first action and a panic after the last action are reported.
+func runLiveBatchForesightSubtests(t *testing.T) {
 	// Fifth code review: a first action App refuses is named as any other.
 	t.Run("a first action App refuses is named", func(t *testing.T) {
 		h := liveHarness(t, withoutBroadcast(liveActionSnapshot()))
@@ -2467,7 +2495,7 @@ func TestPerformLiveActionBatchAsksOnceAndAppliesInOrder(t *testing.T) {
 		t.Run("a terminal change, then "+name+", is refused before asking", func(t *testing.T) {
 			h := liveHarness(t, liveActionSnapshot())
 
-			result := h.call(t, "perform_live_action", showArchive+`"then":[`+tt.then+`]}`, dialogOnly)
+			result := h.call(t, "perform_live_action", liveBatchShowArchive+`"then":[`+tt.then+`]}`, dialogOnly)
 
 			require.NotNil(t, result.Complete, "the GM is never asked")
 			require.NotNil(t, result.Complete.Error)
@@ -2482,7 +2510,14 @@ func TestPerformLiveActionBatchAsksOnceAndAppliesInOrder(t *testing.T) {
 			assert.Empty(t, requests[0].fields["target_ids"])
 		})
 	}
+}
 
+// runLiveBatchStopSubtests runs the subtests of
+// TestPerformLiveActionBatchAsksOnceAndAppliesInOrder in which a batch stops
+// at a later action whose request ended, that panics, or whose described
+// change no longer holds, and in which an invalid or overlong batch is
+// refused.
+func runLiveBatchStopSubtests(t *testing.T) {
 	// Independent check of Phase 22 (FR-036, FR-056): App refuses an action
 	// whose request ended while it waited for the Overseer's command lock
 	// as a context that ended; the batch reports the stop, not a closed

@@ -209,27 +209,7 @@ func TestAccessVerifierConcurrentVerifyDuringSwap(t *testing.T) {
 	for range readerCount {
 		readers.Go(func() {
 			ready.Done()
-			lastGeneration := uint64(0)
-			for {
-				select {
-				case <-done:
-					return
-				default:
-				}
-				generation := v.Generation()
-				if generation < lastGeneration {
-					t.Errorf("Generation() went back from %d to %d", lastGeneration, generation)
-					return
-				}
-				lastGeneration = generation
-				// The accepted key belongs to the generation it reports.
-				for i, key := range keys {
-					if got, ok := v.Verify("Bearer " + key); ok && got != uint64(i)+1 {
-						t.Errorf("Verify(keys[%d]) generation = %d, want %d", i, got, i+1)
-						return
-					}
-				}
-			}
+			readAccessVerifierUntilDone(t, &v, keys, done)
 		})
 	}
 
@@ -256,5 +236,34 @@ func TestAccessVerifierConcurrentVerifyDuringSwap(t *testing.T) {
 	writers.Wait()
 	if got, want := v.Generation(), uint64(swaps+1+16); got != want {
 		t.Errorf("Generation() after concurrent replacements = %d, want %d", got, want)
+	}
+}
+
+// readAccessVerifierUntilDone reads v until done closes, as a request does
+// while keys[i] is swapped in as generation i+1. It reports the first
+// generation that goes back and the first key accepted under another
+// generation, and stops there.
+func readAccessVerifierUntilDone(t *testing.T, v *AccessVerifier, keys []string, done <-chan struct{}) {
+	t.Helper()
+	lastGeneration := uint64(0)
+	for {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		generation := v.Generation()
+		if generation < lastGeneration {
+			t.Errorf("Generation() went back from %d to %d", lastGeneration, generation)
+			return
+		}
+		lastGeneration = generation
+		// The accepted key belongs to the generation it reports.
+		for i, key := range keys {
+			if got, ok := v.Verify("Bearer " + key); ok && got != uint64(i)+1 {
+				t.Errorf("Verify(keys[%d]) generation = %d, want %d", i, got, i+1)
+				return
+			}
+		}
 	}
 }

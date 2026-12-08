@@ -1290,38 +1290,6 @@ func TestApplyAuthoringChangesDeletionsAlwaysNeedConfirmation(t *testing.T) {
 // GM like a delete_* change (FR-033, rule D); a put that keeps every part
 // applies at once outside a broadcast.
 func TestApplyAuthoringChangesDroppingPartOfAnItemIsADeletion(t *testing.T) {
-	persisted := func(t *testing.T) *persistencev1.Session { return persistedDemo(t, demoSnapshot(t)) }
-	condition := func(t *testing.T, id string) *persistencev1.DiagnosticCondition {
-		for _, condition := range persisted(t).GetFacility().GetConditions() {
-			if condition.GetId() == id {
-				return condition
-			}
-		}
-		t.Fatalf("no condition %q", id)
-		return nil
-	}
-	program := func(t *testing.T, id string) *persistencev1.RecoveryProgram {
-		for _, program := range persisted(t).GetFacility().GetRecoveryPrograms() {
-			if program.GetId() == id {
-				return program
-			}
-		}
-		t.Fatalf("no recovery program %q", id)
-		return nil
-	}
-	// vaultDoorOpening is the vault door's «Открыть гермодверь»: it needs the
-	// backup grid «В работе» and clears the fault «Контроллер гермодвери не
-	// отвечает». changed edits it, and the vault door is put.
-	vaultDoorOpening := func(t *testing.T, changed func(*persistencev1.FacilityDeviceTransition)) *agentv1.AuthoringChange {
-		device := persisted(t).GetFacility().GetDevices()[1]
-		require.Equal(t, "vault-door-main", device.GetId())
-		for _, transition := range device.GetTransitions() {
-			if transition.GetId() == "open" {
-				changed(transition)
-			}
-		}
-		return putDevice(device)
-	}
 	putCondition := func(condition *persistencev1.DiagnosticCondition) *agentv1.AuthoringChange {
 		return &agentv1.AuthoringChange{Change: &agentv1.AuthoringChange_PutCondition{PutCondition: &agentv1.PutCondition{Condition: condition}}}
 	}
@@ -1357,7 +1325,7 @@ func TestApplyAuthoringChangesDroppingPartOfAnItemIsADeletion(t *testing.T) {
 	}{
 		"put_condition dropping a recovery path": {
 			change: func(t *testing.T) *agentv1.AuthoringChange {
-				fault := condition(t, "door-offline")
+				fault := persistedDemoCondition(t, "door-offline")
 				fault.Recovery = fault.GetRecovery()[:1]
 				return putCondition(fault)
 			},
@@ -1366,14 +1334,14 @@ func TestApplyAuthoringChangesDroppingPartOfAnItemIsADeletion(t *testing.T) {
 		},
 		"put_condition keeping its recovery paths": {
 			change: func(t *testing.T) *agentv1.AuthoringChange {
-				fault := condition(t, "door-offline")
+				fault := persistedDemoCondition(t, "door-offline")
 				fault.Name = "Контроллер гермодвери молчит"
 				return putCondition(fault)
 			},
 		},
 		"put_recovery_program dropping a transition": {
 			change: func(t *testing.T) *agentv1.AuthoringChange {
-				recovery := program(t, "network-recovery-76")
+				recovery := persistedDemoRecoveryProgram(t, "network-recovery-76")
 				recovery.Transitions = recovery.GetTransitions()[:1]
 				return putProgram(recovery)
 			},
@@ -1382,7 +1350,7 @@ func TestApplyAuthoringChangesDroppingPartOfAnItemIsADeletion(t *testing.T) {
 		},
 		"put_recovery_program keeping its transitions": {
 			change: func(t *testing.T) *agentv1.AuthoringChange {
-				recovery := program(t, "network-recovery-76")
+				recovery := persistedDemoRecoveryProgram(t, "network-recovery-76")
 				recovery.Name = "СЕТЬ-76/Б"
 				return putProgram(recovery)
 			},
@@ -1468,7 +1436,7 @@ func TestApplyAuthoringChangesDroppingPartOfAnItemIsADeletion(t *testing.T) {
 		},
 		"put_condition dropping an effect": {
 			change: func(t *testing.T) *agentv1.AuthoringChange {
-				fault := condition(t, "door-offline")
+				fault := persistedDemoCondition(t, "door-offline")
 				fault.Effects = fault.GetEffects()[:1]
 				return putCondition(fault)
 			},
@@ -1477,7 +1445,7 @@ func TestApplyAuthoringChangesDroppingPartOfAnItemIsADeletion(t *testing.T) {
 		},
 		"put_condition adding an effect": {
 			change: func(t *testing.T) *agentv1.AuthoringChange {
-				fault := condition(t, "door-offline")
+				fault := persistedDemoCondition(t, "door-offline")
 				fault.Effects = append(fault.Effects, &persistencev1.DiagnosticEffect{
 					Effect: &persistencev1.DiagnosticEffect_DisplayInstability{DisplayInstability: &persistencev1.DisplayInstabilityEffect{}},
 				})
@@ -1594,14 +1562,14 @@ func TestApplyAuthoringChangesDroppingPartOfAnItemIsADeletion(t *testing.T) {
 		},
 		"put_device dropping a transition's precondition": {
 			change: func(t *testing.T) *agentv1.AuthoringChange {
-				return vaultDoorOpening(t, func(transition *persistencev1.FacilityDeviceTransition) { transition.Preconditions = nil })
+				return putDemoVaultDoorOpening(t, func(transition *persistencev1.FacilityDeviceTransition) { transition.Preconditions = nil })
 			},
 			deletes: true,
 			effect:  "переход «Открыть гермодверь»: условия: «Резервная сеть Убежища 76» = «В работе» → нет",
 		},
 		"put_device replacing a precondition with one on another device": {
 			change: func(t *testing.T) *agentv1.AuthoringChange {
-				return vaultDoorOpening(t, func(transition *persistencev1.FacilityDeviceTransition) {
+				return putDemoVaultDoorOpening(t, func(transition *persistencev1.FacilityDeviceTransition) {
 					transition.Preconditions = []*persistencev1.FacilityStateEquality{
 						{DeviceId: "network-overseer", StateId: "connected"},
 					}
@@ -1612,7 +1580,7 @@ func TestApplyAuthoringChangesDroppingPartOfAnItemIsADeletion(t *testing.T) {
 		},
 		"put_device adding a transition precondition": {
 			change: func(t *testing.T) *agentv1.AuthoringChange {
-				return vaultDoorOpening(t, func(transition *persistencev1.FacilityDeviceTransition) {
+				return putDemoVaultDoorOpening(t, func(transition *persistencev1.FacilityDeviceTransition) {
 					transition.Preconditions = append(transition.Preconditions,
 						&persistencev1.FacilityStateEquality{DeviceId: "network-overseer", StateId: "connected"})
 				})
@@ -1620,21 +1588,21 @@ func TestApplyAuthoringChangesDroppingPartOfAnItemIsADeletion(t *testing.T) {
 		},
 		"put_device changing the state a precondition needs": {
 			change: func(t *testing.T) *agentv1.AuthoringChange {
-				return vaultDoorOpening(t, func(transition *persistencev1.FacilityDeviceTransition) {
+				return putDemoVaultDoorOpening(t, func(transition *persistencev1.FacilityDeviceTransition) {
 					transition.Preconditions[0].StateId = "offline"
 				})
 			},
 		},
 		"put_device dropping a transition's fault effect": {
 			change: func(t *testing.T) *agentv1.AuthoringChange {
-				return vaultDoorOpening(t, func(transition *persistencev1.FacilityDeviceTransition) { transition.ConditionEffects = nil })
+				return putDemoVaultDoorOpening(t, func(transition *persistencev1.FacilityDeviceTransition) { transition.ConditionEffects = nil })
 			},
 			deletes: true,
 			effect:  "переход «Открыть гермодверь»: неисправности: выключает «Контроллер гермодвери не отвечает» → нет",
 		},
 		"put_device adding a transition fault effect": {
 			change: func(t *testing.T) *agentv1.AuthoringChange {
-				return vaultDoorOpening(t, func(transition *persistencev1.FacilityDeviceTransition) {
+				return putDemoVaultDoorOpening(t, func(transition *persistencev1.FacilityDeviceTransition) {
 					transition.ConditionEffects = append(transition.ConditionEffects,
 						&persistencev1.FacilityConditionEffect{ConditionId: "network-isolated"})
 				})
@@ -1642,7 +1610,7 @@ func TestApplyAuthoringChangesDroppingPartOfAnItemIsADeletion(t *testing.T) {
 		},
 		"put_device turning a transition's fault effect on": {
 			change: func(t *testing.T) *agentv1.AuthoringChange {
-				return vaultDoorOpening(t, func(transition *persistencev1.FacilityDeviceTransition) {
+				return putDemoVaultDoorOpening(t, func(transition *persistencev1.FacilityDeviceTransition) {
 					transition.ConditionEffects[0].Active = true
 				})
 			},
@@ -1684,6 +1652,46 @@ func TestApplyAuthoringChangesDroppingPartOfAnItemIsADeletion(t *testing.T) {
 			assert.Empty(t, h.overseer.savedSessions(), "nothing applies before the GM confirms")
 		})
 	}
+}
+
+// persistedDemoCondition returns the fault id of the persisted demo session.
+func persistedDemoCondition(t *testing.T, id string) *persistencev1.DiagnosticCondition {
+	t.Helper()
+	for _, condition := range persistedDemo(t, demoSnapshot(t)).GetFacility().GetConditions() {
+		if condition.GetId() == id {
+			return condition
+		}
+	}
+	t.Fatalf("no condition %q", id)
+	return nil
+}
+
+// persistedDemoRecoveryProgram returns the recovery program id of the
+// persisted demo session.
+func persistedDemoRecoveryProgram(t *testing.T, id string) *persistencev1.RecoveryProgram {
+	t.Helper()
+	for _, program := range persistedDemo(t, demoSnapshot(t)).GetFacility().GetRecoveryPrograms() {
+		if program.GetId() == id {
+			return program
+		}
+	}
+	t.Fatalf("no recovery program %q", id)
+	return nil
+}
+
+// putDemoVaultDoorOpening puts the demo vault door with its «Открыть
+// гермодверь» edited by changed. The opening needs the backup grid «В
+// работе» and clears the fault «Контроллер гермодвери не отвечает».
+func putDemoVaultDoorOpening(t *testing.T, changed func(*persistencev1.FacilityDeviceTransition)) *agentv1.AuthoringChange {
+	t.Helper()
+	device := persistedDemo(t, demoSnapshot(t)).GetFacility().GetDevices()[1]
+	require.Equal(t, "vault-door-main", device.GetId())
+	for _, transition := range device.GetTransitions() {
+		if transition.GetId() == "open" {
+			changed(transition)
+		}
+	}
+	return putDevice(device)
 }
 
 func TestApplyAuthoringChangesRefusesAMalformedStep(t *testing.T) {

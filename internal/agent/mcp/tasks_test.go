@@ -163,7 +163,18 @@ func TestTaskDialogConfirmation(t *testing.T) {
 	}
 
 	update(confirmAnswer("confirm"))
-	task = getTask(t, h, id)
+	checkConfirmedDialogTask(t, getTask(t, h, id))
+
+	update(confirmAnswer("confirm"))
+	if applies.Load() != 1 {
+		t.Errorf("applies = %d, want 1", applies.Load())
+	}
+}
+
+// checkConfirmedDialogTask checks that task completed with an applied,
+// CONFIRMED result that carries no _meta.
+func checkConfirmedDialogTask(t *testing.T, task map[string]any) {
+	t.Helper()
 	if task["status"] != "completed" || task["inputRequests"] != nil {
 		t.Fatalf("tasks/get = %v, want completed", task)
 	}
@@ -175,11 +186,6 @@ func TestTaskDialogConfirmation(t *testing.T) {
 	if result["isError"] != false || dig(t, structured, "outcome", "applied") != true ||
 		dig(t, structured, "outcome", "confirmation") != "CONFIRMATION_OUTCOME_CONFIRMED" {
 		t.Errorf("task result = %v, want applied and CONFIRMED", result)
-	}
-
-	update(confirmAnswer("confirm"))
-	if applies.Load() != 1 {
-		t.Errorf("applies = %d, want 1", applies.Load())
 	}
 }
 

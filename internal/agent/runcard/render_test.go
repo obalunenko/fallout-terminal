@@ -153,59 +153,91 @@ func TestRenderCoversEveryDecisionTransitionAndFault(t *testing.T) {
 			card := string(Render(input))
 			session := input.Session
 			terminals := cardSection(t, card, "## Терминалы")
-			decisions, ordinary, transitions := 0, 0, 0
+			var counts cardCommandCounts
 			for _, terminal := range session.Terminals {
-				section := cardSection(t, terminals, "### "+inline(terminal.Name)+" ("+code(terminal.ID)+")")
-				commands := listAfter(t, section, "- Команды, требующие решения мастера:")
-				routes := listAfter(t, section, "- Переходы:")
-				listed := 0
-				walkCommands(terminal.Root, func(command domain.ContentNode) {
-					decisions++
-					listed++
-					line := lineWith(t, commands, "  - "+named(command.Name, command.ID))
-					if command.StateChange == nil && command.TerminalTransition == nil {
-						ordinary++
-						assert.Equal(t, "  - "+named(command.Name, command.ID)+
-							" — запрос: «Выполнить команду?»; после одобрения: ничего, кроме вывода команды", line)
-						return
-					}
-					if change := command.StateChange; change != nil {
-						assert.Contains(t, line, "запрос: «"+inline(change.ConfirmationText)+"»")
-						if action := change.FacilityAction; action != nil && action.Transitions != nil {
-							for _, request := range action.Transitions.Transitions {
-								assert.Contains(t, line, code(request.TransitionID), "every effect of %s", command.ID)
-							}
-						}
-						if action := change.FacilityAction; action != nil && action.RecoveryProgramID != nil {
-							assert.Contains(t, line, code(*action.RecoveryProgramID))
-						}
-					}
-					if transition := command.TerminalTransition; transition != nil {
-						transitions++
-						target := terminalNamed(session, transition.TargetTerminalID)
-						lineWith(t, routes, "  - «"+inline(command.Name)+"» → «"+inline(target)+"»; возврат: ")
-					}
-				})
-				assert.Len(t, slices.DeleteFunc(strings.Split(commands, "\n"), func(line string) bool {
-					return !strings.HasPrefix(line, "  - ")
-				}), listed, "%s lists exactly its commands", terminal.ID)
+				assertCardListsTerminalCommands(t, session, terminals, terminal, &counts)
 			}
-			assert.Positive(t, decisions)
-			assert.Positive(t, ordinary)
-			assert.Positive(t, transitions)
+			assert.Positive(t, counts.decisions)
+			assert.Positive(t, counts.ordinary)
+			assert.Positive(t, counts.transitions)
 
-			facility := cardSection(t, card, "## Объект")
-			for _, device := range session.Facility.Devices {
-				section := cardSection(t, facility, "### "+inline(device.Name)+" ("+code(device.ID)+")")
-				for _, transition := range device.Transitions {
-					lineWith(t, listAfter(t, section, "- Переходы:"), "  - "+named(transition.Name, transition.ID)+": ")
-				}
-			}
-			faults := cardSection(t, facility, "### Неисправности")
-			for _, condition := range session.Facility.Conditions {
-				lineWith(t, faults, "- "+named(condition.Name, condition.ID)+": ")
-			}
+			assertCardListsFacility(t, card, session)
 		})
+	}
+}
+
+// cardCommandCounts counts the commands a run card lists: every decision
+// command, the ordinary ones among them, and those with a terminal
+// transition.
+type cardCommandCounts struct {
+	decisions, ordinary, transitions int
+}
+
+// assertCardListsTerminalCommands checks that the section of terminal among
+// terminals, the card's terminal sections, lists exactly the terminal's
+// commands, each with its request and effects, and its terminal transitions,
+// and adds them to counts.
+func assertCardListsTerminalCommands(t *testing.T, session domain.Session, terminals string, terminal domain.Terminal, counts *cardCommandCounts) {
+	t.Helper()
+	section := cardSection(t, terminals, "### "+inline(terminal.Name)+" ("+code(terminal.ID)+")")
+	commands := listAfter(t, section, "- Команды, требующие решения мастера:")
+	routes := listAfter(t, section, "- Переходы:")
+	listed := 0
+	walkCommands(terminal.Root, func(command domain.ContentNode) {
+		counts.decisions++
+		listed++
+		line := lineWith(t, commands, "  - "+named(command.Name, command.ID))
+		if command.StateChange == nil && command.TerminalTransition == nil {
+			counts.ordinary++
+			assert.Equal(t, "  - "+named(command.Name, command.ID)+
+				" — запрос: «Выполнить команду?»; после одобрения: ничего, кроме вывода команды", line)
+			return
+		}
+		if command.StateChange != nil {
+			assertCardStateChangeLine(t, line, command)
+		}
+		if transition := command.TerminalTransition; transition != nil {
+			counts.transitions++
+			target := terminalNamed(session, transition.TargetTerminalID)
+			lineWith(t, routes, "  - «"+inline(command.Name)+"» → «"+inline(target)+"»; возврат: ")
+		}
+	})
+	assert.Len(t, slices.DeleteFunc(strings.Split(commands, "\n"), func(line string) bool {
+		return !strings.HasPrefix(line, "  - ")
+	}), listed, "%s lists exactly its commands", terminal.ID)
+}
+
+// assertCardStateChangeLine checks that line, the card's line of command,
+// quotes the confirmation of its state change and names every transition and
+// the recovery program of its facility action.
+func assertCardStateChangeLine(t *testing.T, line string, command domain.ContentNode) {
+	t.Helper()
+	change := command.StateChange
+	assert.Contains(t, line, "запрос: «"+inline(change.ConfirmationText)+"»")
+	if action := change.FacilityAction; action != nil && action.Transitions != nil {
+		for _, request := range action.Transitions.Transitions {
+			assert.Contains(t, line, code(request.TransitionID), "every effect of %s", command.ID)
+		}
+	}
+	if action := change.FacilityAction; action != nil && action.RecoveryProgramID != nil {
+		assert.Contains(t, line, code(*action.RecoveryProgramID))
+	}
+}
+
+// assertCardListsFacility checks that the card's facility section lists every
+// device transition and every fault of session.
+func assertCardListsFacility(t *testing.T, card string, session domain.Session) {
+	t.Helper()
+	facility := cardSection(t, card, "## Объект")
+	for _, device := range session.Facility.Devices {
+		section := cardSection(t, facility, "### "+inline(device.Name)+" ("+code(device.ID)+")")
+		for _, transition := range device.Transitions {
+			lineWith(t, listAfter(t, section, "- Переходы:"), "  - "+named(transition.Name, transition.ID)+": ")
+		}
+	}
+	faults := cardSection(t, facility, "### Неисправности")
+	for _, condition := range session.Facility.Conditions {
+		lineWith(t, faults, "- "+named(condition.Name, condition.ID)+": ")
 	}
 }
 

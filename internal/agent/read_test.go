@@ -390,24 +390,32 @@ func sessionIdentifiers(session domain.Session, roster []domain.MasterRosterEntr
 		ids = append(ids, "group/"+group.ID)
 	}
 	if facility := session.Facility; facility != nil {
-		for _, device := range facility.Devices {
-			ids = append(ids, "device/"+device.ID)
-			for _, state := range device.States {
-				ids = append(ids, "state/"+device.ID+"/"+state.ID)
-			}
-			for _, transition := range device.Transitions {
-				ids = append(ids, "transition/"+device.ID+"/"+transition.ID)
-			}
-		}
-		for _, condition := range facility.Conditions {
-			ids = append(ids, "condition/"+condition.ID)
-		}
-		for _, program := range facility.RecoveryPrograms {
-			ids = append(ids, "program/"+program.ID)
-		}
+		ids = append(ids, sessionFacilityIdentifiers(facility)...)
 	}
 	for _, character := range roster {
 		ids = append(ids, "character/"+string(character.ID))
+	}
+	return ids
+}
+
+// sessionFacilityIdentifiers lists every identifier of facility in the form
+// of sessionIdentifiers.
+func sessionFacilityIdentifiers(facility *domain.Facility) []string {
+	var ids []string
+	for _, device := range facility.Devices {
+		ids = append(ids, "device/"+device.ID)
+		for _, state := range device.States {
+			ids = append(ids, "state/"+device.ID+"/"+state.ID)
+		}
+		for _, transition := range device.Transitions {
+			ids = append(ids, "transition/"+device.ID+"/"+transition.ID)
+		}
+	}
+	for _, condition := range facility.Conditions {
+		ids = append(ids, "condition/"+condition.ID)
+	}
+	for _, program := range facility.RecoveryPrograms {
+		ids = append(ids, "program/"+program.ID)
 	}
 	return ids
 }

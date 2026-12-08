@@ -69,14 +69,7 @@ func TestManifestListsTheFourPlaybooks(t *testing.T) {
 		if want := "skill://" + skill.Name + "/SKILL.md"; skill.URI != want {
 			t.Errorf("skill %q URI = %q, want %q", skill.Name, skill.URI, want)
 		}
-		if len(skill.Files) == 0 || skill.Files[0].URI != skill.URI {
-			t.Errorf("skill %q files = %v, want SKILL.md first", skill.Name, skill.Files)
-		}
-		for _, file := range skill.Files[1:] {
-			if !strings.HasPrefix(file.URI, "skill://"+skill.Name+"/references/") || path.Ext(file.URI) != ".md" {
-				t.Errorf("skill %q reference URI = %q, want skill://%s/references/<file>.md", skill.Name, file.URI, skill.Name)
-			}
-		}
+		checkPlaybookFileURIs(t, skill)
 		got, ok := m.Skill(skill.URI)
 		if !ok {
 			t.Errorf("Skill(%q) found nothing", skill.URI)
@@ -86,6 +79,20 @@ func TestManifestListsTheFourPlaybooks(t *testing.T) {
 	}
 	if diff := cmp.Diff(wantSkillNames, names); diff != "" {
 		t.Errorf("skill names mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// checkPlaybookFileURIs checks that skill lists its SKILL.md first and then
+// only Markdown references under its own references directory.
+func checkPlaybookFileURIs(t *testing.T, skill Skill) {
+	t.Helper()
+	if len(skill.Files) == 0 || skill.Files[0].URI != skill.URI {
+		t.Errorf("skill %q files = %v, want SKILL.md first", skill.Name, skill.Files)
+	}
+	for _, file := range skill.Files[1:] {
+		if !strings.HasPrefix(file.URI, "skill://"+skill.Name+"/references/") || path.Ext(file.URI) != ".md" {
+			t.Errorf("skill %q reference URI = %q, want skill://%s/references/<file>.md", skill.Name, file.URI, skill.Name)
+		}
 	}
 }
 
@@ -143,19 +150,26 @@ func TestPlaybookFrontmatter(t *testing.T) {
 				t.Errorf("description = %q, want non-empty Russian text", fm.Description)
 			}
 
-			// The served file carries the same frontmatter, version included.
-			content, _ := m.Lookup(skill.URI)
-			reparsed, err := parseServedFrontmatter(content)
-			if err != nil {
-				t.Fatalf("served SKILL.md frontmatter: %v", err)
-			}
-			if diff := cmp.Diff(fm, reparsed); diff != "" {
-				t.Errorf("served frontmatter mismatch (-manifest +served):\n%s", diff)
-			}
-			if strings.Contains(content, versionPlaceholder) {
-				t.Errorf("served SKILL.md still contains %s", versionPlaceholder)
-			}
+			checkServedPlaybookFrontmatter(t, m, skill)
 		})
+	}
+}
+
+// checkServedPlaybookFrontmatter checks that the SKILL.md m serves for skill
+// carries the manifest's frontmatter, version included, and no version
+// placeholder.
+func checkServedPlaybookFrontmatter(t *testing.T, m *Manifest, skill Skill) {
+	t.Helper()
+	content, _ := m.Lookup(skill.URI)
+	reparsed, err := parseServedFrontmatter(content)
+	if err != nil {
+		t.Fatalf("served SKILL.md frontmatter: %v", err)
+	}
+	if diff := cmp.Diff(skill.Frontmatter, reparsed); diff != "" {
+		t.Errorf("served frontmatter mismatch (-manifest +served):\n%s", diff)
+	}
+	if strings.Contains(content, versionPlaceholder) {
+		t.Errorf("served SKILL.md still contains %s", versionPlaceholder)
 	}
 }
 

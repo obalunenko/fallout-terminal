@@ -196,43 +196,9 @@ func TestDomainLimitNamesTheCapOfRealValidationErrors(t *testing.T) {
 		edit(&c)
 		return domain.ValidatePlayerConfig(c)
 	}
-	// node returns the first node of s that match accepts.
-	node := func(t *testing.T, s *domain.Session, match func(*domain.ContentNode) bool) *domain.ContentNode {
-		t.Helper()
-		var find func(*domain.ContentNode) *domain.ContentNode
-		find = func(n *domain.ContentNode) *domain.ContentNode {
-			if match(n) {
-				return n
-			}
-			for index := range n.Children {
-				if found := find(&n.Children[index]); found != nil {
-					return found
-				}
-			}
-			return nil
-		}
-		for index := range s.Terminals {
-			if found := find(&s.Terminals[index].Root); found != nil {
-				return found
-			}
-		}
-		require.FailNow(t, "the demo session has no such node")
-		return nil
-	}
 	isCommand := func(n *domain.ContentNode) bool { return n.Type == domain.NodeCommand }
 	appendNode := func(s *domain.Session, child domain.ContentNode) {
 		s.Terminals[0].Root.Children = append(s.Terminals[0].Root.Children, child)
-	}
-	// bulkDevice is a valid device with count states.
-	bulkDevice := func(index, count int) domain.FacilityDevice {
-		states := make([]domain.FacilityDeviceState, count)
-		for state := range states {
-			states[state] = domain.FacilityDeviceState{ID: fmt.Sprintf("s%d", state), Name: fmt.Sprintf("Состояние %d", state)}
-		}
-		return domain.FacilityDevice{
-			ID: fmt.Sprintf("bulk-%d", index), Name: fmt.Sprintf("Устройство %d", index), Kind: domain.FacilityDeviceKindDoor,
-			InitialStateID: "s0", CurrentStateID: "s0", States: states,
-		}
 	}
 
 	tests := map[string]struct {
@@ -243,11 +209,7 @@ func TestDomainLimitNamesTheCapOfRealValidationErrors(t *testing.T) {
 			return session(func(s *domain.Session) { s.Name = over(nameBytes) })
 		}},
 		"terminal count": {want: "MaxTerminals", err: func(*testing.T) error {
-			return session(func(s *domain.Session) {
-				for len(s.Terminals) <= domain.MaxTerminals {
-					s.Terminals = append(s.Terminals, s.Terminals[0])
-				}
-			})
+			return session(func(s *domain.Session) { s.Terminals = padPastCap(s.Terminals, domain.MaxTerminals) })
 		}},
 		"terminal ID": {want: "id", err: func(*testing.T) error {
 			return session(func(s *domain.Session) { s.Terminals[0].ID = over(nameBytes) })
@@ -281,27 +243,27 @@ func TestDomainLimitNamesTheCapOfRealValidationErrors(t *testing.T) {
 			})
 		}},
 		"node ID": {want: "id", err: func(t *testing.T) error {
-			return session(func(s *domain.Session) { node(t, s, isCommand).ID = over(nameBytes) })
+			return session(func(s *domain.Session) { capCaseNode(t, s, isCommand).ID = over(nameBytes) })
 		}},
 		"node name": {want: "name", err: func(t *testing.T) error {
-			return session(func(s *domain.Session) { node(t, s, isCommand).Name = over(nameBytes) })
+			return session(func(s *domain.Session) { capCaseNode(t, s, isCommand).Name = over(nameBytes) })
 		}},
 		"command text": {want: "body", err: func(t *testing.T) error {
-			return session(func(s *domain.Session) { node(t, s, isCommand).Text = over(bodyBytes) })
+			return session(func(s *domain.Session) { capCaseNode(t, s, isCommand).Text = over(bodyBytes) })
 		}},
 		"completed name": {want: "name", err: func(t *testing.T) error {
 			return session(func(s *domain.Session) {
-				node(t, s, func(n *domain.ContentNode) bool { return n.StateChange != nil }).StateChange.CompletedName = over(nameBytes)
+				capCaseNode(t, s, func(n *domain.ContentNode) bool { return n.StateChange != nil }).StateChange.CompletedName = over(nameBytes)
 			})
 		}},
 		"confirmation text": {want: "body", err: func(t *testing.T) error {
 			return session(func(s *domain.Session) {
-				node(t, s, func(n *domain.ContentNode) bool { return n.StateChange != nil }).StateChange.ConfirmationText = over(bodyBytes)
+				capCaseNode(t, s, func(n *domain.ContentNode) bool { return n.StateChange != nil }).StateChange.ConfirmationText = over(bodyBytes)
 			})
 		}},
 		"transition target": {want: "id", err: func(t *testing.T) error {
 			return session(func(s *domain.Session) {
-				node(t, s, func(n *domain.ContentNode) bool { return n.TerminalTransition != nil }).TerminalTransition.TargetTerminalID = over(domain.MaxTerminalIDBytes)
+				capCaseNode(t, s, func(n *domain.ContentNode) bool { return n.TerminalTransition != nil }).TerminalTransition.TargetTerminalID = over(domain.MaxTerminalIDBytes)
 			})
 		}},
 		"entry text": {want: "body", err: func(*testing.T) error {
@@ -311,7 +273,7 @@ func TestDomainLimitNamesTheCapOfRealValidationErrors(t *testing.T) {
 		}},
 		"entry block": {want: "body", err: func(t *testing.T) error {
 			return session(func(s *domain.Session) {
-				node(t, s, func(n *domain.ContentNode) bool { return len(n.Blocks) > 0 }).Blocks[0].InitialText = over(bodyBytes)
+				capCaseNode(t, s, func(n *domain.ContentNode) bool { return len(n.Blocks) > 0 }).Blocks[0].InitialText = over(bodyBytes)
 			})
 		}},
 		"composed entry text": {want: "body", err: func(*testing.T) error {
@@ -332,19 +294,15 @@ func TestDomainLimitNamesTheCapOfRealValidationErrors(t *testing.T) {
 			return session(func(s *domain.Session) { s.TerminalGroups[0].TerminalIDs[0] = over(nameBytes) })
 		}},
 		"facility devices": {want: "facility", err: func(*testing.T) error {
-			return session(func(s *domain.Session) {
-				for len(s.Facility.Devices) <= 1000 {
-					s.Facility.Devices = append(s.Facility.Devices, s.Facility.Devices[0])
-				}
-			})
+			return session(func(s *domain.Session) { s.Facility.Devices = padPastCap(s.Facility.Devices, 1000) })
 		}},
 		"device states": {want: "facility", err: func(*testing.T) error {
-			return session(func(s *domain.Session) { s.Facility.Devices[0] = bulkDevice(0, 1001) })
+			return session(func(s *domain.Session) { s.Facility.Devices[0] = capCaseBulkDevice(0, 1001) })
 		}},
 		"facility items": {want: "facility", err: func(*testing.T) error {
 			return session(func(s *domain.Session) {
 				for index := range 100 {
-					s.Facility.Devices = append(s.Facility.Devices, bulkDevice(index, 1000))
+					s.Facility.Devices = append(s.Facility.Devices, capCaseBulkDevice(index, 1000))
 				}
 			})
 		}},
@@ -365,42 +323,24 @@ func TestDomainLimitNamesTheCapOfRealValidationErrors(t *testing.T) {
 		}},
 		"facility name variant": {want: "name", err: func(t *testing.T) error {
 			return session(func(s *domain.Session) {
-				node(t, s, func(n *domain.ContentNode) bool { return len(n.FacilityNameVariants) > 0 }).FacilityNameVariants[0].Text = over(nameBytes)
+				capCaseNode(t, s, func(n *domain.ContentNode) bool { return len(n.FacilityNameVariants) > 0 }).FacilityNameVariants[0].Text = over(nameBytes)
 			})
 		}},
 		"facility name variants": {want: "facility", err: func(t *testing.T) error {
 			return session(func(s *domain.Session) {
-				named := node(t, s, func(n *domain.ContentNode) bool { return len(n.FacilityNameVariants) > 0 })
-				for len(named.FacilityNameVariants) <= 1000 {
-					named.FacilityNameVariants = append(named.FacilityNameVariants, named.FacilityNameVariants[0])
-				}
+				named := capCaseNode(t, s, func(n *domain.ContentNode) bool { return len(n.FacilityNameVariants) > 0 })
+				named.FacilityNameVariants = padPastCap(named.FacilityNameVariants, 1000)
 			})
 		}},
 		"facility text variant": {want: "body", err: func(t *testing.T) error {
 			return session(func(s *domain.Session) {
-				entry := node(t, s, func(n *domain.ContentNode) bool {
-					return slices.ContainsFunc(n.Blocks, func(block domain.EntryContentBlock) bool { return len(block.FacilityTextVariants) > 0 })
-				})
-				for index := range entry.Blocks {
-					if len(entry.Blocks[index].FacilityTextVariants) > 0 {
-						entry.Blocks[index].FacilityTextVariants[0].Text = over(bodyBytes)
-						return
-					}
-				}
+				hasVariants := func(block domain.EntryContentBlock) bool { return len(block.FacilityTextVariants) > 0 }
+				entry := capCaseNode(t, s, func(n *domain.ContentNode) bool { return slices.ContainsFunc(n.Blocks, hasVariants) })
+				entry.Blocks[slices.IndexFunc(entry.Blocks, hasVariants)].FacilityTextVariants[0].Text = over(bodyBytes)
 			})
 		}},
 		"record substitution": {want: "body", err: func(t *testing.T) error {
-			return session(func(s *domain.Session) {
-				for _, condition := range s.Facility.Conditions {
-					for _, effect := range condition.Effects {
-						if effect.RecordSubstitution != nil {
-							effect.RecordSubstitution.ReplacementText = over(bodyBytes)
-							return
-						}
-					}
-				}
-				require.FailNow(t, "the demo session has no record substitution")
-			})
+			return session(func(s *domain.Session) { capCaseRecordSubstitution(t, s).ReplacementText = over(bodyBytes) })
 		}},
 		"player-config name": {want: "name", err: func(*testing.T) error {
 			return config(func(c *domain.PlayerConfig) { c.Name = over(nameBytes) })
@@ -435,4 +375,64 @@ func TestDomainLimitNamesTheCapOfRealValidationErrors(t *testing.T) {
 			assert.NotEmpty(t, limitMessages[limit], "the limit has a Russian name")
 		})
 	}
+}
+
+// capCaseNode returns the first node of s that match accepts.
+func capCaseNode(t *testing.T, s *domain.Session, match func(*domain.ContentNode) bool) *domain.ContentNode {
+	t.Helper()
+	var find func(*domain.ContentNode) *domain.ContentNode
+	find = func(n *domain.ContentNode) *domain.ContentNode {
+		if match(n) {
+			return n
+		}
+		for index := range n.Children {
+			if found := find(&n.Children[index]); found != nil {
+				return found
+			}
+		}
+		return nil
+	}
+	for index := range s.Terminals {
+		if found := find(&s.Terminals[index].Root); found != nil {
+			return found
+		}
+	}
+	require.FailNow(t, "the demo session has no such node")
+	return nil
+}
+
+// capCaseRecordSubstitution returns the first record substitution among the
+// fault effects of s.
+func capCaseRecordSubstitution(t *testing.T, s *domain.Session) *domain.RecordSubstitutionEffect {
+	t.Helper()
+	for _, condition := range s.Facility.Conditions {
+		for _, effect := range condition.Effects {
+			if effect.RecordSubstitution != nil {
+				return effect.RecordSubstitution
+			}
+		}
+	}
+	require.FailNow(t, "the demo session has no record substitution")
+	return nil
+}
+
+// capCaseBulkDevice is a valid device with count states.
+func capCaseBulkDevice(index, count int) domain.FacilityDevice {
+	states := make([]domain.FacilityDeviceState, count)
+	for state := range states {
+		states[state] = domain.FacilityDeviceState{ID: fmt.Sprintf("s%d", state), Name: fmt.Sprintf("Состояние %d", state)}
+	}
+	return domain.FacilityDevice{
+		ID: fmt.Sprintf("bulk-%d", index), Name: fmt.Sprintf("Устройство %d", index), Kind: domain.FacilityDeviceKindDoor,
+		InitialStateID: "s0", CurrentStateID: "s0", States: states,
+	}
+}
+
+// padPastCap appends copies of the first of items until they number more
+// than limit, one past a domain cap.
+func padPastCap[T any](items []T, limit int) []T {
+	for len(items) <= limit {
+		items = append(items, items[0])
+	}
+	return items
 }

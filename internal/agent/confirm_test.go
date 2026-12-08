@@ -1015,23 +1015,7 @@ func TestConfirmationRacingAnswersApplyAtMostOnce(t *testing.T) {
 		wg.Wait()
 
 		for _, id := range []string{dialog.ID, cardTask.ID} {
-			task := f.task(t, id)
-			if task.Status == TaskCancelled {
-				// tasks/cancel won: nothing applied for this confirmation.
-				assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_WITHDRAWN, f.outcomeOfTask(id),
-					"a task reads cancelled only when its confirmation was withdrawn")
-				continue
-			}
-			outcome, _ := f.finalOutcome(t, id)
-			assert.Equal(t, outcome.GetConfirmation(), f.outcomeOfTask(id), "the task reports the confirmation's outcome")
-			switch outcome.GetConfirmation() {
-			case agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED:
-				assert.True(t, outcome.GetApplied())
-			case agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_WITHDRAWN:
-				assert.False(t, outcome.GetApplied())
-			default:
-				t.Fatalf("unexpected outcome %s", outcome.GetConfirmation())
-			}
+			assertRacedTaskOutcome(t, f, id)
 		}
 		outcomes := f.confirmationOutcomes()
 		assert.Len(t, outcomes, 2, "exactly one outcome per confirmation")
@@ -1042,6 +1026,30 @@ func TestConfirmationRacingAnswersApplyAtMostOnce(t *testing.T) {
 			}
 		}
 		assert.Equal(t, confirmed, f.appliedCount(), "each confirmed confirmation applies once, the others never")
+	}
+}
+
+// assertRacedTaskOutcome checks the task id after racing answers: a
+// cancelled task's confirmation was withdrawn, and any other task reports
+// its confirmation's outcome, applied exactly when it was confirmed.
+func assertRacedTaskOutcome(t *testing.T, f *confirmFixture, id string) {
+	t.Helper()
+	task := f.task(t, id)
+	if task.Status == TaskCancelled {
+		// tasks/cancel won: nothing applied for this confirmation.
+		assert.Equal(t, agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_WITHDRAWN, f.outcomeOfTask(id),
+			"a task reads cancelled only when its confirmation was withdrawn")
+		return
+	}
+	outcome, _ := f.finalOutcome(t, id)
+	assert.Equal(t, outcome.GetConfirmation(), f.outcomeOfTask(id), "the task reports the confirmation's outcome")
+	switch outcome.GetConfirmation() {
+	case agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED:
+		assert.True(t, outcome.GetApplied())
+	case agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_WITHDRAWN:
+		assert.False(t, outcome.GetApplied())
+	default:
+		t.Fatalf("unexpected outcome %s", outcome.GetConfirmation())
 	}
 }
 

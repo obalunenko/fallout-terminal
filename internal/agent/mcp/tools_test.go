@@ -120,40 +120,47 @@ func TestListTools(t *testing.T) {
 		def := entry.(map[string]any)
 		name := def["name"].(string)
 		names = append(names, name)
-		tool := catalogue[name]
-		if def["title"] != tool.Title || def["description"] != tool.Description {
-			t.Errorf("%s: title or description differ from the catalogue", name)
-		}
-		for _, part := range []struct {
-			key string
-			md  protoreflect.MessageDescriptor
-		}{{"inputSchema", tool.Request}, {"outputSchema", tool.Result}} {
-			var want any
-			_ = json.Unmarshal(mustMessageSchema(t, part.md), &want)
-			if diff := cmp.Diff(want, def[part.key]); diff != "" {
-				t.Errorf("%s %s (-want +got):\n%s", name, part.key, diff)
-			}
-		}
-		wantAnnotations := map[string]any{
-			"readOnlyHint":    tool.Annotations.ReadOnly,
-			"destructiveHint": tool.Annotations.Destructive,
-			"idempotentHint":  tool.Annotations.Idempotent,
-			"openWorldHint":   false,
-		}
-		if diff := cmp.Diff(wantAnnotations, def["annotations"]); diff != "" {
-			t.Errorf("%s annotations (-want +got):\n%s", name, diff)
-		}
-		meta, hasMeta := def["_meta"]
-		switch {
-		case tool.Meta == nil && hasMeta:
-			t.Errorf("%s _meta = %v, want none", name, meta)
-		case tool.Meta != nil && !equalJSON(meta, tool.Meta):
-			t.Errorf("%s _meta = %v, want %v", name, meta, tool.Meta)
-		}
+		checkListedToolDefinition(t, name, def, catalogue[name])
 	}
 	want := []string{"get_status", "get_terminal", "wait_for_game_event", "apply_authoring_changes"}
 	if diff := cmp.Diff(want, names); diff != "" {
 		t.Errorf("tools/list order (-want +got):\n%s", diff)
+	}
+}
+
+// checkListedToolDefinition checks that def, the tools/list entry of the tool
+// name, carries the title, description, schemas, annotations, and _meta of
+// its catalogue entry tool.
+func checkListedToolDefinition(t *testing.T, name string, def map[string]any, tool agent.Tool) {
+	t.Helper()
+	if def["title"] != tool.Title || def["description"] != tool.Description {
+		t.Errorf("%s: title or description differ from the catalogue", name)
+	}
+	for _, part := range []struct {
+		key string
+		md  protoreflect.MessageDescriptor
+	}{{"inputSchema", tool.Request}, {"outputSchema", tool.Result}} {
+		var want any
+		_ = json.Unmarshal(mustMessageSchema(t, part.md), &want)
+		if diff := cmp.Diff(want, def[part.key]); diff != "" {
+			t.Errorf("%s %s (-want +got):\n%s", name, part.key, diff)
+		}
+	}
+	wantAnnotations := map[string]any{
+		"readOnlyHint":    tool.Annotations.ReadOnly,
+		"destructiveHint": tool.Annotations.Destructive,
+		"idempotentHint":  tool.Annotations.Idempotent,
+		"openWorldHint":   false,
+	}
+	if diff := cmp.Diff(wantAnnotations, def["annotations"]); diff != "" {
+		t.Errorf("%s annotations (-want +got):\n%s", name, diff)
+	}
+	meta, hasMeta := def["_meta"]
+	switch {
+	case tool.Meta == nil && hasMeta:
+		t.Errorf("%s _meta = %v, want none", name, meta)
+	case tool.Meta != nil && !equalJSON(meta, tool.Meta):
+		t.Errorf("%s _meta = %v, want %v", name, meta, tool.Meta)
 	}
 }
 
@@ -502,25 +509,34 @@ func TestCallToolMRTRRefusedRetriesAreLogged(t *testing.T) {
 			if len(newRequests) != 1 || len(newOutcomes) != 1 {
 				t.Fatalf("records = %v and %v, want one agent.request and one agent.outcome", newRequests, newOutcomes)
 			}
-			request, outcome := newRequests[0].fields, newOutcomes[0].fields
-			if request["correlation_id"] == "" || request["correlation_id"] != outcome["correlation_id"] {
-				t.Errorf("correlation IDs %v and %v, want one shared ID", request["correlation_id"], outcome["correlation_id"])
-			}
-			if request["source"] != "claude" || request["tool"] != tool || request["revisions_before"] == nil {
-				t.Errorf("agent.request = %v, want the source, the tool, and the revisions before", request)
-			}
-			if outcome["outcome"] != "not_applied" || outcome["failure"] != tt.failure || outcome["revisions_after"] == nil {
-				t.Errorf("agent.outcome = %v, want not_applied with failure %q", outcome, tt.failure)
-			}
-			for _, record := range []map[string]any{request, outcome} {
-				if text := fmt.Sprint(record); strings.Contains(text, tt.state) || strings.Contains(text, state) {
-					t.Errorf("record %s carries the requestState", text)
-				}
-			}
+			checkRefusedRetryRecords(t, newRequests[0].fields, newOutcomes[0].fields, tool, tt.failure, tt.state, state)
 		})
 	}
 	if applies.Load() != 0 {
 		t.Errorf("applies = %d, want 0", applies.Load())
+	}
+}
+
+// checkRefusedRetryRecords checks the agent.request and agent.outcome records
+// of a refused confirmation retry of tool: they share one correlation ID, the
+// request names its source, tool, and revisions, the outcome is not_applied
+// with failure, and neither carries the requestState the retry sent or the
+// one the server issued.
+func checkRefusedRetryRecords(t *testing.T, request, outcome map[string]any, tool, failure, sentState, issuedState string) {
+	t.Helper()
+	if request["correlation_id"] == "" || request["correlation_id"] != outcome["correlation_id"] {
+		t.Errorf("correlation IDs %v and %v, want one shared ID", request["correlation_id"], outcome["correlation_id"])
+	}
+	if request["source"] != "claude" || request["tool"] != tool || request["revisions_before"] == nil {
+		t.Errorf("agent.request = %v, want the source, the tool, and the revisions before", request)
+	}
+	if outcome["outcome"] != "not_applied" || outcome["failure"] != failure || outcome["revisions_after"] == nil {
+		t.Errorf("agent.outcome = %v, want not_applied with failure %q", outcome, failure)
+	}
+	for _, record := range []map[string]any{request, outcome} {
+		if text := fmt.Sprint(record); strings.Contains(text, sentState) || strings.Contains(text, issuedState) {
+			t.Errorf("record %s carries the requestState", text)
+		}
 	}
 }
 

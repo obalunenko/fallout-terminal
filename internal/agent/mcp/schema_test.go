@@ -104,25 +104,7 @@ func TestMessageSchemaGoldens(t *testing.T) {
 		name := string(md.Name()) + ".json"
 		wantFiles = append(wantFiles, name)
 		t.Run(string(md.Name()), func(t *testing.T) {
-			var indented bytes.Buffer
-			if err := json.Indent(&indented, mustMessageSchema(t, md), "", "  "); err != nil {
-				t.Fatalf("indent schema: %v", err)
-			}
-			indented.WriteByte('\n')
-			path := filepath.Join(goldenSchemaDir, name)
-			if *update {
-				if err := os.WriteFile(path, indented.Bytes(), 0o644); err != nil {
-					t.Fatalf("write golden: %v", err)
-				}
-				return
-			}
-			want, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("read golden (run go test -update to create it): %v", err)
-			}
-			if diff := cmp.Diff(string(want), indented.String()); diff != "" {
-				t.Errorf("schema of %s differs from %s (-golden +derived); run go test -update after reviewing:\n%s", md.FullName(), path, diff)
-			}
+			checkMessageSchemaGolden(t, md, filepath.Join(goldenSchemaDir, name))
 		})
 	}
 
@@ -140,6 +122,30 @@ func TestMessageSchemaGoldens(t *testing.T) {
 	}
 	if len(wantFiles) != 38 {
 		t.Errorf("catalogue has %d distinct messages, want 38 (20 requests, 18 results)", len(wantFiles))
+	}
+}
+
+// checkMessageSchemaGolden compares the indented schema of md with the
+// golden file at path, or rewrites that file when -update is set.
+func checkMessageSchemaGolden(t *testing.T, md protoreflect.MessageDescriptor, path string) {
+	t.Helper()
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, mustMessageSchema(t, md), "", "  "); err != nil {
+		t.Fatalf("indent schema: %v", err)
+	}
+	indented.WriteByte('\n')
+	if *update {
+		if err := os.WriteFile(path, indented.Bytes(), 0o644); err != nil {
+			t.Fatalf("write golden: %v", err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read golden (run go test -update to create it): %v", err)
+	}
+	if diff := cmp.Diff(string(want), indented.String()); diff != "" {
+		t.Errorf("schema of %s differs from %s (-golden +derived); run go test -update after reviewing:\n%s", md.FullName(), path, diff)
 	}
 }
 
@@ -186,47 +192,70 @@ func TestMessageSchemaShape(t *testing.T) {
 			if err := json.Unmarshal(mustMessageSchema(t, md), &root); err != nil {
 				t.Fatalf("schema is not a JSON object: %v", err)
 			}
-			if root["type"] != "object" {
-				t.Errorf("root type = %v, want object", root["type"])
-			}
-			for _, combinator := range []string{"oneOf", "anyOf", "allOf", "not", "$ref", "$schema"} {
-				if _, ok := root[combinator]; ok {
-					t.Errorf("root has %q, want a plain object root", combinator)
-				}
-			}
-			if description, _ := root["description"].(string); description == "" {
-				t.Error("root has no description; the leading proto comment is missing")
-			}
-
-			defs, _ := root["$defs"].(map[string]any)
-			referenced := make(map[string]bool)
-			walkSchema(root, func(node map[string]any) {
-				if props, ok := node["properties"].(map[string]any); ok {
-					for name := range props {
-						if !propertyNamePattern.MatchString(name) {
-							t.Errorf("property name %q breaks %s", name, propertyNamePattern)
-						}
-						if strings.Contains(name, "_") {
-							t.Errorf("property name %q is not lowerCamelCase", name)
-						}
-					}
-				}
-				ref, ok := node["$ref"].(string)
-				if !ok || ref == "#" {
-					return
-				}
-				name, ok := strings.CutPrefix(ref, "#/$defs/")
-				if _, exists := defs[name]; !ok || !exists {
-					t.Errorf("$ref %q does not resolve to a $defs entry", ref)
-				}
-				referenced[name] = true
-			})
-			for name := range defs {
-				if !referenced[name] {
-					t.Errorf("$defs entry %q is never referenced", name)
-				}
-			}
+			checkMessageSchemaRoot(t, root)
+			checkMessageSchemaRefs(t, root)
 		})
+	}
+}
+
+// checkMessageSchemaRoot checks that root is a plain, described object
+// schema, with no combinator, reference, or $schema at the top.
+func checkMessageSchemaRoot(t *testing.T, root map[string]any) {
+	t.Helper()
+	if root["type"] != "object" {
+		t.Errorf("root type = %v, want object", root["type"])
+	}
+	for _, combinator := range []string{"oneOf", "anyOf", "allOf", "not", "$ref", "$schema"} {
+		if _, ok := root[combinator]; ok {
+			t.Errorf("root has %q, want a plain object root", combinator)
+		}
+	}
+	if description, _ := root["description"].(string); description == "" {
+		t.Error("root has no description; the leading proto comment is missing")
+	}
+}
+
+// checkMessageSchemaRefs checks every schema object nested in root: its
+// property names follow the client rules, each $ref resolves to a $defs
+// entry, and each $defs entry is referenced.
+func checkMessageSchemaRefs(t *testing.T, root map[string]any) {
+	t.Helper()
+	defs, _ := root["$defs"].(map[string]any)
+	referenced := make(map[string]bool)
+	walkSchema(root, func(node map[string]any) {
+		checkMessageSchemaPropertyNames(t, node)
+		ref, ok := node["$ref"].(string)
+		if !ok || ref == "#" {
+			return
+		}
+		name, ok := strings.CutPrefix(ref, "#/$defs/")
+		if _, exists := defs[name]; !ok || !exists {
+			t.Errorf("$ref %q does not resolve to a $defs entry", ref)
+		}
+		referenced[name] = true
+	})
+	for name := range defs {
+		if !referenced[name] {
+			t.Errorf("$defs entry %q is never referenced", name)
+		}
+	}
+}
+
+// checkMessageSchemaPropertyNames checks that the property names of the
+// schema object node follow propertyNamePattern and lowerCamelCase.
+func checkMessageSchemaPropertyNames(t *testing.T, node map[string]any) {
+	t.Helper()
+	props, ok := node["properties"].(map[string]any)
+	if !ok {
+		return
+	}
+	for name := range props {
+		if !propertyNamePattern.MatchString(name) {
+			t.Errorf("property name %q breaks %s", name, propertyNamePattern)
+		}
+		if strings.Contains(name, "_") {
+			t.Errorf("property name %q is not lowerCamelCase", name)
+		}
 	}
 }
 
@@ -282,33 +311,44 @@ func TestAgentDescriptorSetDescribesEveryAgentElement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("index agent comments: %v", err)
 	}
-	check := func(d protoreflect.Descriptor) {
-		if comments.leading(d) == "" {
-			t.Errorf("%s has no leading comment", d.FullName())
-		}
-	}
 	file := agentv1.File_fallout_terminal_agent_v1_agent_proto
 	for i := range file.Enums().Len() {
 		ed := file.Enums().Get(i)
-		check(ed)
+		checkAgentElementCommented(t, comments, ed)
 		for j := range ed.Values().Len() {
-			check(ed.Values().Get(j))
+			checkAgentElementCommented(t, comments, ed.Values().Get(j))
 		}
 	}
 	for i := range file.Messages().Len() {
-		md := file.Messages().Get(i)
-		check(md)
-		for j := range md.Fields().Len() {
-			check(md.Fields().Get(j))
+		checkAgentMessageCommented(t, comments, file.Messages().Get(i))
+	}
+}
+
+// checkAgentElementCommented reports d when comments has no leading comment
+// for it.
+func checkAgentElementCommented(t *testing.T, comments commentIndex, d protoreflect.Descriptor) {
+	t.Helper()
+	if comments.leading(d) == "" {
+		t.Errorf("%s has no leading comment", d.FullName())
+	}
+}
+
+// checkAgentMessageCommented checks that md, its fields, and its oneofs that
+// are not synthetic have leading comments, and that md declares no nested
+// types the check would miss.
+func checkAgentMessageCommented(t *testing.T, comments commentIndex, md protoreflect.MessageDescriptor) {
+	t.Helper()
+	checkAgentElementCommented(t, comments, md)
+	for j := range md.Fields().Len() {
+		checkAgentElementCommented(t, comments, md.Fields().Get(j))
+	}
+	for j := range md.Oneofs().Len() {
+		if od := md.Oneofs().Get(j); !od.IsSynthetic() {
+			checkAgentElementCommented(t, comments, od)
 		}
-		for j := range md.Oneofs().Len() {
-			if od := md.Oneofs().Get(j); !od.IsSynthetic() {
-				check(od)
-			}
-		}
-		if md.Messages().Len() > 0 || md.Enums().Len() > 0 {
-			t.Errorf("%s declares nested types; extend this check to cover them", md.FullName())
-		}
+	}
+	if md.Messages().Len() > 0 || md.Enums().Len() > 0 {
+		t.Errorf("%s declares nested types; extend this check to cover them", md.FullName())
 	}
 }
 

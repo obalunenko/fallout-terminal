@@ -126,28 +126,37 @@ func TestServeHTTPRefusesBeforeDispatch(t *testing.T) {
 			if tt.mutate != nil {
 				tt.mutate(req)
 			}
-			got := h.do(t, req)
-			if tt.status == http.StatusOK {
-				got.result(t)
-				return
-			}
-			if tt.code == 0 {
-				if got.status != tt.status || len(got.body) != 0 {
-					t.Fatalf("reply = %d %q, want %d with no body", got.status, got.body, tt.status)
-				}
-				return
-			}
-			errObj := got.rpcError(t, tt.status, tt.code)
-			_, hasID := got.json(t)["id"]
-			if hasID != tt.wantID {
-				t.Errorf("reply %s: has id = %v, want %v", got.body, hasID, tt.wantID)
-			}
-			if tt.code == codeUnsupportedVersion {
-				if supported := errObj["data"].(map[string]any)["supported"]; !equalJSON(supported, []string{ProtocolVersion}) {
-					t.Errorf("data.supported = %v, want [%s]", supported, ProtocolVersion)
-				}
-			}
+			checkDispatchRefusalReply(t, h.do(t, req), tt.status, tt.code, tt.wantID)
 		})
+	}
+}
+
+// checkDispatchRefusalReply checks a reply of TestServeHTTPRefusesBeforeDispatch.
+// A status of 200 wants a result, and a code of 0 wants status with no body.
+// Any other code wants that JSON-RPC error with status, echoing the request
+// ID when wantID is set, and naming the supported protocol versions when the
+// version is unsupported.
+func checkDispatchRefusalReply(t *testing.T, got reply, status, code int, wantID bool) {
+	t.Helper()
+	if status == http.StatusOK {
+		got.result(t)
+		return
+	}
+	if code == 0 {
+		if got.status != status || len(got.body) != 0 {
+			t.Fatalf("reply = %d %q, want %d with no body", got.status, got.body, status)
+		}
+		return
+	}
+	errObj := got.rpcError(t, status, code)
+	_, hasID := got.json(t)["id"]
+	if hasID != wantID {
+		t.Errorf("reply %s: has id = %v, want %v", got.body, hasID, wantID)
+	}
+	if code == codeUnsupportedVersion {
+		if supported := errObj["data"].(map[string]any)["supported"]; !equalJSON(supported, []string{ProtocolVersion}) {
+			t.Errorf("data.supported = %v, want [%s]", supported, ProtocolVersion)
+		}
 	}
 }
 
@@ -172,20 +181,27 @@ func TestOversizedBodyNamesTheLimit(t *testing.T) {
 			}
 			body := `{"pad":"` + strings.Repeat("x", int(limit)) + `"}`
 			for _, streamed := range []bool{false, true} {
-				req := h.rawRequest(t, body)
-				if streamed {
-					req.ContentLength = -1
-				}
-				got := h.do(t, req)
-				errObj := got.rpcError(t, http.StatusRequestEntityTooLarge, codeInvalidRequest)
-				if errObj["message"] != tt.want {
-					t.Errorf("streamed=%v: message = %q, want %q", streamed, errObj["message"], tt.want)
-				}
-				if strings.Contains(string(got.body), "ftk_") || strings.Contains(string(got.body), h.key) {
-					t.Errorf("streamed=%v: 413 body %s mentions a key", streamed, got.body)
-				}
+				checkOversizedBodyRefusal(t, h, body, streamed, tt.want)
 			}
 		})
+	}
+}
+
+// checkOversizedBodyRefusal sends body, streamed or with its length declared,
+// and checks that the 413 refusal says want and mentions no key.
+func checkOversizedBodyRefusal(t *testing.T, h *harness, body string, streamed bool, want string) {
+	t.Helper()
+	req := h.rawRequest(t, body)
+	if streamed {
+		req.ContentLength = -1
+	}
+	got := h.do(t, req)
+	errObj := got.rpcError(t, http.StatusRequestEntityTooLarge, codeInvalidRequest)
+	if errObj["message"] != want {
+		t.Errorf("streamed=%v: message = %q, want %q", streamed, errObj["message"], want)
+	}
+	if strings.Contains(string(got.body), "ftk_") || strings.Contains(string(got.body), h.key) {
+		t.Errorf("streamed=%v: 413 body %s mentions a key", streamed, got.body)
 	}
 }
 
