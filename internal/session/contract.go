@@ -136,6 +136,43 @@ func ContentNodeFromProto(node *persistencev1.ContentNode, template domain.Conte
 	return contentNodeFromProto(node, domain.CloneContentNode(template))
 }
 
+// FacilityDeviceFromProto maps one authored device while preserving the
+// JSON-only extension fields of template, its native counterpart. Like
+// ContentNodeFromProto it performs no facility-wide reference validation.
+func FacilityDeviceFromProto(device *persistencev1.FacilityDevice, template domain.FacilityDevice) (domain.FacilityDevice, error) {
+	if device == nil {
+		return domain.FacilityDevice{}, fmt.Errorf("facility device is required")
+	}
+	return facilityDeviceFromProto(device, template)
+}
+
+// DiagnosticConditionFromProto maps one authored diagnostic condition while
+// preserving the JSON-only extension fields of template. It performs no
+// facility-wide reference validation.
+func DiagnosticConditionFromProto(
+	condition *persistencev1.DiagnosticCondition,
+	template domain.DiagnosticCondition,
+) (domain.DiagnosticCondition, error) {
+	if condition == nil {
+		return domain.DiagnosticCondition{}, fmt.Errorf("diagnostic condition is required")
+	}
+	return diagnosticConditionFromProto(condition, template)
+}
+
+// RecoveryProgramFromProto maps one authored recovery program while
+// preserving the JSON-only extension fields of template. It performs no
+// facility-wide reference validation.
+func RecoveryProgramFromProto(program *persistencev1.RecoveryProgram, template domain.RecoveryProgram) (domain.RecoveryProgram, error) {
+	if program == nil {
+		return domain.RecoveryProgram{}, fmt.Errorf("recovery program is required")
+	}
+	return domain.RecoveryProgram{
+		ID: program.GetId(), Name: program.GetName(),
+		Transitions: facilityTransitionRequestsFromProto(program.GetTransitions(), template.Transitions),
+		Extra:       template.Extra,
+	}, nil
+}
+
 func contentNodeToProto(node domain.ContentNode) (*persistencev1.ContentNode, error) {
 	result := &persistencev1.ContentNode{Id: node.ID, Name: node.Name}
 	result.FacilityNameVariants = facilityTextVariantsToProto(node.FacilityNameVariants)

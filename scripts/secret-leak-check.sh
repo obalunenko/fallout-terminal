@@ -190,6 +190,80 @@ check_native_secure_store_scope() {
   fi
 }
 
+# The agent access key is "ftk_" followed by 43 base64url characters
+# (internal/agent/mcp/auth.go). It reaches the Overseer only inside the
+# one-time connection command of an agent access command result.
+agent_access_key_pattern='ftk_[A-Za-z0-9_-]{43}'
+
+check_agent_access_key_scope() {
+  local file leaked='' unexpected=''
+
+  while IFS= read -r file; do
+    [[ -n "$file" ]] && leaked="${leaked}${file}"$'\n'
+  done < <(git -C "$repository_root" grep --untracked -IlE "$agent_access_key_pattern" \
+    -- ':!specs/**' ':!scripts/secret-leak-check.sh' 2>/dev/null || true)
+  if [[ -n "$leaked" ]]; then
+    while IFS= read -r file; do
+      [[ -n "$file" ]] && printf 'secret leak check: agent access key in %s (value redacted)\n' "$file" >&2
+    done <<<"$leaked"
+    return 1
+  fi
+
+  while IFS= read -r file; do
+    [[ -n "$file" ]] || continue
+    case "$file" in
+      agent_access.go|app_contract.go|desktop_service.go|proto/fallout/terminal/agentaccess/v1/agent_access.proto|internal/gen/fallout/terminal/agentaccess/v1/agent_access.pb.go|frontend/overseer/src/desktop-api.js|frontend/overseer/src/overseer.js|frontend/overseer/bindings/github.com/obalunenko/Fallout-Terminal/v2/models.js)
+        ;;
+      *)
+        unexpected="${unexpected}${file}"$'\n'
+        ;;
+    esac
+  done < <(git -C "$repository_root" grep --untracked -IlE 'connection[_-]?command|connectionCommand|ConnectionCommand' \
+    -- ':!specs/**' ':!*_test.go' ':!**/*_test.go' ':!tests/**' ':!scripts/secret-leak-check.sh' 2>/dev/null || true)
+  if [[ -n "$unexpected" ]]; then
+    while IFS= read -r file; do
+      [[ -n "$file" ]] && printf 'secret leak check: agent connection command outside the one-time flow: %s\n' "$file" >&2
+    done <<<"$unexpected"
+    return 1
+  fi
+
+  if grep -E '(localStorage|sessionStorage).*(connectionCommand|oneTimeCommand|transientCommand)|(connectionCommand|oneTimeCommand|transientCommand).*(localStorage|sessionStorage)' \
+    "$repository_root/frontend/overseer/src/"*.js >/dev/null 2>&1; then
+    fail 'Overseer frontend persists the agent connection command in browser storage'
+    return 1
+  fi
+  grep -Fq "agentAccessCommandValue.textContent = '';" "$repository_root/frontend/overseer/src/overseer.js" ||
+    { fail 'one-time agent connection command is not cleared when its dialog closes'; return 1; }
+  grep -Fq 'expect(await leakedCommand(page)).toEqual([]);' "$repository_root/tests/browser/agent-access.spec.mjs" ||
+    { fail 'browser journey does not prove the agent connection command is cleared (SC-006)'; return 1; }
+}
+
+# check_agent_outputs runs the agent journey of TestAgentOutputsCarryNoAccessKey
+# and scans every tool response, agent.* record, event, and access status it
+# captured for an agent access key (SC-006). Run cards are scanned as the
+# goldens the agent tests keep in the tree.
+check_agent_outputs() {
+  local output_dir status=0
+  output_dir="$(mktemp -d)"
+  if [[ "$(uname -s)" == Darwin ]]; then
+    export MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 \
+      CGO_LDFLAGS="-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries"
+  fi
+  if ! (cd "$repository_root" && FALLOUT_AGENT_LEAK_OUTPUT="$output_dir" \
+    go test -count=1 -run '^TestAgentOutputsCarryNoAccessKey$' . >/dev/null); then
+    fail 'agent output journey failed; run go test -run TestAgentOutputsCarryNoAccessKey .'
+    status=1
+  elif ! find "$output_dir" -type f -name '*.json' | grep -q .; then
+    fail 'agent output journey captured no outputs'
+    status=1
+  elif grep -rIlE "$agent_access_key_pattern" "$output_dir" >/dev/null 2>&1; then
+    fail 'agent access key found in captured agent outputs (value redacted)'
+    status=1
+  fi
+  rm -rf "$output_dir"
+  return "$status"
+}
+
 check_tree() {
   local canary_file="${1:-}"
   local scan_root="${2:-$repository_root}"
@@ -198,6 +272,8 @@ check_tree() {
   check_generated_password_scope
   check_development_override_scope
   check_native_secure_store_scope
+  check_agent_access_key_scope
+  check_agent_outputs
   if [[ -n "$canary_file" ]]; then
     [[ -s "$canary_file" ]] || { fail 'canary file is missing or empty'; return 1; }
     [[ -d "$scan_root" ]] || { fail 'canary scan root is missing or not a directory'; return 1; }
@@ -235,6 +311,15 @@ self_test() {
     'package/Fallout Terminal.app/Contents/Resources/diagnostic.json'
     'package/Fallout-Terminal-windows-amd64/resources/diagnostic.json'
     'package/Fallout-Terminal-linux-arm64/resources/diagnostic.json'
+    'events/agent-access-status.json'
+    'events/agent-confirmations.json'
+    'logs/agent.log'
+    'config/agent-access.json'
+    'Application Support/Fallout Terminal/agent-access.json'
+    'bindings/github.com/obalunenko/Fallout-Terminal/v2/models.js'
+    'fixtures/agent-access.json'
+    'frontend/session-storage.json'
+    'agent/mcp-response.json'
   )
   fixture_root="$(mktemp -d)"
   trap 'rm -rf "$fixture_root"' RETURN
@@ -250,7 +335,12 @@ self_test() {
     printf '/Users/update-canary-account/Downloads/'
     LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 128 || true
     printf '/Fallout-Terminal.zip\n'
+    printf 'ftk_'
+    LC_ALL=C tr -dc 'A-Za-z0-9_-' </dev/urandom | head -c 43 || true
+    printf '\n'
   } >"$canary_file"
+  grep -Eq "^${agent_access_key_pattern}\$" "$canary_file" ||
+    { fail 'self-test agent access key canary is malformed'; return 1; }
 
   for surface in "${surfaces[@]}"; do
     mkdir -p "$fixture_root/surfaces/$(dirname "$surface")"
@@ -263,7 +353,16 @@ self_test() {
   done
 
   scan_canary_file "$canary_file" "$fixture_root/surfaces"
-  printf 'Secret leak detector self-test passed across update URLs, tokens, paths, errors, logs, events, protobuf, recovery, helper environment, config, native credential stores, session, player-config, args, fixtures, frontend, and packaged resources.\n'
+  local key_canary
+  key_canary="$(grep -E "^${agent_access_key_pattern}\$" "$canary_file")"
+  mkdir -p "$fixture_root/agent-fixture"
+  printf 'claude mcp add --transport http --scope user fallout-terminal http://127.0.0.1:3691/mcp --header "Authorization: Bearer %s"\n' \
+    "$key_canary" >"$fixture_root/agent-fixture/connection-command.txt"
+  if ! grep -rIlE "$agent_access_key_pattern" "$fixture_root/agent-fixture" >/dev/null 2>&1; then
+    fail 'self-test did not recognize an agent access key in a connection command'
+    return 1
+  fi
+  printf 'Secret leak detector self-test passed across update URLs, tokens, agent access keys, paths, errors, logs, events, bindings, protobuf, recovery, helper environment, config, native credential stores, session, player-config, args, fixtures, frontend, and packaged resources.\n'
 }
 
 case "${1:-}" in

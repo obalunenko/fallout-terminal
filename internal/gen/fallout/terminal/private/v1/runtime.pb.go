@@ -391,17 +391,163 @@ func (x *CoordinationStateEvent) GetCoordinationState() *CoordinationState {
 	return nil
 }
 
+// Attributes an authoring save to its actor so the Overseer can record it as
+// one undo step.
+type AuthoringChangeAttribution struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Who saved the authoring change.
+	Actor FacilityChangeActor `protobuf:"varint,1,opt,name=actor,proto3,enum=fallout.terminal.private.v1.FacilityChangeActor" json:"actor,omitempty"`
+	// Short step label, shown as «CLAUDE: <label>» in the Overseer undo history.
+	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	// The authoring revision the save was based on.
+	PreviousAuthoringRevision uint64 `protobuf:"varint,3,opt,name=previous_authoring_revision,json=previousAuthoringRevision,proto3" json:"previous_authoring_revision,omitempty"`
+	// The authoring revision the save produced.
+	AuthoringRevision uint64 `protobuf:"varint,4,opt,name=authoring_revision,json=authoringRevision,proto3" json:"authoring_revision,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *AuthoringChangeAttribution) Reset() {
+	*x = AuthoringChangeAttribution{}
+	mi := &file_fallout_terminal_private_v1_runtime_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuthoringChangeAttribution) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuthoringChangeAttribution) ProtoMessage() {}
+
+func (x *AuthoringChangeAttribution) ProtoReflect() protoreflect.Message {
+	mi := &file_fallout_terminal_private_v1_runtime_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuthoringChangeAttribution.ProtoReflect.Descriptor instead.
+func (*AuthoringChangeAttribution) Descriptor() ([]byte, []int) {
+	return file_fallout_terminal_private_v1_runtime_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *AuthoringChangeAttribution) GetActor() FacilityChangeActor {
+	if x != nil {
+		return x.Actor
+	}
+	return FacilityChangeActor_FACILITY_CHANGE_ACTOR_UNSPECIFIED
+}
+
+func (x *AuthoringChangeAttribution) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *AuthoringChangeAttribution) GetPreviousAuthoringRevision() uint64 {
+	if x != nil {
+		return x.PreviousAuthoringRevision
+	}
+	return 0
+}
+
+func (x *AuthoringChangeAttribution) GetAuthoringRevision() uint64 {
+	if x != nil {
+		return x.AuthoringRevision
+	}
+	return 0
+}
+
+// Announces a document change that no Overseer command waits for: Claude
+// opened or created a session, or linked a player configuration to the open
+// one. The Overseer installs the event's session as it installs the result of
+// its own command.
+type SessionDocumentChange struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when the event's session replaced the open one.
+	Opened bool `protobuf:"varint,1,opt,name=opened,proto3" json:"opened,omitempty"`
+	// The opened session's file; empty unless opened.
+	FilePath string `protobuf:"bytes,2,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`
+	// The session's authoring revision after the change.
+	AuthoringRevision uint64 `protobuf:"varint,3,opt,name=authoring_revision,json=authoringRevision,proto3" json:"authoring_revision,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *SessionDocumentChange) Reset() {
+	*x = SessionDocumentChange{}
+	mi := &file_fallout_terminal_private_v1_runtime_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionDocumentChange) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionDocumentChange) ProtoMessage() {}
+
+func (x *SessionDocumentChange) ProtoReflect() protoreflect.Message {
+	mi := &file_fallout_terminal_private_v1_runtime_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionDocumentChange.ProtoReflect.Descriptor instead.
+func (*SessionDocumentChange) Descriptor() ([]byte, []int) {
+	return file_fallout_terminal_private_v1_runtime_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *SessionDocumentChange) GetOpened() bool {
+	if x != nil {
+		return x.Opened
+	}
+	return false
+}
+
+func (x *SessionDocumentChange) GetFilePath() string {
+	if x != nil {
+		return x.FilePath
+	}
+	return ""
+}
+
+func (x *SessionDocumentChange) GetAuthoringRevision() uint64 {
+	if x != nil {
+		return x.AuthoringRevision
+	}
+	return 0
+}
+
 type SessionStateEvent struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Revision      uint64                 `protobuf:"varint,1,opt,name=revision,proto3" json:"revision,omitempty"`
-	Session       *v11.Session           `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Revision uint64                 `protobuf:"varint,1,opt,name=revision,proto3" json:"revision,omitempty"`
+	Session  *v11.Session           `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	// Present only for agent authoring saves; absent for Overseer saves and live changes.
+	AuthoringChange *AuthoringChangeAttribution `protobuf:"bytes,3,opt,name=authoring_change,json=authoringChange,proto3,oneof" json:"authoring_change,omitempty"`
+	// Present only for a session or player configuration Claude opened or
+	// created; absent for saves and live changes.
+	DocumentChange *SessionDocumentChange `protobuf:"bytes,4,opt,name=document_change,json=documentChange,proto3,oneof" json:"document_change,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SessionStateEvent) Reset() {
 	*x = SessionStateEvent{}
-	mi := &file_fallout_terminal_private_v1_runtime_proto_msgTypes[6]
+	mi := &file_fallout_terminal_private_v1_runtime_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -413,7 +559,7 @@ func (x *SessionStateEvent) String() string {
 func (*SessionStateEvent) ProtoMessage() {}
 
 func (x *SessionStateEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_fallout_terminal_private_v1_runtime_proto_msgTypes[6]
+	mi := &file_fallout_terminal_private_v1_runtime_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -426,7 +572,7 @@ func (x *SessionStateEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionStateEvent.ProtoReflect.Descriptor instead.
 func (*SessionStateEvent) Descriptor() ([]byte, []int) {
-	return file_fallout_terminal_private_v1_runtime_proto_rawDescGZIP(), []int{6}
+	return file_fallout_terminal_private_v1_runtime_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *SessionStateEvent) GetRevision() uint64 {
@@ -439,6 +585,20 @@ func (x *SessionStateEvent) GetRevision() uint64 {
 func (x *SessionStateEvent) GetSession() *v11.Session {
 	if x != nil {
 		return x.Session
+	}
+	return nil
+}
+
+func (x *SessionStateEvent) GetAuthoringChange() *AuthoringChangeAttribution {
+	if x != nil {
+		return x.AuthoringChange
+	}
+	return nil
+}
+
+func (x *SessionStateEvent) GetDocumentChange() *SessionDocumentChange {
+	if x != nil {
+		return x.DocumentChange
 	}
 	return nil
 }
@@ -482,10 +642,23 @@ const file_fallout_terminal_private_v1_runtime_proto_rawDesc = "" +
 	"\n" +
 	"hack_state\x18\x01 \x01(\v2+.fallout.terminal.player.v1.PublicHackStateR\thackState\"w\n" +
 	"\x16CoordinationStateEvent\x12]\n" +
-	"\x12coordination_state\x18\x01 \x01(\v2..fallout.terminal.private.v1.CoordinationStateR\x11coordinationState\"s\n" +
+	"\x12coordination_state\x18\x01 \x01(\v2..fallout.terminal.private.v1.CoordinationStateR\x11coordinationState\"\xe9\x01\n" +
+	"\x1aAuthoringChangeAttribution\x12F\n" +
+	"\x05actor\x18\x01 \x01(\x0e20.fallout.terminal.private.v1.FacilityChangeActorR\x05actor\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12>\n" +
+	"\x1bprevious_authoring_revision\x18\x03 \x01(\x04R\x19previousAuthoringRevision\x12-\n" +
+	"\x12authoring_revision\x18\x04 \x01(\x04R\x11authoringRevision\"{\n" +
+	"\x15SessionDocumentChange\x12\x16\n" +
+	"\x06opened\x18\x01 \x01(\bR\x06opened\x12\x1b\n" +
+	"\tfile_path\x18\x02 \x01(\tR\bfilePath\x12-\n" +
+	"\x12authoring_revision\x18\x03 \x01(\x04R\x11authoringRevision\"\xe7\x02\n" +
 	"\x11SessionStateEvent\x12\x1a\n" +
 	"\brevision\x18\x01 \x01(\x04R\brevision\x12B\n" +
-	"\asession\x18\x02 \x01(\v2(.fallout.terminal.persistence.v1.SessionR\asessionB^Z\\github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/private/v1;privatev1b\x06proto3"
+	"\asession\x18\x02 \x01(\v2(.fallout.terminal.persistence.v1.SessionR\asession\x12g\n" +
+	"\x10authoring_change\x18\x03 \x01(\v27.fallout.terminal.private.v1.AuthoringChangeAttributionH\x00R\x0fauthoringChange\x88\x01\x01\x12`\n" +
+	"\x0fdocument_change\x18\x04 \x01(\v22.fallout.terminal.private.v1.SessionDocumentChangeH\x01R\x0edocumentChange\x88\x01\x01B\x13\n" +
+	"\x11_authoring_changeB\x12\n" +
+	"\x10_document_changeB^Z\\github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/private/v1;privatev1b\x06proto3"
 
 var (
 	file_fallout_terminal_private_v1_runtime_proto_rawDescOnce sync.Once
@@ -499,32 +672,38 @@ func file_fallout_terminal_private_v1_runtime_proto_rawDescGZIP() []byte {
 	return file_fallout_terminal_private_v1_runtime_proto_rawDescData
 }
 
-var file_fallout_terminal_private_v1_runtime_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_fallout_terminal_private_v1_runtime_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_fallout_terminal_private_v1_runtime_proto_goTypes = []any{
-	(*ServerInformation)(nil),      // 0: fallout.terminal.private.v1.ServerInformation
-	(*RuntimeStatus)(nil),          // 1: fallout.terminal.private.v1.RuntimeStatus
-	(*ServerInformationEvent)(nil), // 2: fallout.terminal.private.v1.ServerInformationEvent
-	(*ClientCountEvent)(nil),       // 3: fallout.terminal.private.v1.ClientCountEvent
-	(*HackStateEvent)(nil),         // 4: fallout.terminal.private.v1.HackStateEvent
-	(*CoordinationStateEvent)(nil), // 5: fallout.terminal.private.v1.CoordinationStateEvent
-	(*SessionStateEvent)(nil),      // 6: fallout.terminal.private.v1.SessionStateEvent
-	(*v1.PublicHackState)(nil),     // 7: fallout.terminal.player.v1.PublicHackState
-	(*CoordinationState)(nil),      // 8: fallout.terminal.private.v1.CoordinationState
-	(*v11.Session)(nil),            // 9: fallout.terminal.persistence.v1.Session
+	(*ServerInformation)(nil),          // 0: fallout.terminal.private.v1.ServerInformation
+	(*RuntimeStatus)(nil),              // 1: fallout.terminal.private.v1.RuntimeStatus
+	(*ServerInformationEvent)(nil),     // 2: fallout.terminal.private.v1.ServerInformationEvent
+	(*ClientCountEvent)(nil),           // 3: fallout.terminal.private.v1.ClientCountEvent
+	(*HackStateEvent)(nil),             // 4: fallout.terminal.private.v1.HackStateEvent
+	(*CoordinationStateEvent)(nil),     // 5: fallout.terminal.private.v1.CoordinationStateEvent
+	(*AuthoringChangeAttribution)(nil), // 6: fallout.terminal.private.v1.AuthoringChangeAttribution
+	(*SessionDocumentChange)(nil),      // 7: fallout.terminal.private.v1.SessionDocumentChange
+	(*SessionStateEvent)(nil),          // 8: fallout.terminal.private.v1.SessionStateEvent
+	(*v1.PublicHackState)(nil),         // 9: fallout.terminal.player.v1.PublicHackState
+	(*CoordinationState)(nil),          // 10: fallout.terminal.private.v1.CoordinationState
+	(FacilityChangeActor)(0),           // 11: fallout.terminal.private.v1.FacilityChangeActor
+	(*v11.Session)(nil),                // 12: fallout.terminal.persistence.v1.Session
 }
 var file_fallout_terminal_private_v1_runtime_proto_depIdxs = []int32{
-	0, // 0: fallout.terminal.private.v1.RuntimeStatus.server_info:type_name -> fallout.terminal.private.v1.ServerInformation
-	7, // 1: fallout.terminal.private.v1.RuntimeStatus.hack_state:type_name -> fallout.terminal.player.v1.PublicHackState
-	8, // 2: fallout.terminal.private.v1.RuntimeStatus.coordination_state:type_name -> fallout.terminal.private.v1.CoordinationState
-	0, // 3: fallout.terminal.private.v1.ServerInformationEvent.server_info:type_name -> fallout.terminal.private.v1.ServerInformation
-	7, // 4: fallout.terminal.private.v1.HackStateEvent.hack_state:type_name -> fallout.terminal.player.v1.PublicHackState
-	8, // 5: fallout.terminal.private.v1.CoordinationStateEvent.coordination_state:type_name -> fallout.terminal.private.v1.CoordinationState
-	9, // 6: fallout.terminal.private.v1.SessionStateEvent.session:type_name -> fallout.terminal.persistence.v1.Session
-	7, // [7:7] is the sub-list for method output_type
-	7, // [7:7] is the sub-list for method input_type
-	7, // [7:7] is the sub-list for extension type_name
-	7, // [7:7] is the sub-list for extension extendee
-	0, // [0:7] is the sub-list for field type_name
+	0,  // 0: fallout.terminal.private.v1.RuntimeStatus.server_info:type_name -> fallout.terminal.private.v1.ServerInformation
+	9,  // 1: fallout.terminal.private.v1.RuntimeStatus.hack_state:type_name -> fallout.terminal.player.v1.PublicHackState
+	10, // 2: fallout.terminal.private.v1.RuntimeStatus.coordination_state:type_name -> fallout.terminal.private.v1.CoordinationState
+	0,  // 3: fallout.terminal.private.v1.ServerInformationEvent.server_info:type_name -> fallout.terminal.private.v1.ServerInformation
+	9,  // 4: fallout.terminal.private.v1.HackStateEvent.hack_state:type_name -> fallout.terminal.player.v1.PublicHackState
+	10, // 5: fallout.terminal.private.v1.CoordinationStateEvent.coordination_state:type_name -> fallout.terminal.private.v1.CoordinationState
+	11, // 6: fallout.terminal.private.v1.AuthoringChangeAttribution.actor:type_name -> fallout.terminal.private.v1.FacilityChangeActor
+	12, // 7: fallout.terminal.private.v1.SessionStateEvent.session:type_name -> fallout.terminal.persistence.v1.Session
+	6,  // 8: fallout.terminal.private.v1.SessionStateEvent.authoring_change:type_name -> fallout.terminal.private.v1.AuthoringChangeAttribution
+	7,  // 9: fallout.terminal.private.v1.SessionStateEvent.document_change:type_name -> fallout.terminal.private.v1.SessionDocumentChange
+	10, // [10:10] is the sub-list for method output_type
+	10, // [10:10] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_fallout_terminal_private_v1_runtime_proto_init() }
@@ -535,13 +714,14 @@ func file_fallout_terminal_private_v1_runtime_proto_init() {
 	file_fallout_terminal_private_v1_coordination_proto_init()
 	file_fallout_terminal_private_v1_runtime_proto_msgTypes[0].OneofWrappers = []any{}
 	file_fallout_terminal_private_v1_runtime_proto_msgTypes[1].OneofWrappers = []any{}
+	file_fallout_terminal_private_v1_runtime_proto_msgTypes[8].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_fallout_terminal_private_v1_runtime_proto_rawDesc), len(file_fallout_terminal_private_v1_runtime_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

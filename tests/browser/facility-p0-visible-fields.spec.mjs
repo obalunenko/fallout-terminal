@@ -161,7 +161,8 @@ test('the shared authoring bar shows no orphan labels on either tab and keeps no
     'commandDraftGuard', 'btnPublish']) {
     await expect(page.locator(`#${id}`), id).toHaveCount(0);
   }
-  await expect(bar.getByRole('button')).toHaveText(['ОТМЕНИТЬ', 'ПОВТОРИТЬ', 'СБРОСИТЬ СЦЕНУ']);
+  // «ПРОВЕРИТЬ СЕССИЮ» is the session check of 043 User Story 7.
+  await expect(bar.getByRole('button')).toHaveText(['ОТМЕНИТЬ', 'ПОВТОРИТЬ', 'СБРОСИТЬ СЦЕНУ', 'ПРОВЕРИТЬ СЕССИЮ']);
   await expectNoOrphanLabels(bar, 'shared bar on ТЕРМИНАЛЫ');
 
   // Unapplied input adds its name to the status and an ОТМЕНА next to its form.

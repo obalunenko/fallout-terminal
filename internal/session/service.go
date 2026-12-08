@@ -4,10 +4,13 @@ package session
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -110,8 +113,18 @@ type ActiveSession struct {
 	SaveState         SaveState       `json:"saveState"`
 	// AuthoringRevision counts accepted changes to the authored configuration
 	// of the active document. Live values (command states, device states,
-	// fault activity) never advance it. It is runtime-only and never persisted.
+	// fault activity) never advance it. Opening a document continues the
+	// count of the one it replaces, so no two documents share a revision,
+	// except the revision of an opening that Reinstate undid. It is
+	// runtime-only and never persisted.
 	AuthoringRevision uint64 `json:"authoringRevision"`
+	// Activation identifies this opening of the active document. It changes
+	// whenever a document becomes active, even the same file again, and
+	// never on a save, an edit, or play, so two copies of one session never
+	// share it, although they share their stored facility revision and
+	// their session revisions restart alike. It is 0 before the first
+	// document opens. It is runtime-only and never persisted.
+	Activation uint64 `json:"activation"`
 }
 
 type savePayload struct {
@@ -147,14 +160,31 @@ type Service struct {
 	documentMu sync.Mutex
 	mu         sync.Mutex
 	active     ActiveSession
-	epoch      uint64
-	closed     bool
+	// epoch is the active document's Activation, which tags its saves.
+	epoch  uint64
+	closed bool
+	// lastEpoch is the last Activation handed out, and lastAuthoringRevision
+	// the highest authoring revision an opening started from. An opening
+	// never reuses either, not even after Reinstate makes an earlier
+	// document active again.
+	lastEpoch             uint64
+	lastAuthoringRevision uint64
+	// replaced is the document that the opening whose Activation is
+	// replacedBy replaced. Reinstate makes it active again.
+	replaced   ActiveSession
+	replacedBy uint64
 
 	pending    []savePayload
 	waiters    []saveWaiter
 	durable    map[uint64]uint64
 	wake       chan struct{}
 	workerDone chan struct{}
+	// writing is true while the worker writes a payload of writingEpoch.
+	writing      bool
+	writingEpoch uint64
+	// idle holds the WaitSaved callers to release once the active session
+	// has no queued or in-flight save.
+	idle []chan struct{}
 }
 
 // NewService starts an idle session service and its serialized save worker.
@@ -256,12 +286,33 @@ func (service *Service) Create(ctx context.Context) SessionResult {
 	if err := contextError(ctx); err != nil {
 		return sessionFailure("new session was canceled")
 	}
-	target, err = service.writableTarget(target)
+	return service.createLocked(target, "")
+}
+
+// CreateAt is Create for an explicit path instead of a dialog choice. An
+// empty name names the session after its file, as Create does.
+func (service *Service) CreateAt(ctx context.Context, path, name string) SessionResult {
+	service.commandMu.Lock()
+	defer service.commandMu.Unlock()
+
+	if err := service.available(ctx); err != nil {
+		return sessionFailure("new session is unavailable")
+	}
+	return service.createLocked(path, name)
+}
+
+// createLocked writes a starter session named name to target and activates
+// it. The caller holds commandMu.
+func (service *Service) createLocked(target, name string) SessionResult {
+	target, err := service.writableTarget(target)
 	if err != nil {
 		return sessionFailure(err.Error())
 	}
+	if strings.TrimSpace(name) == "" {
+		name = sessionNameFromPath(target)
+	}
 
-	created := starterSession(sessionNameFromPath(target))
+	created := starterSession(name)
 	if err := verifySessionContract(created); err != nil {
 		return sessionFailure("could not verify the new session contract")
 	}
@@ -285,7 +336,7 @@ func (service *Service) Open(ctx context.Context) SessionResult {
 	defer service.commandMu.Unlock()
 
 	if err := service.available(ctx); err != nil {
-		return sessionFailure("open session is unavailable")
+		return openSessionUnavailable()
 	}
 	if service.dialog == nil {
 		return sessionFailure("open session dialog is unavailable")
@@ -301,29 +352,73 @@ func (service *Service) Open(ctx context.Context) SessionResult {
 	if err := contextError(ctx); err != nil {
 		return sessionFailure("open session was canceled")
 	}
-	target, err = service.userDocumentPath(target)
+	return service.openLocked(target)
+}
+
+// OpenAt is Open for an explicit path instead of a dialog choice. An invalid
+// document leaves the active session active.
+func (service *Service) OpenAt(ctx context.Context, path string) SessionResult {
+	service.commandMu.Lock()
+	defer service.commandMu.Unlock()
+
+	if err := service.available(ctx); err != nil {
+		return openSessionUnavailable()
+	}
+	return service.openLocked(path)
+}
+
+// ReadAt decodes and verifies the document at path as OpenAt does before it
+// activates one, and returns the session the file would open, or OpenAt's
+// refusal. It activates and writes nothing, and it never waits for a
+// command, such as one whose file dialog is open.
+func (service *Service) ReadAt(ctx context.Context, path string) SessionResult {
+	if err := service.available(ctx); err != nil {
+		return openSessionUnavailable()
+	}
+	target, document, read := service.readDocument(path)
+	if !read.OK {
+		return read
+	}
+	return SessionResult{OK: true, FilePath: target, Session: sessionPointer(domain.NormalizeTerminalGroups(document))}
+}
+
+// openLocked activates the valid version-1 document at target. The caller
+// holds commandMu.
+func (service *Service) openLocked(target string) SessionResult {
+	target, opened, read := service.readDocument(target)
+	if !read.OK {
+		return read
+	}
+	return service.activate(target, opened)
+}
+
+// readDocument reads the valid version-1 document at target. read is OK
+// with the document's clean path and its session, or the refusal of a
+// document that would not open.
+func (service *Service) readDocument(target string) (path string, document domain.Session, read SessionResult) {
+	target, err := service.userDocumentPath(target)
 	if err != nil {
-		return sessionFailure(err.Error())
+		return "", domain.Session{}, sessionFailure(err.Error())
 	}
 	if samePath(target, service.locations.BundledDemo) {
-		return sessionFailure("the bundled demo is read-only; copy it before editing")
+		return "", domain.Session{}, sessionFailure("the bundled demo is read-only; copy it before editing")
 	}
 	if service.store == nil {
-		return sessionFailure("session storage is unavailable")
+		return "", domain.Session{}, sessionFailure("session storage is unavailable")
 	}
 
 	data, err := service.store.Read(target)
 	if err != nil {
-		return sessionFailure("could not read the selected session")
+		return "", domain.Session{}, sessionFailure("could not read the selected session")
 	}
-	opened, err := domain.DecodeSession(data)
+	document, err = domain.DecodeSession(data)
 	if err != nil {
-		return sessionFailure("the selected file is not a valid version-1 session")
+		return "", domain.Session{}, sessionFailure("the selected file is not a valid version-1 session")
 	}
-	if err := verifySessionContract(opened); err != nil {
-		return sessionFailure("the selected file does not satisfy the session contract")
+	if err := verifySessionContract(document); err != nil {
+		return "", domain.Session{}, sessionFailure("the selected file does not satisfy the session contract")
 	}
-	return service.activate(target, opened)
+	return target, document, SessionResult{OK: true}
 }
 
 // CopyDemo validates the immutable bundled sample, asks for a distinct
@@ -755,6 +850,7 @@ func (service *Service) nextPayload() (savePayload, bool, bool) {
 		consumed++
 	}
 	service.pending = append([]savePayload(nil), service.pending[consumed:]...)
+	service.writing, service.writingEpoch = true, selected.epoch
 	if service.epoch == selected.epoch {
 		service.active.SaveState = SaveStateSaving
 	}
@@ -764,6 +860,8 @@ func (service *Service) nextPayload() (savePayload, bool, bool) {
 func (service *Service) finishPayload(payload savePayload, writeErr error) {
 	service.mu.Lock()
 	defer service.mu.Unlock()
+	service.writing = false
+	defer service.releaseIdleLocked()
 
 	if writeErr == nil && payload.revision > service.durable[payload.epoch] {
 		service.durable[payload.epoch] = payload.revision
@@ -816,16 +914,110 @@ func (service *Service) activate(path string, session domain.Session) SessionRes
 		service.mu.Unlock()
 		return sessionFailure("session service is shut down")
 	}
-	service.epoch++
+	service.lastEpoch++
+	service.epoch = service.lastEpoch
+	// The new document continues the authoring revisions of the one it
+	// replaces, so a save based on any revision of an earlier document is
+	// refused as stale and never reaches the new file. The caller holds
+	// commandMu, so no save of the earlier document is in flight, and
+	// replaced is that document as it was saved.
+	authoringRevision := max(service.lastAuthoringRevision, service.active.AuthoringRevision) + 1
+	service.lastAuthoringRevision = authoringRevision
+	service.replaced, service.replacedBy = service.active, service.epoch
 	service.active = ActiveSession{
 		Path:              path,
 		Session:           sessionPointer(copy),
 		SaveState:         SaveStateSaved,
-		AuthoringRevision: 1,
+		AuthoringRevision: authoringRevision,
+		Activation:        service.epoch,
 	}
 	service.durable[service.epoch] = 0
+	// Saves queued for the previous document no longer concern its waiters.
+	service.releaseIdleLocked()
 	service.mu.Unlock()
-	return SessionResult{OK: true, FilePath: path, Session: sessionPointer(copy), AuthoringRevision: 1}
+	return SessionResult{OK: true, FilePath: path, Session: sessionPointer(copy), AuthoringRevision: authoringRevision}
+}
+
+// Reinstate undoes the opening whose Activation is activation: the document
+// that opening replaced becomes the active document again as it was then,
+// with its path, session, revisions, and Activation, or no document is
+// active when none was. A caller that opened a document but could not
+// complete the switch, such as App when the coordinator refuses the new
+// document's facility, uses it so that every part of the application keeps
+// the earlier document. No later opening reuses the undone opening's
+// Activation or authoring revision. The reinstated document keeps counting
+// its own authoring revisions one by one, as every caller expects, so its
+// next change takes the undone opening's revision: only a reader in the
+// moment between the opening and Reinstate can have seen that revision on
+// the other document. It reports false and changes nothing when another
+// document has become active since, or the service is shut down.
+func (service *Service) Reinstate(activation uint64) bool {
+	service.commandMu.Lock()
+	defer service.commandMu.Unlock()
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	if service.closed || activation == 0 || activation != service.replacedBy {
+		return false
+	}
+	service.active = service.replaced
+	service.replaced, service.replacedBy = ActiveSession{}, 0
+	service.epoch = service.active.Activation
+	service.releaseIdleLocked()
+	return true
+}
+
+// WaitSaved blocks until the ordered save worker holds no queued or in-flight
+// payload for the active session, so the active session's file holds every
+// save accepted before the call (research R13). It returns ctx's error when
+// ctx ends first; the saves still complete.
+func (service *Service) WaitSaved(ctx context.Context) error {
+	if err := contextError(ctx); err != nil {
+		return err
+	}
+	service.mu.Lock()
+	if !service.savingLocked() {
+		service.mu.Unlock()
+		return nil
+	}
+	done := make(chan struct{})
+	service.idle = append(service.idle, done)
+	service.mu.Unlock()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+	}
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	select {
+	case <-done:
+		return nil
+	default:
+		service.idle = slices.DeleteFunc(service.idle, func(waiter chan struct{}) bool { return waiter == done })
+		return ctx.Err()
+	}
+}
+
+// savingLocked reports whether a save of the active session is queued or
+// being written. The caller holds mu.
+func (service *Service) savingLocked() bool {
+	if service.writing && service.writingEpoch == service.epoch {
+		return true
+	}
+	return slices.ContainsFunc(service.pending, func(payload savePayload) bool { return payload.epoch == service.epoch })
+}
+
+// releaseIdleLocked releases the WaitSaved callers once the active session
+// has no queued or in-flight save. The caller holds mu.
+func (service *Service) releaseIdleLocked() {
+	if service.savingLocked() {
+		return
+	}
+	for _, done := range service.idle {
+		close(done)
+	}
+	service.idle = nil
 }
 
 func (service *Service) available(ctx context.Context) error {
@@ -918,6 +1110,12 @@ func sessionFailure(message string) SessionResult {
 	return SessionResult{Error: message}
 }
 
+// openSessionUnavailable refuses to open or read a session once the service
+// has shut down, or when the caller's context is missing or has ended.
+func openSessionUnavailable() SessionResult {
+	return sessionFailure("open session is unavailable")
+}
+
 func saveFailure(requested, saved uint64, message string) SaveResult {
 	return SaveResult{Error: message, RequestedRevision: requested, SavedRevision: saved}
 }
@@ -956,7 +1154,25 @@ type terminalTransitionKey struct {
 	commandID  string
 }
 
-func validateAuthoredTransitionChanges(candidate, canonical domain.Session) error {
+// CrossGroupTransitionEntity is the entity kind of the issue an authoring
+// save is refused with for a CrossGroupTransition.
+const CrossGroupTransitionEntity = "terminal-transition"
+
+// CrossGroupTransition is a terminal transition that leads to a terminal of
+// another group: command CommandID of terminal TerminalID moves players to
+// terminal TargetTerminalID.
+type CrossGroupTransition struct {
+	TerminalID       string
+	CommandID        string
+	TargetTerminalID string
+}
+
+// FindCrossGroupTransition returns a terminal transition of candidate that
+// leads to a terminal of another of candidate's groups and that canonical
+// does not already make to the same terminal. An authoring save refuses such
+// a transition. With several, it returns the first by terminal and command
+// ID; ok is false when there is none.
+func FindCrossGroupTransition(candidate, canonical domain.Session) (transition CrossGroupTransition, ok bool) {
 	canonicalTargets := terminalTransitionTargets(canonical)
 	groupByTerminal := make(map[string]string, len(candidate.Terminals))
 	for _, group := range candidate.TerminalGroups {
@@ -965,19 +1181,21 @@ func validateAuthoredTransitionChanges(candidate, canonical domain.Session) erro
 		}
 	}
 
-	for key, targetID := range terminalTransitionTargets(candidate) {
+	targets := terminalTransitionTargets(candidate)
+	keys := slices.SortedFunc(maps.Keys(targets), func(a, b terminalTransitionKey) int {
+		return cmp.Or(cmp.Compare(a.terminalID, b.terminalID), cmp.Compare(a.commandID, b.commandID))
+	})
+	for _, key := range keys {
+		targetID := targets[key]
 		if groupByTerminal[key.terminalID] == groupByTerminal[targetID] {
 			continue
 		}
 		if canonicalTargets[key] == targetID {
 			continue
 		}
-		return fmt.Errorf(
-			"terminal %q transition %q to %q crosses terminal groups",
-			key.terminalID, key.commandID, targetID,
-		)
+		return CrossGroupTransition{TerminalID: key.terminalID, CommandID: key.commandID, TargetTerminalID: targetID}, true
 	}
-	return nil
+	return CrossGroupTransition{}, false
 }
 
 func terminalTransitionTargets(session domain.Session) map[terminalTransitionKey]string {

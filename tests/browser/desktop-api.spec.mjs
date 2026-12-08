@@ -5,7 +5,7 @@ test.beforeEach(async ({ page }) => {
   await expect.poll(() => page.evaluate(() => typeof window.desktopAPI)).toBe('object');
 });
 
-test('desktop facade retains one v2 service with 46 methods and seven named events', async ({ page }) => {
+test('desktop facade retains one v2 service with 52 methods and nine named events', async ({ page }) => {
   const contract = await page.evaluate(async () => {
     const imports = JSON.parse(document.querySelector('script[type="importmap"]').textContent).imports;
     const servicePaths = Object.keys(imports)
@@ -25,6 +25,8 @@ test('desktop facade retains one v2 service with 46 methods and seven named even
       desktopAPI.onSessionState(() => {}),
       desktopAPI.onPublicAccessStatus(() => {}),
       desktopAPI.onApplicationUpdateStatus(() => {}),
+      desktopAPI.onAgentAccessStatus(() => {}),
+      desktopAPI.onAgentConfirmations(() => {}),
     ];
     releases.forEach(release => release());
 
@@ -43,14 +45,19 @@ test('desktop facade retains one v2 service with 46 methods and seven named even
     'AddCharacter',
     'ApplyFacilityDeviceTransition',
     'AssignCharacter',
+    'CheckSession',
     'CopyDemo',
     'CopyPublicAccessCredentials',
+    'DecideAgentConfirmation',
     'DeleteCharacter',
     'DescribePresentation',
+    'DisableAgentAccess',
+    'EnableAgentAccess',
     'EndBroadcast',
     'ForceFacilityDeviceState',
     'ForceHackSuccess',
     'GeneratePlayerPassword',
+    'GetAgentAccess',
     'GetApplicationUpdateStatus',
     'GetPublicAccess',
     'GetRuntimeStatus',
@@ -66,6 +73,7 @@ test('desktop facade retains one v2 service with 46 methods and seven named even
     'PreviewFacility',
     'ReleaseCharacter',
     'RenameLogicalSession',
+    'ReplaceAgentAccessKey',
     'ReplaceTerminalGroups',
     'RequestTerminalActivation',
     'RequestTerminalClear',
@@ -88,6 +96,8 @@ test('desktop facade retains one v2 service with 46 methods and seven named even
     'UpdateCharacter',
   ]);
   expect(contract.events).toEqual([
+    'agent-access-status',
+    'agent-confirmations',
     'application-update-status',
     'client-count',
     'coordination-state',
@@ -96,6 +106,49 @@ test('desktop facade retains one v2 service with 46 methods and seven named even
     'server-info',
     'session-state',
   ]);
+});
+
+test('the session check facade passes only allowlisted finding kinds and severities', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const finding = (kind, severity, extra = {}) => ({ kind, severity, message: `${kind} ${severity}`, ...extra });
+    __desktopFixture.setSessionCheck({
+      ok: true,
+      sessionRevision: 12,
+      authoringRevision: 5,
+      problems: [
+        finding('unrecoverable-block', 'problem', { terminalId: 't_demo1', conditionId: 'console-locked' }),
+        finding('made-up-kind', 'problem'),
+        finding('unused-transition', 'problem'),
+      ],
+      notes: [
+        finding('unused-transition', 'note', { deviceId: 'door', transitionId: 'seal' }),
+        finding('empty-content', 'problem'),
+        'not a finding',
+      ],
+    });
+    const checked = await desktopAPI.checkSession();
+    __desktopFixture.setSessionCheck({ ok: false, problems: [finding('validation', 'problem')] });
+    const closed = await desktopAPI.checkSession();
+    return { checked, closed, calls: __desktopFixture.calls.filter(call => call.method === 'CheckSession').length };
+  });
+
+  expect(result.checked).toEqual({
+    ok: true,
+    sessionRevision: 12,
+    authoringRevision: 5,
+    problems: [{
+      kind: 'unrecoverable-block', severity: 'problem', message: 'unrecoverable-block problem',
+      terminalId: 't_demo1', nodeId: '', groupId: '', deviceId: '', stateId: '', transitionId: '',
+      conditionId: 'console-locked', characterId: '',
+    }],
+    notes: [{
+      kind: 'unused-transition', severity: 'note', message: 'unused-transition note',
+      terminalId: '', nodeId: '', groupId: '', deviceId: 'door', stateId: '', transitionId: 'seal',
+      conditionId: '', characterId: '',
+    }],
+  });
+  expect(result.closed).toEqual({ ok: false, sessionRevision: 0, authoringRevision: 0, problems: [], notes: [] });
+  expect(result.calls).toBe(2);
 });
 
 test('generated desktop service calls remain explicit and normalized behind the facade', async ({ page }) => {
@@ -168,6 +221,19 @@ test('terminal-group replacement forwards both revisions and returns detached ca
     { id: 'group-charlie', name: 'Charlie', terminalIds: ['terminal-c'] },
   ]);
   expect(observed.call.args[0].terminalGroups[0].terminalIds).toEqual(['terminal-a', 'terminal-b']);
+});
+
+// Feature 043: a replacement advances the authoring revision, and the
+// Overseer orders its result against Claude's steps by it.
+test('terminal-group replacement returns the authoring revision after it', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    __desktopFixture.setNextTerminalActionResult('ReplaceTerminalGroups', {
+      ok: true, sessionRevision: 18, authoringRevision: 6,
+      session: { version: 1, name: 'Groups', terminals: [], terminalGroups: [] }, coordinationState: { revision: 30 },
+    });
+    return desktopAPI.replaceTerminalGroups({ terminalGroups: [], expectedSessionRevision: 17, expectedCoordinationRevision: 29 });
+  });
+  expect(result).toMatchObject({ ok: true, sessionRevision: 18, authoringRevision: 6 });
 });
 
 test('authoring saves and dependency inspection preserve typed revisions and detached data', async ({ page }) => {
@@ -1450,4 +1516,103 @@ test('application update listener precedes its getter and the greatest revision 
   })]);
   expect(result.frozen).toEqual([true]);
   expect(result.releaseCount).toBe(1);
+});
+
+test('agent-access facade allowlists states and categories and never retains the one-time command', async ({ page }) => {
+  const observed = await page.evaluate(async () => {
+    const events = [];
+    const release = desktopAPI.onAgentAccessStatus(value => events.push(value));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    __desktopFixture.emit('agent-access-status', {
+      state: 'bogus', errorCategory: 'secret_store_locked', revision: 1, openConnections: -3,
+      lastRequestUnixMs: 'yesterday', lastClient: 'claude-code', keyPresent: 'yes',
+    });
+    __desktopFixture.emit('agent-access-status', { state: 'failed', errorCategory: 'made_up', revision: 2 });
+    __desktopFixture.emit('agent-access-status', { state: 'connected', revision: 1, openConnections: 9 });
+    // The fixture keeps the last emitted payload, stale or not.
+    const enabled = await desktopAPI.enableAgentAccess({ expectedRevision: __desktopFixture.agentAccessSnapshot().revision });
+    const snapshot = await desktopAPI.getAgentAccess();
+    release();
+    return {
+      events: events.map(event => ({ ...event })),
+      frozen: events.every(event => Object.isFrozen(event)),
+      enabled: { ok: enabled.ok, command: enabled.connectionCommand, snapshot: { ...enabled.snapshot } },
+      snapshot: { ...snapshot },
+      calls: __desktopFixture.calls.map(call => call.method).filter(method => /AgentAccess|agent-access/.test(method)),
+    };
+  });
+
+  expect(observed.frozen).toBe(true);
+  expect(observed.events.at(-1)).toEqual({
+    state: 'failed', errorCategory: '', address: '', keyPresent: false, openConnections: 0,
+    lastRequestUnixMs: null, lastClient: '', revision: 2, waitingConfirmations: 0,
+  });
+  expect(observed.events.some(event => event.state === 'bogus' || event.openConnections < 0)).toBe(false);
+  expect(observed.events.some(event => event.state === 'connected')).toBe(false);
+  expect(observed.enabled.ok).toBe(true);
+  expect(observed.enabled.command).toContain('claude mcp add --transport http --scope user fallout-terminal');
+  expect(Object.keys(observed.enabled.snapshot)).not.toContain('connectionCommand');
+  expect(Object.keys(observed.snapshot)).not.toContain('connectionCommand');
+  expect(JSON.stringify(observed.snapshot)).not.toContain('ftk_');
+  expect(observed.calls).toEqual(['event:on:agent-access-status', 'GetAgentAccess', 'EnableAgentAccess', 'GetAgentAccess']);
+});
+
+test('agent-confirmation facade keeps newer cards, allowlists decisions, and reads Claude as a feed author', async ({ page }) => {
+  const observed = await page.evaluate(async () => {
+    const events = [];
+    const release = desktopAPI.onAgentConfirmations(value => events.push(value));
+    const card = (confirmationId, expiresAt) => ({
+      confirmationId, createdUnixMs: 1796074320000,
+      description: { title: 'Claude просит подтвердить', effects: ['Начать трансляцию', 7], expiresAt },
+    });
+    __desktopFixture.emit('agent-confirmations', {
+      revision: 2,
+      cards: [card('c_one', '2026-11-30T21:42:00Z'), card('', '2026-11-30T21:42:00Z'), card('c_bad', 'soon'), null],
+    });
+    __desktopFixture.emit('agent-confirmations', { revision: 1, cards: [card('c_old', '2026-11-30T21:42:00Z')] });
+    __desktopFixture.emit('agent-confirmations', { revision: 3 });
+    release();
+    __desktopFixture.emit('agent-confirmations', { revision: 4, cards: [card('c_late', '2026-11-30T21:42:00Z')] });
+
+    const invalid = await desktopAPI.decideAgentConfirmation({ confirmationId: 'c_one', decision: 'approve' });
+    const confirmed = await desktopAPI.decideAgentConfirmation({ confirmationId: 'c_one', decision: 'confirm', extra: 1 });
+
+    const feed = [];
+    const releaseFeed = desktopAPI.onCoordinationState(value => { if (value?.facilityChanges) feed.push(value); });
+    __desktopFixture.emit('coordination-state', {
+      revision: 90, facilityChanges: [
+        { sequence: 3, deviceId: 'door', occurredAtUnixMs: 1, actor: 'agent', forced: { fromStateId: 'a', toStateId: 'b' } },
+        { sequence: 2, deviceId: 'door', occurredAtUnixMs: 1, actor: 'overseer', forced: { fromStateId: 'b', toStateId: 'a' } },
+        {
+          sequence: 1, deviceId: 'door', occurredAtUnixMs: 1, actor: 'agent',
+          playerCommand: { terminalId: 't', commandId: 'c', transitionId: 'x', fromStateId: 'a', toStateId: 'b' },
+        },
+      ],
+    });
+    releaseFeed();
+    return {
+      events: events.map(event => ({ revision: event.revision, cards: event.cards.map(value => ({ ...value })) })),
+      frozen: events.every(event => Object.isFrozen(event) && event.cards.every(value => Object.isFrozen(value))),
+      invalid: { ...invalid },
+      confirmed: { ...confirmed },
+      authors: feed.at(-1).facilityChanges.map(change => change.author),
+      decisions: __desktopFixture.calls.filter(call => call.method === 'DecideAgentConfirmation').map(call => call.args[0]),
+    };
+  });
+
+  expect(observed.frozen).toBe(true);
+  expect(observed.events).toEqual([
+    {
+      revision: 2,
+      cards: [{
+        confirmationId: 'c_one', title: 'Claude просит подтвердить', effects: ['Начать трансляцию'],
+        expiresAtMs: Date.parse('2026-11-30T21:42:00Z'), createdUnixMs: 1796074320000,
+      }],
+    },
+    { revision: 3, cards: [] },
+  ]);
+  expect(observed.invalid).toEqual({ ok: false, outcome: '', error: 'invalid agent confirmation decision' });
+  expect(observed.confirmed).toEqual({ ok: true, outcome: 'confirmed', error: '' });
+  expect(observed.decisions).toEqual([{ confirmationId: 'c_one', decision: 'confirm' }]);
+  expect(observed.authors).toEqual(['agent', 'overseer', 'terminal']);
 });

@@ -1,0 +1,541 @@
+{
+  "type": "object",
+  "description": "Обзор открытой сессии.",
+  "properties": {
+    "revisions": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.Revisions",
+      "description": "Ревизии, которые отражает обзор."
+    },
+    "name": {
+      "type": "string",
+      "description": "Название сессии."
+    },
+    "playerConfigReference": {
+      "type": "string",
+      "description": "Ссылка на player-config, как она записана в сессии."
+    },
+    "terminals": {
+      "type": "array",
+      "description": "Терминалы по порядку.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.agent.v1.TerminalSummary"
+      }
+    },
+    "terminalGroups": {
+      "type": "array",
+      "description": "Группы терминалов.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.persistence.v1.TerminalGroup"
+      }
+    },
+    "devices": {
+      "type": "array",
+      "description": "Устройства объекта.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.agent.v1.DeviceSummary"
+      }
+    },
+    "conditionCount": {
+      "type": "integer",
+      "description": "Число диагностических неисправностей.",
+      "minimum": 0
+    },
+    "recoveryProgramCount": {
+      "type": "integer",
+      "description": "Число программ восстановления.",
+      "minimum": 0
+    },
+    "validation": {
+      "type": "array",
+      "description": "Замечания проверки сессии.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.agent.v1.ValidationIssue"
+      }
+    },
+    "conditions": {
+      "type": "array",
+      "description": "Диагностические неисправности по порядку.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.agent.v1.ConditionSummary"
+      }
+    },
+    "recoveryPrograms": {
+      "type": "array",
+      "description": "Программы восстановления по порядку.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.agent.v1.RecoveryProgramSummary"
+      }
+    },
+    "characters": {
+      "type": "array",
+      "description": "Персонажи загруженного player-config по порядку; пусто, если он не загружен.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.agent.v1.CharacterSummary"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "fallout.terminal.agent.v1.CharacterSummary": {
+      "type": "object",
+      "description": "Персонаж загруженного player-config.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID персонажа; передавайте его в character_id."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Имя персонажа."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.CommandMode": {
+      "type": "string",
+      "description": "Режим команды.\n\nCOMMAND_MODE_ORDINARY — Обычная команда: выводит текст, мир не меняется.\nCOMMAND_MODE_STATE_CHANGE — Команда stateChange: меняет мир один раз и может запускать действие объекта.\nCOMMAND_MODE_TERMINAL_TRANSITION — Команда terminalTransition: переводит игроков на другой терминал.",
+      "enum": [
+        "COMMAND_MODE_ORDINARY",
+        "COMMAND_MODE_STATE_CHANGE",
+        "COMMAND_MODE_TERMINAL_TRANSITION"
+      ]
+    },
+    "fallout.terminal.agent.v1.ConditionSummary": {
+      "type": "object",
+      "description": "Диагностическая неисправность без эффектов.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID неисправности."
+        },
+        "name": {
+          "type": "string",
+          "description": "Название неисправности."
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "ID устройства неисправности; пусто у неисправности терминала."
+        },
+        "terminalId": {
+          "type": "string",
+          "description": "ID терминала неисправности; пусто у неисправности устройства."
+        },
+        "recovery": {
+          "type": "array",
+          "description": "Пути восстановления в форме session JSON: переход восстановления (transition), программа (recoveryProgramId) или «Смотритель вручную» (privateOverseerAction).",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.DiagnosticRecoveryReference"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.DeviceSummary": {
+      "type": "object",
+      "description": "Краткие сведения об устройстве объекта.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID устройства."
+        },
+        "name": {
+          "type": "string",
+          "description": "Название устройства."
+        },
+        "kind": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityDeviceKind",
+          "description": "Вид устройства."
+        },
+        "initialStateId": {
+          "type": "string",
+          "description": "ID начального состояния."
+        },
+        "currentStateId": {
+          "type": "string",
+          "description": "ID текущего состояния."
+        },
+        "stateCount": {
+          "type": "integer",
+          "description": "Число состояний.",
+          "minimum": 0
+        },
+        "transitionCount": {
+          "type": "integer",
+          "description": "Число переходов.",
+          "minimum": 0
+        },
+        "activeFaultCount": {
+          "type": "integer",
+          "description": "Число активных неисправностей устройства.",
+          "minimum": 0
+        },
+        "states": {
+          "type": "array",
+          "description": "Состояния устройства по порядку: ID и название.",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityDeviceState"
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "description": "Переходы устройства по порядку.",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.agent.v1.DeviceTransitionSummary"
+          }
+        },
+        "bindings": {
+          "type": "array",
+          "description": "Узлы меню, которые ссылаются на устройство: действия команд и правила отображения.",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.agent.v1.FacilityBinding"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.DeviceTransitionSummary": {
+      "type": "object",
+      "description": "Переход устройства без условий и эффектов.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID перехода; уникален в пределах устройства."
+        },
+        "name": {
+          "type": "string",
+          "description": "Название перехода."
+        },
+        "sourceStateId": {
+          "type": "string",
+          "description": "ID состояния, из которого ведёт переход."
+        },
+        "destinationStateId": {
+          "type": "string",
+          "description": "ID состояния, в которое ведёт переход."
+        },
+        "recovery": {
+          "type": "boolean",
+          "description": "true у перехода восстановления: только на него может ссылаться путь восстановления неисправности."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.FacilityBinding": {
+      "type": "object",
+      "description": "Привязка узла меню к объекту: действие команды или правило отображения.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/fallout.terminal.private.v1.FacilityDependencyKind",
+          "description": "Вид привязки, как его называет inspect_dependencies: FACILITY_DEPENDENCY_KIND_COMMAND_ACTION — действие команды, …_NAME_VARIANT — название по состоянию, …_ENTRY_CONTENT_VARIANT — текст блока записи по состоянию, …_VISIBILITY — видимость узла, …_AVAILABILITY — доступность команды."
+        },
+        "terminalId": {
+          "type": "string",
+          "description": "ID терминала узла."
+        },
+        "nodeId": {
+          "type": "string",
+          "description": "ID узла меню, у которого задана привязка; меняется через putNode этого узла."
+        },
+        "blockId": {
+          "type": "string",
+          "description": "ID блока записи у варианта текста; иначе пусто."
+        },
+        "stateId": {
+          "type": "string",
+          "description": "ID состояния устройства, при котором действует правило отображения; пусто у действия команды."
+        },
+        "transitionId": {
+          "type": "string",
+          "description": "ID перехода устройства, который запускает команда; пусто у правил отображения и у команды с программой."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.MenuNodeKind": {
+      "type": "string",
+      "description": "Вид узла меню.\n\nMENU_NODE_KIND_FOLDER — Папка (folder): содержит другие узлы.\nMENU_NODE_KIND_ENTRY — Запись (entry): текст для чтения.\nMENU_NODE_KIND_COMMAND — Команда (command): запрос игроков, который решает ведущий.",
+      "enum": [
+        "MENU_NODE_KIND_FOLDER",
+        "MENU_NODE_KIND_ENTRY",
+        "MENU_NODE_KIND_COMMAND"
+      ]
+    },
+    "fallout.terminal.agent.v1.MenuNodeSummary": {
+      "type": "object",
+      "description": "Узел меню терминала без текстов: только ID, вид и название.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID узла."
+        },
+        "parentId": {
+          "type": "string",
+          "description": "ID папки, в которой лежит узел; пусто у корневой папки."
+        },
+        "kind": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.MenuNodeKind",
+          "description": "Вид узла."
+        },
+        "name": {
+          "type": "string",
+          "description": "Название узла, как его задал автор."
+        },
+        "commandMode": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.CommandMode",
+          "description": "Режим команды; у папок и записей не задан."
+        },
+        "targetTerminalId": {
+          "type": "string",
+          "description": "ID терминала, на который переводит команда в режиме terminalTransition; иначе пусто."
+        },
+        "blockIds": {
+          "type": "array",
+          "description": "ID блоков записи по порядку; пусто, если узел не запись или запись без блоков.",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.RecoveryProgramSummary": {
+      "type": "object",
+      "description": "Программа восстановления.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID программы."
+        },
+        "name": {
+          "type": "string",
+          "description": "Название программы."
+        },
+        "transitions": {
+          "type": "array",
+          "description": "Переходы программы по порядку: ID устройства и ID перехода.",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityTransitionRequest"
+          }
+        },
+        "bindings": {
+          "type": "array",
+          "description": "Команды, которые запускают программу.",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.agent.v1.FacilityBinding"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.Revisions": {
+      "type": "object",
+      "description": "Ревизии состояния, которое отражает результат. 64-битные числа передаются строками JSON.",
+      "properties": {
+        "sessionRevision": {
+          "type": "string",
+          "description": "Ревизия канонической сессии.",
+          "pattern": "^[0-9]+$"
+        },
+        "authoringRevision": {
+          "type": "string",
+          "description": "Ревизия авторского содержимого; передавайте её в based_on_authoring_revision.",
+          "pattern": "^[0-9]+$"
+        },
+        "facilityRevision": {
+          "type": "string",
+          "description": "Ревизия состояния объекта (устройств и неисправностей); передавайте её в based_on_facility_revision.",
+          "pattern": "^[0-9]+$"
+        },
+        "coordinationRevision": {
+          "type": "string",
+          "description": "Ревизия координации игроков и трансляции.",
+          "pattern": "^[0-9]+$"
+        },
+        "broadcastId": {
+          "type": "string",
+          "description": "ID текущей трансляции; пусто, если трансляция не идёт."
+        },
+        "rosterDigest": {
+          "type": "string",
+          "description": "SHA-256 канонического состава персонажей; передавайте его в based_on_roster_digest."
+        },
+        "document": {
+          "type": "string",
+          "description": "Открытый документ: меняется при каждом открытии сессии, даже того же файла или её копии, и никогда — при правке, сохранении или игре; 0, если сессия не открыта. Передавайте его в based_on_document.",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.TerminalSummary": {
+      "type": "object",
+      "description": "Краткие сведения о терминале.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID терминала."
+        },
+        "name": {
+          "type": "string",
+          "description": "Название терминала."
+        },
+        "groupId": {
+          "type": "string",
+          "description": "ID группы терминала; пусто, если терминал вне групп."
+        },
+        "hackLevel": {
+          "type": "integer",
+          "description": "Уровень сложности взлома."
+        },
+        "folderCount": {
+          "type": "integer",
+          "description": "Число папок.",
+          "minimum": 0
+        },
+        "entryCount": {
+          "type": "integer",
+          "description": "Число записей.",
+          "minimum": 0
+        },
+        "commandCount": {
+          "type": "integer",
+          "description": "Число команд.",
+          "minimum": 0
+        },
+        "executedCommandCount": {
+          "type": "integer",
+          "description": "Число уже выполненных команд.",
+          "minimum": 0
+        },
+        "nodes": {
+          "type": "array",
+          "description": "Дерево меню списком: родитель раньше детей, соседи по порядку, первой идёт корневая папка.",
+          "items": {
+            "$ref": "#/$defs/fallout.terminal.agent.v1.MenuNodeSummary"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.ValidationIssue": {
+      "type": "object",
+      "description": "Замечание проверки Смотрителя, с той же формулировкой и целью, что в его интерфейсе.",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Стабильный машинный код правила проверки."
+        },
+        "message": {
+          "type": "string",
+          "description": "Сообщение по-русски, как его показывает Смотритель."
+        },
+        "terminalId": {
+          "type": "string",
+          "description": "ID терминала, к которому относится замечание; пусто, если не относится."
+        },
+        "nodeId": {
+          "type": "string",
+          "description": "ID узла меню терминала; пусто, если не относится."
+        },
+        "entityKind": {
+          "type": "string",
+          "description": "Вид объекта замечания (например, device, condition); пусто, если не относится."
+        },
+        "entityId": {
+          "type": "string",
+          "description": "ID объекта замечания; пусто, если не относится."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.DiagnosticRecoveryReference": {
+      "type": "object",
+      "description": "Ровно одно из: transition, recoveryProgramId, privateOverseerAction.",
+      "properties": {
+        "transition": {
+          "$ref": "#/$defs/fallout.terminal.persistence.v1.FacilityTransitionRequest"
+        },
+        "recoveryProgramId": {
+          "type": "string"
+        },
+        "privateOverseerAction": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityDeviceKind": {
+      "type": "string",
+      "enum": [
+        "FACILITY_DEVICE_KIND_DOOR",
+        "FACILITY_DEVICE_KIND_TURRET",
+        "FACILITY_DEVICE_KIND_POWER_GRID",
+        "FACILITY_DEVICE_KIND_REACTOR",
+        "FACILITY_DEVICE_KIND_VENTILATION",
+        "FACILITY_DEVICE_KIND_ALARM",
+        "FACILITY_DEVICE_KIND_ROBOT_POD",
+        "FACILITY_DEVICE_KIND_ELEVATOR",
+        "FACILITY_DEVICE_KIND_NETWORK_SEGMENT",
+        "FACILITY_DEVICE_KIND_CUSTOM"
+      ]
+    },
+    "fallout.terminal.persistence.v1.FacilityDeviceState": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.FacilityTransitionRequest": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "transitionId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.persistence.v1.TerminalGroup": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "terminalIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.private.v1.FacilityDependencyKind": {
+      "type": "string",
+      "enum": [
+        "FACILITY_DEPENDENCY_KIND_TRANSITION_PRECONDITION",
+        "FACILITY_DEPENDENCY_KIND_TRANSITION_CONDITION_EFFECT",
+        "FACILITY_DEPENDENCY_KIND_RECOVERY_REFERENCE",
+        "FACILITY_DEPENDENCY_KIND_RECOVERY_PROGRAM_TRANSITION",
+        "FACILITY_DEPENDENCY_KIND_COMMAND_ACTION",
+        "FACILITY_DEPENDENCY_KIND_NAME_VARIANT",
+        "FACILITY_DEPENDENCY_KIND_ENTRY_CONTENT_VARIANT",
+        "FACILITY_DEPENDENCY_KIND_VISIBILITY",
+        "FACILITY_DEPENDENCY_KIND_AVAILABILITY",
+        "FACILITY_DEPENDENCY_KIND_DIAGNOSTIC_SCOPE",
+        "FACILITY_DEPENDENCY_KIND_DIAGNOSTIC_EFFECT"
+      ]
+    }
+  }
+}

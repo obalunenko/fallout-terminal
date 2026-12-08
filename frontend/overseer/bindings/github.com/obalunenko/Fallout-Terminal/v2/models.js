@@ -14,6 +14,419 @@ import * as domain$0 from "./internal/domain/models.js";
 import * as live$0 from "./internal/live/models.js";
 
 /**
+ * AgentAccessCommandPayload is the input of EnableAgentAccess,
+ * DisableAgentAccess, and ReplaceAgentAccessKey.
+ */
+export class AgentAccessCommandPayload {
+    /**
+     * Creates a new AgentAccessCommandPayload instance.
+     * @param {Partial<AgentAccessCommandPayload>} [$$source = {}] - The source object to create the AgentAccessCommandPayload.
+     */
+    constructor($$source = {}) {
+        if (!("expectedRevision" in $$source)) {
+            /**
+             * ExpectedRevision is the snapshot revision the command is based on.
+             * @member
+             * @type {number}
+             */
+            this["expectedRevision"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AgentAccessCommandPayload instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {AgentAccessCommandPayload}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new AgentAccessCommandPayload(/** @type {Partial<AgentAccessCommandPayload>} */($$parsedSource));
+    }
+}
+
+/**
+ * AgentAccessCommandResult is the result of an agent access command.
+ */
+export class AgentAccessCommandResult {
+    /**
+     * Creates a new AgentAccessCommandResult instance.
+     * @param {Partial<AgentAccessCommandResult>} [$$source = {}] - The source object to create the AgentAccessCommandResult.
+     */
+    constructor($$source = {}) {
+        if (!("ok" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["ok"] = false;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["errorCategory"] = undefined;
+        }
+        if (!("snapshot" in $$source)) {
+            /**
+             * @member
+             * @type {AgentAccessSnapshot}
+             */
+            this["snapshot"] = (new AgentAccessSnapshot());
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * ConnectionCommand is the one-time Claude Code command: present only on
+             * first enable and after key replacement. The frontend shows it once and
+             * never stores it.
+             * @member
+             * @type {string | undefined}
+             */
+            this["connectionCommand"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AgentAccessCommandResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {AgentAccessCommandResult}
+     */
+    static createFrom($$source = {}) {
+        const $$createField2_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("snapshot" in $$parsedSource) {
+            $$parsedSource["snapshot"] = $$createField2_0($$parsedSource["snapshot"]);
+        }
+        return new AgentAccessCommandResult(/** @type {Partial<AgentAccessCommandResult>} */($$parsedSource));
+    }
+}
+
+/**
+ * AgentAccessSnapshot is the native desktop form of
+ * fallout.terminal.agentaccess.v1.AgentAccessSnapshot: the redacted,
+ * secret-free agent access status of the «ПОМОЩНИК CLAUDE» panel.
+ */
+export class AgentAccessSnapshot {
+    /**
+     * Creates a new AgentAccessSnapshot instance.
+     * @param {Partial<AgentAccessSnapshot>} [$$source = {}] - The source object to create the AgentAccessSnapshot.
+     */
+    constructor($$source = {}) {
+        if (!("state" in $$source)) {
+            /**
+             * State is "off", "waiting", "connected", or "failed".
+             * @member
+             * @type {string}
+             */
+            this["state"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * ErrorCategory says why access is off when State is "failed", for
+             * example "address_in_use" or "secret_store_locked".
+             * @member
+             * @type {string | undefined}
+             */
+            this["errorCategory"] = undefined;
+        }
+        if (!("address" in $$source)) {
+            /**
+             * Address is the endpoint URL, for example http://127.0.0.1:3691/mcp.
+             * @member
+             * @type {string}
+             */
+            this["address"] = "";
+        }
+        if (!("keyPresent" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["keyPresent"] = false;
+        }
+        if (!("openConnections" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["openConnections"] = 0;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | null | undefined}
+             */
+            this["lastRequestUnixMs"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * LastClient is the self-reported client of the last request, for
+             * display only.
+             * @member
+             * @type {string | undefined}
+             */
+            this["lastClient"] = undefined;
+        }
+        if (!("revision" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["revision"] = 0;
+        }
+        if (!("waitingConfirmations" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["waitingConfirmations"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AgentAccessSnapshot instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {AgentAccessSnapshot}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new AgentAccessSnapshot(/** @type {Partial<AgentAccessSnapshot>} */($$parsedSource));
+    }
+}
+
+/**
+ * AgentConfirmationCard is one waiting Overseer-card confirmation.
+ */
+export class AgentConfirmationCard {
+    /**
+     * Creates a new AgentConfirmationCard instance.
+     * @param {Partial<AgentConfirmationCard>} [$$source = {}] - The source object to create the AgentConfirmationCard.
+     */
+    constructor($$source = {}) {
+        if (!("confirmationId" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["confirmationId"] = "";
+        }
+        if (!("description" in $$source)) {
+            /**
+             * @member
+             * @type {AgentConfirmationDescription}
+             */
+            this["description"] = (new AgentConfirmationDescription());
+        }
+        if (!("createdUnixMs" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["createdUnixMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AgentConfirmationCard instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {AgentConfirmationCard}
+     */
+    static createFrom($$source = {}) {
+        const $$createField1_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("description" in $$parsedSource) {
+            $$parsedSource["description"] = $$createField1_0($$parsedSource["description"]);
+        }
+        return new AgentConfirmationCard(/** @type {Partial<AgentConfirmationCard>} */($$parsedSource));
+    }
+}
+
+/**
+ * AgentConfirmationDecisionPayload is the GM's answer on a card.
+ */
+export class AgentConfirmationDecisionPayload {
+    /**
+     * Creates a new AgentConfirmationDecisionPayload instance.
+     * @param {Partial<AgentConfirmationDecisionPayload>} [$$source = {}] - The source object to create the AgentConfirmationDecisionPayload.
+     */
+    constructor($$source = {}) {
+        if (!("confirmationId" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["confirmationId"] = "";
+        }
+        if (!("decision" in $$source)) {
+            /**
+             * Decision is "confirm" for «Подтвердить» or "decline" for «Отклонить».
+             * @member
+             * @type {string}
+             */
+            this["decision"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AgentConfirmationDecisionPayload instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {AgentConfirmationDecisionPayload}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new AgentConfirmationDecisionPayload(/** @type {Partial<AgentConfirmationDecisionPayload>} */($$parsedSource));
+    }
+}
+
+/**
+ * AgentConfirmationDecisionResult reports whether the answer decided the
+ * card. OK is false for an unknown or already ended confirmation, whose
+ * stored Outcome is then reported when there is one.
+ */
+export class AgentConfirmationDecisionResult {
+    /**
+     * Creates a new AgentConfirmationDecisionResult instance.
+     * @param {Partial<AgentConfirmationDecisionResult>} [$$source = {}] - The source object to create the AgentConfirmationDecisionResult.
+     */
+    constructor($$source = {}) {
+        if (!("ok" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["ok"] = false;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Outcome is "confirmed", "stale", "declined", "expired", "withdrawn",
+             * or empty.
+             * @member
+             * @type {string | undefined}
+             */
+            this["outcome"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AgentConfirmationDecisionResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {AgentConfirmationDecisionResult}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new AgentConfirmationDecisionResult(/** @type {Partial<AgentConfirmationDecisionResult>} */($$parsedSource));
+    }
+}
+
+/**
+ * AgentConfirmationDescription is the native form of
+ * fallout.terminal.agent.v1.ConfirmationDescription: the title, the headline
+ * followed by one line per effect, and the expiry in RFC 3339 UTC.
+ */
+export class AgentConfirmationDescription {
+    /**
+     * Creates a new AgentConfirmationDescription instance.
+     * @param {Partial<AgentConfirmationDescription>} [$$source = {}] - The source object to create the AgentConfirmationDescription.
+     */
+    constructor($$source = {}) {
+        if (!("title" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["title"] = "";
+        }
+        if (!("effects" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["effects"] = [];
+        }
+        if (!("expiresAt" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["expiresAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AgentConfirmationDescription instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {AgentConfirmationDescription}
+     */
+    static createFrom($$source = {}) {
+        const $$createField1_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("effects" in $$parsedSource) {
+            $$parsedSource["effects"] = $$createField1_0($$parsedSource["effects"]);
+        }
+        return new AgentConfirmationDescription(/** @type {Partial<AgentConfirmationDescription>} */($$parsedSource));
+    }
+}
+
+/**
+ * AgentConfirmationsEvent is the native desktop form of
+ * fallout.terminal.agentaccess.v1.AgentConfirmationsEvent: the «Claude просит
+ * подтвердить» cards waiting for the GM, oldest first. A newer Revision
+ * replaces every older event.
+ */
+export class AgentConfirmationsEvent {
+    /**
+     * Creates a new AgentConfirmationsEvent instance.
+     * @param {Partial<AgentConfirmationsEvent>} [$$source = {}] - The source object to create the AgentConfirmationsEvent.
+     */
+    constructor($$source = {}) {
+        if (!("cards" in $$source)) {
+            /**
+             * @member
+             * @type {AgentConfirmationCard[]}
+             */
+            this["cards"] = [];
+        }
+        if (!("revision" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["revision"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AgentConfirmationsEvent instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {AgentConfirmationsEvent}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("cards" in $$parsedSource) {
+            $$parsedSource["cards"] = $$createField0_0($$parsedSource["cards"]);
+        }
+        return new AgentConfirmationsEvent(/** @type {Partial<AgentConfirmationsEvent>} */($$parsedSource));
+    }
+}
+
+/**
  * ApplicationUpdateCommandResult includes the authoritative snapshot for
  * both accepted and rejected decisions.
  */
@@ -54,7 +467,7 @@ export class ApplicationUpdateCommandResult {
      * @returns {ApplicationUpdateCommandResult}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType0;
+        const $$createField2_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("snapshot" in $$parsedSource) {
             $$parsedSource["snapshot"] = $$createField2_0($$parsedSource["snapshot"]);
@@ -272,6 +685,59 @@ export class AssignmentPayload {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new AssignmentPayload(/** @type {Partial<AssignmentPayload>} */($$parsedSource));
+    }
+}
+
+/**
+ * AuthoringChangeAttribution names who made an authoring save and the step
+ * label the Overseer's undo history shows as «CLAUDE: <label>».
+ */
+export class AuthoringChangeAttribution {
+    /**
+     * Creates a new AuthoringChangeAttribution instance.
+     * @param {Partial<AuthoringChangeAttribution>} [$$source = {}] - The source object to create the AuthoringChangeAttribution.
+     */
+    constructor($$source = {}) {
+        if (!("actor" in $$source)) {
+            /**
+             * @member
+             * @type {domain$0.FacilityChangeActor}
+             */
+            this["actor"] = domain$0.FacilityChangeActor.$zero;
+        }
+        if (!("label" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["label"] = "";
+        }
+        if (!("previousAuthoringRevision" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["previousAuthoringRevision"] = 0;
+        }
+        if (!("authoringRevision" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["authoringRevision"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AuthoringChangeAttribution instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {AuthoringChangeAttribution}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new AuthoringChangeAttribution(/** @type {Partial<AuthoringChangeAttribution>} */($$parsedSource));
     }
 }
 
@@ -592,7 +1058,7 @@ export class CoordinationCommandResult {
      * @returns {CoordinationCommandResult}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType2;
+        const $$createField2_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("state" in $$parsedSource) {
             $$parsedSource["state"] = $$createField2_0($$parsedSource["state"]);
@@ -694,7 +1160,7 @@ export class FacilityDependencyInspectionPayload {
      * @returns {FacilityDependencyInspectionPayload}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType4;
+        const $$createField0_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("target" in $$parsedSource) {
             $$parsedSource["target"] = $$createField0_0($$parsedSource["target"]);
@@ -765,8 +1231,8 @@ export class FacilityDependencyInspectionResult {
      * @returns {FacilityDependencyInspectionResult}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType6;
-        const $$createField5_0 = $$createType8;
+        const $$createField2_0 = $$createType11;
+        const $$createField5_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("issues" in $$parsedSource) {
             $$parsedSource["issues"] = $$createField2_0($$parsedSource["issues"]);
@@ -985,8 +1451,8 @@ export class FacilityPreviewPayload {
      * @returns {FacilityPreviewPayload}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType10;
-        const $$createField4_0 = $$createType12;
+        const $$createField3_0 = $$createType15;
+        const $$createField4_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("deviceState" in $$parsedSource) {
             $$parsedSource["deviceState"] = $$createField3_0($$parsedSource["deviceState"]);
@@ -1067,10 +1533,10 @@ export class FacilityPreviewResult {
      * @returns {FacilityPreviewResult}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType6;
-        const $$createField4_0 = $$createType14;
-        const $$createField5_0 = $$createType14;
-        const $$createField6_0 = $$createType16;
+        const $$createField2_0 = $$createType11;
+        const $$createField4_0 = $$createType19;
+        const $$createField5_0 = $$createType19;
+        const $$createField6_0 = $$createType21;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("issues" in $$parsedSource) {
             $$parsedSource["issues"] = $$createField2_0($$parsedSource["issues"]);
@@ -1399,8 +1865,8 @@ export class PlayerConfigCommandResult {
      * @returns {PlayerConfigCommandResult}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType18;
-        const $$createField5_0 = $$createType2;
+        const $$createField3_0 = $$createType23;
+        const $$createField5_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("playerConfig" in $$parsedSource) {
             $$parsedSource["playerConfig"] = $$createField3_0($$parsedSource["playerConfig"]);
@@ -1506,7 +1972,7 @@ export class PresentationResult {
      * @returns {PresentationResult}
      */
     static createFrom($$source = {}) {
-        const $$createField5_0 = $$createType20;
+        const $$createField5_0 = $$createType25;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("terminals" in $$parsedSource) {
             $$parsedSource["terminals"] = $$createField5_0($$parsedSource["terminals"]);
@@ -1580,7 +2046,7 @@ export class PublicAccessCommandResult {
      * @returns {PublicAccessCommandResult}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType21;
+        const $$createField2_0 = $$createType26;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("snapshot" in $$parsedSource) {
             $$parsedSource["snapshot"] = $$createField2_0($$parsedSource["snapshot"]);
@@ -1706,8 +2172,8 @@ export class PublicAccessSnapshot {
      * @returns {PublicAccessSnapshot}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType22;
-        const $$createField3_0 = $$createType23;
+        const $$createField0_0 = $$createType27;
+        const $$createField3_0 = $$createType28;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("preferences" in $$parsedSource) {
             $$parsedSource["preferences"] = $$createField0_0($$parsedSource["preferences"]);
@@ -1869,8 +2335,8 @@ export class ResolveCommandExecutionResult {
      * @returns {ResolveCommandExecutionResult}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType2;
-        const $$createField3_0 = $$createType25;
+        const $$createField2_0 = $$createType7;
+        const $$createField3_0 = $$createType30;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("state" in $$parsedSource) {
             $$parsedSource["state"] = $$createField2_0($$parsedSource["state"]);
@@ -1923,7 +2389,7 @@ export class ResolveTerminalNavigationResult {
      * @returns {ResolveTerminalNavigationResult}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType2;
+        const $$createField2_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("state" in $$parsedSource) {
             $$parsedSource["state"] = $$createField2_0($$parsedSource["state"]);
@@ -2008,9 +2474,9 @@ export class RuntimeStatus {
      * @returns {RuntimeStatus}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType27;
-        const $$createField2_0 = $$createType29;
-        const $$createField7_0 = $$createType2;
+        const $$createField0_0 = $$createType32;
+        const $$createField2_0 = $$createType34;
+        const $$createField7_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("serverInfo" in $$parsedSource) {
             $$parsedSource["serverInfo"] = $$createField0_0($$parsedSource["serverInfo"]);
@@ -2154,6 +2620,130 @@ export class SceneResetPayload {
 }
 
 /**
+ * SessionCheckResult is the native desktop form of
+ * fallout.terminal.agentaccess.v1.RunSessionCheckResult, the report
+ * «ПРОВЕРИТЬ СЕССИЮ» shows: the agent's check_session report of the same
+ * check, with problems and notes in report order. OK is false when no
+ * session is open, and the other fields are then empty.
+ */
+export class SessionCheckResult {
+    /**
+     * Creates a new SessionCheckResult instance.
+     * @param {Partial<SessionCheckResult>} [$$source = {}] - The source object to create the SessionCheckResult.
+     */
+    constructor($$source = {}) {
+        if (!("ok" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["ok"] = false;
+        }
+        if (!("sessionRevision" in $$source)) {
+            /**
+             * SessionRevision and AuthoringRevision identify the checked session.
+             * @member
+             * @type {number}
+             */
+            this["sessionRevision"] = 0;
+        }
+        if (!("authoringRevision" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["authoringRevision"] = 0;
+        }
+        if (!("problems" in $$source)) {
+            /**
+             * @member
+             * @type {domain$0.SessionFinding[]}
+             */
+            this["problems"] = [];
+        }
+        if (!("notes" in $$source)) {
+            /**
+             * @member
+             * @type {domain$0.SessionFinding[]}
+             */
+            this["notes"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SessionCheckResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SessionCheckResult}
+     */
+    static createFrom($$source = {}) {
+        const $$createField3_0 = $$createType36;
+        const $$createField4_0 = $$createType36;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("problems" in $$parsedSource) {
+            $$parsedSource["problems"] = $$createField3_0($$parsedSource["problems"]);
+        }
+        if ("notes" in $$parsedSource) {
+            $$parsedSource["notes"] = $$createField4_0($$parsedSource["notes"]);
+        }
+        return new SessionCheckResult(/** @type {Partial<SessionCheckResult>} */($$parsedSource));
+    }
+}
+
+/**
+ * SessionDocumentChange marks a session-state event that carries a session
+ * or player configuration Claude opened, created, or linked. The Overseer
+ * installs the event's session as the result of its own session or
+ * player-configuration command, which no Overseer dialog waited for.
+ */
+export class SessionDocumentChange {
+    /**
+     * Creates a new SessionDocumentChange instance.
+     * @param {Partial<SessionDocumentChange>} [$$source = {}] - The source object to create the SessionDocumentChange.
+     */
+    constructor($$source = {}) {
+        if (!("opened" in $$source)) {
+            /**
+             * Opened is true when the session replaced the open one; FilePath is
+             * then its file.
+             * @member
+             * @type {boolean}
+             */
+            this["opened"] = false;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["filePath"] = undefined;
+        }
+        if (!("authoringRevision" in $$source)) {
+            /**
+             * AuthoringRevision is the session's authoring revision after the
+             * change.
+             * @member
+             * @type {number}
+             */
+            this["authoringRevision"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SessionDocumentChange instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SessionDocumentChange}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SessionDocumentChange(/** @type {Partial<SessionDocumentChange>} */($$parsedSource));
+    }
+}
+
+/**
  * SessionStateEvent is emitted only after a command-state mutation reaches
  * durability. It intentionally excludes the user-selected file path.
  */
@@ -2177,6 +2767,25 @@ export class SessionStateEvent {
              */
             this["session"] = null;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * AuthoringChange attributes an agent authoring save, so the Overseer can
+             * record it as one undo step. It is nil for Overseer saves and live
+             * changes.
+             * @member
+             * @type {AuthoringChangeAttribution | null | undefined}
+             */
+            this["authoringChange"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * DocumentChange announces a session or player configuration that
+             * Claude opened or created. It is nil for saves and live changes.
+             * @member
+             * @type {SessionDocumentChange | null | undefined}
+             */
+            this["documentChange"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }
@@ -2187,7 +2796,15 @@ export class SessionStateEvent {
      * @returns {SessionStateEvent}
      */
     static createFrom($$source = {}) {
+        const $$createField2_0 = $$createType38;
+        const $$createField3_0 = $$createType40;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("authoringChange" in $$parsedSource) {
+            $$parsedSource["authoringChange"] = $$createField2_0($$parsedSource["authoringChange"]);
+        }
+        if ("documentChange" in $$parsedSource) {
+            $$parsedSource["documentChange"] = $$createField3_0($$parsedSource["documentChange"]);
+        }
         return new SessionStateEvent(/** @type {Partial<SessionStateEvent>} */($$parsedSource));
     }
 }
@@ -2287,7 +2904,7 @@ export class TerminalGroupReplacementPayload {
      * @returns {TerminalGroupReplacementPayload}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType31;
+        const $$createField0_0 = $$createType42;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("terminalGroups" in $$parsedSource) {
             $$parsedSource["terminalGroups"] = $$createField0_0($$parsedSource["terminalGroups"]);
@@ -2358,7 +2975,7 @@ export class TerminalGroupReplacementResult {
      * @returns {TerminalGroupReplacementResult}
      */
     static createFrom($$source = {}) {
-        const $$createField4_0 = $$createType2;
+        const $$createField4_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("coordinationState" in $$parsedSource) {
             $$parsedSource["coordinationState"] = $$createField4_0($$parsedSource["coordinationState"]);
@@ -2458,7 +3075,7 @@ export class TerminalSwitchCommandResult {
      * @returns {TerminalSwitchCommandResult}
      */
     static createFrom($$source = {}) {
-        const $$createField4_0 = $$createType2;
+        const $$createField4_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("state" in $$parsedSource) {
             $$parsedSource["state"] = $$createField4_0($$parsedSource["state"]);
@@ -2507,35 +3124,46 @@ export class TerminalSwitchDecisionPayload {
 }
 
 // Private type creation functions
-const $$createType0 = ApplicationUpdateSnapshot.createFrom;
-const $$createType1 = domain$0.MasterCoordinationState.createFrom;
-const $$createType2 = $Create.Nullable($$createType1);
-const $$createType3 = domain$0.FacilityEntityReference.createFrom;
-const $$createType4 = $Create.Nullable($$createType3);
-const $$createType5 = domain$0.FacilityIssue.createFrom;
-const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = domain$0.FacilityDependencyReport.createFrom;
-const $$createType8 = $Create.Nullable($$createType7);
-const $$createType9 = domain$0.FacilityDeviceStatePreview.createFrom;
-const $$createType10 = $Create.Nullable($$createType9);
-const $$createType11 = domain$0.FacilityConditionPreview.createFrom;
-const $$createType12 = $Create.Nullable($$createType11);
-const $$createType13 = domain$0.PublicLiveState.createFrom;
-const $$createType14 = $Create.Nullable($$createType13);
-const $$createType15 = live$0.PreviewDifference.createFrom;
-const $$createType16 = $Create.Array($$createType15);
-const $$createType17 = domain$0.PlayerConfigMetadata.createFrom;
-const $$createType18 = $Create.Nullable($$createType17);
-const $$createType19 = live$0.TerminalExplanation.createFrom;
-const $$createType20 = $Create.Array($$createType19);
-const $$createType21 = PublicAccessSnapshot.createFrom;
-const $$createType22 = PublicAccessPreferences.createFrom;
-const $$createType23 = PublicAccessStatus.createFrom;
-const $$createType24 = domain$0.FacilityOperationResult.createFrom;
-const $$createType25 = $Create.Nullable($$createType24);
-const $$createType26 = domain$0.ServerInfo.createFrom;
-const $$createType27 = $Create.Nullable($$createType26);
-const $$createType28 = domain$0.PublicHackState.createFrom;
-const $$createType29 = $Create.Nullable($$createType28);
-const $$createType30 = domain$0.TerminalGroup.createFrom;
-const $$createType31 = $Create.Array($$createType30);
+const $$createType0 = AgentAccessSnapshot.createFrom;
+const $$createType1 = AgentConfirmationDescription.createFrom;
+const $$createType2 = $Create.Array($Create.Any);
+const $$createType3 = AgentConfirmationCard.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = ApplicationUpdateSnapshot.createFrom;
+const $$createType6 = domain$0.MasterCoordinationState.createFrom;
+const $$createType7 = $Create.Nullable($$createType6);
+const $$createType8 = domain$0.FacilityEntityReference.createFrom;
+const $$createType9 = $Create.Nullable($$createType8);
+const $$createType10 = domain$0.FacilityIssue.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = domain$0.FacilityDependencyReport.createFrom;
+const $$createType13 = $Create.Nullable($$createType12);
+const $$createType14 = domain$0.FacilityDeviceStatePreview.createFrom;
+const $$createType15 = $Create.Nullable($$createType14);
+const $$createType16 = domain$0.FacilityConditionPreview.createFrom;
+const $$createType17 = $Create.Nullable($$createType16);
+const $$createType18 = domain$0.PublicLiveState.createFrom;
+const $$createType19 = $Create.Nullable($$createType18);
+const $$createType20 = live$0.PreviewDifference.createFrom;
+const $$createType21 = $Create.Array($$createType20);
+const $$createType22 = domain$0.PlayerConfigMetadata.createFrom;
+const $$createType23 = $Create.Nullable($$createType22);
+const $$createType24 = live$0.TerminalExplanation.createFrom;
+const $$createType25 = $Create.Array($$createType24);
+const $$createType26 = PublicAccessSnapshot.createFrom;
+const $$createType27 = PublicAccessPreferences.createFrom;
+const $$createType28 = PublicAccessStatus.createFrom;
+const $$createType29 = domain$0.FacilityOperationResult.createFrom;
+const $$createType30 = $Create.Nullable($$createType29);
+const $$createType31 = domain$0.ServerInfo.createFrom;
+const $$createType32 = $Create.Nullable($$createType31);
+const $$createType33 = domain$0.PublicHackState.createFrom;
+const $$createType34 = $Create.Nullable($$createType33);
+const $$createType35 = domain$0.SessionFinding.createFrom;
+const $$createType36 = $Create.Array($$createType35);
+const $$createType37 = AuthoringChangeAttribution.createFrom;
+const $$createType38 = $Create.Nullable($$createType37);
+const $$createType39 = SessionDocumentChange.createFrom;
+const $$createType40 = $Create.Nullable($$createType39);
+const $$createType41 = domain$0.TerminalGroup.createFrom;
+const $$createType42 = $Create.Array($$createType41);

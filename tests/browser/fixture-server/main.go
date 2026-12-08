@@ -70,6 +70,22 @@ const (
 	fixtureFacilityRecordsGroupID     = "group-facility-records"
 )
 
+const (
+	// fixtureContentTypeHeader is the Content-Type header name.
+	fixtureContentTypeHeader = "Content-Type"
+	// fixtureJSONContentType is the content type of every JSON response.
+	fixtureJSONContentType = "application/json"
+	// fixtureHTMLContentType is the content type of every served page.
+	fixtureHTMLContentType = "text/html; charset=utf-8"
+	// fixtureJavaScriptContentType is the content type of every served script.
+	fixtureJavaScriptContentType = "text/javascript; charset=utf-8"
+	// fixtureAgentSaveCorrelationID correlates every Claude authoring step.
+	fixtureAgentSaveCorrelationID = "agent-save"
+	// fixtureInvalidAgentSave refuses an agent-save request whose body is
+	// not a usable save.
+	fixtureInvalidAgentSave = "invalid agent authoring save"
+)
+
 type ids struct{ next atomic.Uint64 }
 
 type fixtureRandom struct {
@@ -273,6 +289,15 @@ type fixtureSceneResetRequest struct {
 	CorrelationID            string `json:"correlationId"`
 }
 
+// control returns the coordinator's request, made by the Overseer as the
+// desktop payload is.
+func (request fixtureSceneResetRequest) control() control.SceneResetRequest {
+	return control.SceneResetRequest{
+		ExpectedSessionRevision: request.ExpectedSessionRevision, ExpectedFacilityRevision: request.ExpectedFacilityRevision,
+		CorrelationID: request.CorrelationID,
+	}
+}
+
 // fixturePresentationRequest mirrors the App's PresentationPayload.
 type fixturePresentationRequest struct {
 	ExpectedAuthoringRevision uint64 `json:"expectedAuthoringRevision"`
@@ -312,12 +337,28 @@ type fixtureFacilityTransitionRequest struct {
 	CorrelationID            string `json:"correlationId"`
 }
 
+// control returns the coordinator's request, made by the Overseer.
+func (request fixtureFacilityTransitionRequest) control() control.FacilityDeviceTransitionRequest {
+	return control.FacilityDeviceTransitionRequest{
+		DeviceID: request.DeviceID, TransitionID: request.TransitionID,
+		ExpectedFacilityRevision: request.ExpectedFacilityRevision, CorrelationID: request.CorrelationID,
+	}
+}
+
 // fixtureFacilityForceRequest mirrors the App's FacilityDeviceForcePayload.
 type fixtureFacilityForceRequest struct {
 	DeviceID                 string `json:"deviceId"`
 	StateID                  string `json:"stateId"`
 	ExpectedFacilityRevision uint64 `json:"expectedFacilityRevision"`
 	CorrelationID            string `json:"correlationId"`
+}
+
+// control returns the coordinator's request, made by the Overseer.
+func (request fixtureFacilityForceRequest) control() control.FacilityDeviceForceRequest {
+	return control.FacilityDeviceForceRequest{
+		DeviceID: request.DeviceID, StateID: request.StateID,
+		ExpectedFacilityRevision: request.ExpectedFacilityRevision, CorrelationID: request.CorrelationID,
+	}
 }
 
 // fixtureFacilityConditionActiveRequest mirrors the App's
@@ -327,6 +368,14 @@ type fixtureFacilityConditionActiveRequest struct {
 	Active                   bool   `json:"active"`
 	ExpectedFacilityRevision uint64 `json:"expectedFacilityRevision"`
 	CorrelationID            string `json:"correlationId"`
+}
+
+// control returns the coordinator's request, made by the Overseer.
+func (request fixtureFacilityConditionActiveRequest) control() control.FacilityConditionActiveRequest {
+	return control.FacilityConditionActiveRequest{
+		ConditionID: request.ConditionID, Active: request.Active,
+		ExpectedFacilityRevision: request.ExpectedFacilityRevision, CorrelationID: request.CorrelationID,
+	}
 }
 
 // fixturePlayerCommandRequest is a player's request to run one authored
@@ -526,6 +575,196 @@ func (state *fixtureFacilityAuthoringState) saveAuthoring(
 	return result
 }
 
+// fixtureAgentSaveRequest is one Claude authoring step: the complete
+// candidate, the revision the step is based on, and its undo label.
+type fixtureAgentSaveRequest struct {
+	Session                   *domain.Session `json:"session"`
+	ExpectedAuthoringRevision uint64          `json:"expectedAuthoringRevision"`
+	Label                     string          `json:"label"`
+}
+
+// fixtureAuthoringChange mirrors the App's AuthoringChangeAttribution.
+type fixtureAuthoringChange struct {
+	Actor                     string `json:"actor"`
+	Label                     string `json:"label"`
+	PreviousAuthoringRevision uint64 `json:"previousAuthoringRevision"`
+	AuthoringRevision         uint64 `json:"authoringRevision"`
+}
+
+// fixtureAgentSessionEvent mirrors the App's session-state event of an agent
+// save.
+type fixtureAgentSessionEvent struct {
+	Revision        uint64                 `json:"revision"`
+	Session         *domain.Session        `json:"session"`
+	AuthoringChange fixtureAuthoringChange `json:"authoringChange"`
+}
+
+// fixtureAgentSaveResult is the save result and, for a changed save, the
+// session-state event the App publishes for it.
+type fixtureAgentSaveResult struct {
+	Result domain.FacilityOperationResult `json:"result"`
+	Event  *fixtureAgentSessionEvent      `json:"event,omitempty"`
+}
+
+// agentSave is the App's saveAuthoring with Claude as the actor: the same
+// save as the Overseer's, attributed in the session-state event it returns.
+// A failure set through next-operation is left for the Overseer's next save.
+func (state *fixtureFacilityAuthoringState) agentSave(request fixtureAgentSaveRequest) fixtureAgentSaveResult {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if request.Session == nil {
+		return fixtureAgentSaveResult{Result: state.rejectLocked(
+			fixtureAgentSaveCorrelationID, domain.FacilityFailureInvalidConfiguration,
+			[]domain.FacilityIssue{fixtureAuthoringIssue("session", "")},
+		)}
+	}
+	before := state.session.Facility
+	result := state.saveAuthoringLocked(*request.Session, request.ExpectedAuthoringRevision, fixtureAgentSaveCorrelationID)
+	state.countAuthoredWriteLocked(before, result)
+	if !result.Changed {
+		return fixtureAgentSaveResult{Result: result}
+	}
+	state.publishedEvents++
+	state.feed.prune(state.session.Facility)
+	session := domain.CloneSession(*result.Session)
+	return fixtureAgentSaveResult{Result: result, Event: &fixtureAgentSessionEvent{
+		Revision: result.SessionRevision, Session: &session,
+		AuthoringChange: fixtureAuthoringChange{
+			Actor: "agent", Label: request.Label,
+			PreviousAuthoringRevision: request.ExpectedAuthoringRevision, AuthoringRevision: result.AuthoringRevision,
+		},
+	}}
+}
+
+// fixtureAgentOpenRequest is a session Claude opens, and its file.
+type fixtureAgentOpenRequest struct {
+	Session  *domain.Session `json:"session"`
+	FilePath string          `json:"filePath"`
+}
+
+// fixtureSessionDocumentChange mirrors the App's SessionDocumentChange.
+type fixtureSessionDocumentChange struct {
+	Opened            bool   `json:"opened"`
+	FilePath          string `json:"filePath,omitempty"`
+	AuthoringRevision uint64 `json:"authoringRevision"`
+}
+
+// fixtureAgentOpenEvent mirrors the session-state event with which the App
+// announces a session Claude opened or a player configuration it linked.
+type fixtureAgentOpenEvent struct {
+	Revision       uint64                       `json:"revision"`
+	Session        *domain.Session              `json:"session"`
+	DocumentChange fixtureSessionDocumentChange `json:"documentChange"`
+}
+
+// agentOpen opens a session as the App's OpenSessionAt does and returns the
+// event that announces it. As in the session store, the opened session
+// starts at session revision 0 and continues the authoring revisions of the
+// one it replaces, so a save based on the replaced session is stale. An
+// opened session's feed starts empty.
+func (state *fixtureFacilityAuthoringState) agentOpen(request fixtureAgentOpenRequest) (fixtureAgentOpenEvent, error) {
+	if request.Session == nil || strings.TrimSpace(request.FilePath) == "" {
+		return fixtureAgentOpenEvent{}, errors.New("an opened session needs a session and a file")
+	}
+	session := domain.NormalizeTerminalGroups(*request.Session)
+	if err := domain.ValidateSession(session); err != nil {
+		return fixtureAgentOpenEvent{}, fmt.Errorf("invalid opened session: %w", err)
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.session = domain.CloneSession(session)
+	state.sessionRevision = 0
+	state.authoringRevision++
+	state.feed.clear()
+	return fixtureAgentOpenEvent{
+		Revision: state.sessionRevision, Session: new(domain.CloneSession(state.session)),
+		DocumentChange: fixtureSessionDocumentChange{
+			Opened: true, FilePath: request.FilePath, AuthoringRevision: state.authoringRevision,
+		},
+	}, nil
+}
+
+// fixtureAgentLinkRequest is a player configuration Claude links to the open
+// session: the session's new reference, and the authoring revision the
+// command was decided on.
+type fixtureAgentLinkRequest struct {
+	PlayerConfig              string `json:"playerConfig"`
+	ExpectedAuthoringRevision uint64 `json:"expectedAuthoringRevision"`
+}
+
+// errFixtureLinkStale refuses a link decided on an older authoring revision.
+var errFixtureLinkStale = errors.New("the session changed since the link was decided")
+
+// agentLink links a player configuration as the App's OpenPlayerConfigAt
+// does and returns the event that announces it. As in the session store's
+// AssociatePlayerConfig, the session revision steps on every link and the
+// authoring revision only when the reference changed; as in
+// runPlayerConfigPathCommand, a link decided on another authoring revision
+// is refused, and the announcement carries no file.
+func (state *fixtureFacilityAuthoringState) agentLink(request fixtureAgentLinkRequest) (fixtureAgentOpenEvent, error) {
+	reference := strings.TrimSpace(request.PlayerConfig)
+	if reference == "" {
+		return fixtureAgentOpenEvent{}, errors.New("a link needs a player configuration reference")
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if request.ExpectedAuthoringRevision != state.authoringRevision {
+		return fixtureAgentOpenEvent{}, errFixtureLinkStale
+	}
+	if state.session.PlayerConfig != reference {
+		state.session.PlayerConfig = reference
+		state.authoringRevision++
+	}
+	state.sessionRevision++
+	return fixtureAgentOpenEvent{
+		Revision: state.sessionRevision, Session: new(domain.CloneSession(state.session)),
+		DocumentChange: fixtureSessionDocumentChange{AuthoringRevision: state.authoringRevision},
+	}, nil
+}
+
+// fixtureSessionCheckResult mirrors the App's SessionCheckResult.
+type fixtureSessionCheckResult struct {
+	OK                bool                    `json:"ok"`
+	SessionRevision   uint64                  `json:"sessionRevision"`
+	AuthoringRevision uint64                  `json:"authoringRevision"`
+	Problems          []domain.SessionFinding `json:"problems"`
+	Notes             []domain.SessionFinding `json:"notes"`
+}
+
+// checkSession is the App's CheckSession on the canonical session with
+// roster as the loaded player configuration; a nil roster is one that did
+// not load.
+func (state *fixtureFacilityAuthoringState) checkSession(roster *domain.PlayerConfig) fixtureSessionCheckResult {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	result := fixtureSessionCheckResult{
+		OK: true, SessionRevision: state.sessionRevision, AuthoringRevision: state.authoringRevision,
+		Problems: []domain.SessionFinding{}, Notes: []domain.SessionFinding{},
+	}
+	for _, finding := range domain.CheckSession(state.session, roster, roster != nil) {
+		if finding.Severity == domain.FindingSeverityProblem {
+			result.Problems = append(result.Problems, finding)
+		} else {
+			result.Notes = append(result.Notes, finding)
+		}
+	}
+	return result
+}
+
+// loadFixtureDemoRoster reads the demo's player configuration, which the
+// facility-authoring fixture's check treats as loaded.
+func loadFixtureDemoRoster() (*domain.PlayerConfig, error) {
+	raw, err := os.ReadFile(filepath.Clean("../../sessions/demo-players.json"))
+	if err != nil {
+		return nil, fmt.Errorf("read the demo roster: %w", err)
+	}
+	roster, err := domain.DecodePlayerConfig(raw)
+	if err != nil {
+		return nil, fmt.Errorf("decode the demo roster: %w", err)
+	}
+	return &roster, nil
+}
+
 // countAuthoredWriteLocked counts one changed authored write, and a repair
 // write when it removed the referenced primary power grid.
 func (state *fixtureFacilityAuthoringState) countAuthoredWriteLocked(
@@ -555,7 +794,7 @@ func (state *fixtureFacilityAuthoringState) resetScene(
 		return *failed
 	}
 	previous := domain.CloneFacility(state.session.Facility)
-	result := state.resetSceneLocked(control.SceneResetRequest(request))
+	result := state.resetSceneLocked(request.control())
 	if result.Changed {
 		state.resetWrites++
 		state.publishedEvents++
@@ -742,11 +981,12 @@ func (state *fixtureFacilityAuthoringState) resetDevice(
 	)
 }
 
-// applyTransition is the Overseer's ApplyFacilityDeviceTransition: one
-// authored transition with a player command's source-state, precondition,
-// and fault-effect rules. It marks no command executed.
+// applyTransition is ApplyFacilityDeviceTransition: one authored transition
+// with a player command's source-state, precondition, and fault-effect rules,
+// made by actor, the Overseer or Claude. It marks no command executed.
 func (state *fixtureFacilityAuthoringState) applyTransition(
 	request fixtureFacilityTransitionRequest,
+	actor domain.FacilityChangeActor,
 ) domain.FacilityOperationResult {
 	return state.play(
 		nil, request.CorrelationID, request.ExpectedFacilityRevision,
@@ -756,7 +996,7 @@ func (state *fixtureFacilityAuthoringState) applyTransition(
 			if !moved {
 				return nil
 			}
-			return []domain.FacilityChange{{DeviceID: request.DeviceID, Transition: &domain.FacilityChangeTransition{
+			return []domain.FacilityChange{{DeviceID: request.DeviceID, Actor: actor, Transition: &domain.FacilityChangeTransition{
 				TransitionID: request.TransitionID, FromStateID: from, ToStateID: to,
 			}}}
 		},
@@ -3467,6 +3707,56 @@ type fixtureTerminalGroupReplacementResult struct {
 func (store *fixtureTerminalGroupingStore) replaceGroups(request fixtureTerminalGroupReplacementRequest) fixtureTerminalGroupReplacementResult {
 	store.mu.Lock()
 	defer store.mu.Unlock()
+	return store.replaceGroupsLocked(request)
+}
+
+// fixtureAgentGroupReplacementRequest is Claude's replace_terminal_groups:
+// the complete group set, the session revision it was decided on, and the
+// step label.
+type fixtureAgentGroupReplacementRequest struct {
+	TerminalGroups          []domain.TerminalGroup `json:"terminalGroups"`
+	ExpectedSessionRevision uint64                 `json:"expectedSessionRevision"`
+	Label                   string                 `json:"label"`
+}
+
+// fixtureAgentGroupReplacement is the replacement result and, for an
+// accepted replacement, the attributed session-state event the App
+// publishes before the result's coordination state.
+type fixtureAgentGroupReplacement struct {
+	Result fixtureTerminalGroupReplacementResult `json:"result"`
+	Event  *fixtureAgentSessionEvent             `json:"event,omitempty"`
+}
+
+// agentReplaceGroups replaces the groups as the agent port's
+// ReplaceTerminalGroups does: against the current coordination revision,
+// which the port takes at apply time, with Claude as the event's actor.
+func (store *fixtureTerminalGroupingStore) agentReplaceGroups(
+	request fixtureAgentGroupReplacementRequest,
+) fixtureAgentGroupReplacement {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	previousAuthoringRevision := store.authoringRevision
+	result := store.replaceGroupsLocked(fixtureTerminalGroupReplacementRequest{
+		TerminalGroups:               request.TerminalGroups,
+		ExpectedSessionRevision:      request.ExpectedSessionRevision,
+		ExpectedCoordinationRevision: store.coordinationRevision,
+	})
+	if !result.OK {
+		return fixtureAgentGroupReplacement{Result: result}
+	}
+	session := domain.CloneSession(*result.Session)
+	return fixtureAgentGroupReplacement{Result: result, Event: &fixtureAgentSessionEvent{
+		Revision: result.SessionRevision, Session: &session,
+		AuthoringChange: fixtureAuthoringChange{
+			Actor: "agent", Label: request.Label,
+			PreviousAuthoringRevision: previousAuthoringRevision, AuthoringRevision: result.AuthoringRevision,
+		},
+	}}
+}
+
+func (store *fixtureTerminalGroupingStore) replaceGroupsLocked(
+	request fixtureTerminalGroupReplacementRequest,
+) fixtureTerminalGroupReplacementResult {
 	canonical := domain.CloneSession(store.active)
 	result := fixtureTerminalGroupReplacementResult{
 		SessionRevision: store.revision,
@@ -3607,6 +3897,26 @@ func (store *fixtureTerminalGroupingStore) saveAuthoring(
 	result.ResultingFacilityRevision = fixtureSessionFacilityRevision(store.active)
 	result.Session = new(domain.CloneSession(store.active))
 	return result
+}
+
+// agentSave saves a Claude step as the agent port does: the same save as
+// the Overseer's, attributed in the session-state event it returns for the
+// journey to emit.
+func (store *fixtureTerminalGroupingStore) agentSave(request fixtureAgentSaveRequest) fixtureAgentSaveResult {
+	result := store.saveAuthoring(fixtureAuthoringSaveRequest{
+		Session: request.Session, ExpectedAuthoringRevision: request.ExpectedAuthoringRevision, CorrelationID: fixtureAgentSaveCorrelationID,
+	})
+	if !result.Changed {
+		return fixtureAgentSaveResult{Result: result}
+	}
+	session := domain.CloneSession(*result.Session)
+	return fixtureAgentSaveResult{Result: result, Event: &fixtureAgentSessionEvent{
+		Revision: result.SessionRevision, Session: &session,
+		AuthoringChange: fixtureAuthoringChange{
+			Actor: "agent", Label: request.Label,
+			PreviousAuthoringRevision: request.ExpectedAuthoringRevision, AuthoringRevision: result.AuthoringRevision,
+		},
+	}}
 }
 
 // mergedGroupsLocked keeps each canonical group's members that candidate
@@ -4245,7 +4555,7 @@ func serveFixtureJSON[T any](invalid string, answer func(context.Context, T) any
 			http.Error(response, invalid, http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(answer(request.Context(), payload))
 	}
 }
@@ -4365,6 +4675,10 @@ func run(ctx context.Context) error {
 	if err := facilityAuthoringState.reset("authored"); err != nil {
 		return fmt.Errorf("reset facility authoring fixture: %w", err)
 	}
+	demoRoster, err := loadFixtureDemoRoster()
+	if err != nil {
+		return err
+	}
 	facilityDiagnosticState := &fixtureFacilityDiagnosticState{}
 	authoringStore := &fixtureAuthoringStore{}
 	authoringStore.reset()
@@ -4456,7 +4770,7 @@ func run(ctx context.Context) error {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /__fixture/desktop-api", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = fmt.Fprint(response, `<!doctype html><meta charset="utf-8">
 <script type="importmap">{"imports":{"@wailsio/runtime":"/__fixture/desktop-bindings.js","/bindings/github.com/obalunenko/Fallout-Terminal/v2/desktopservice.js":"/__fixture/desktop-bindings.js"}}</script>
 <script type="module" src="/__fixture/desktop-api.js"></script>`)
@@ -4474,7 +4788,7 @@ func run(ctx context.Context) error {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/facility-diagnostics/overseer.js", func(response http.ResponseWriter, _ *http.Request) {
@@ -4484,7 +4798,7 @@ func run(ctx context.Context) error {
 			return
 		}
 		script := strings.Replace(string(raw), `>ОДОБРИТЬ</button>`, `>ПОДТВЕРДИТЬ</button>`, 1)
-		response.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJavaScriptContentType)
 		_, _ = response.Write([]byte(script))
 	})
 	mux.HandleFunc("POST /__fixture/player-management/reset", func(response http.ResponseWriter, _ *http.Request) {
@@ -4492,7 +4806,7 @@ func run(ctx context.Context) error {
 		response.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /__fixture/player-management/state", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(playerManagementStore.snapshot())
 	})
 	mux.HandleFunc("POST /__fixture/player-management/add", func(response http.ResponseWriter, request *http.Request) {
@@ -4503,7 +4817,7 @@ func run(ctx context.Context) error {
 			http.Error(response, "invalid player profile", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(playerManagementStore.add(payload))
 	})
 	mux.HandleFunc("POST /__fixture/player-management/update", func(response http.ResponseWriter, request *http.Request) {
@@ -4514,7 +4828,7 @@ func run(ctx context.Context) error {
 			http.Error(response, "invalid player profile", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(playerManagementStore.update(payload))
 	})
 	mux.HandleFunc("POST /__fixture/player-management/delete", func(response http.ResponseWriter, request *http.Request) {
@@ -4525,7 +4839,7 @@ func run(ctx context.Context) error {
 			http.Error(response, "invalid player deletion", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(playerManagementStore.delete(payload))
 	})
 	mux.HandleFunc("POST /__fixture/player-management/set-broadcast", func(response http.ResponseWriter, request *http.Request) {
@@ -4538,7 +4852,7 @@ func run(ctx context.Context) error {
 			http.Error(response, "invalid broadcast state", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(playerManagementStore.setBroadcast(*payload.Active))
 	})
 	mux.HandleFunc("POST /__fixture/player-management/fail-next-save", func(response http.ResponseWriter, request *http.Request) {
@@ -4550,7 +4864,7 @@ func run(ctx context.Context) error {
 		response.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /__fixture/player-management/advance-revision", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(playerManagementStore.advanceRevision())
 	})
 	mux.HandleFunc("GET /__fixture/public-access-settings", func(response http.ResponseWriter, _ *http.Request) {
@@ -4564,7 +4878,20 @@ func run(ctx context.Context) error {
 <script type="importmap">{"imports":{"@wailsio/runtime":"/__fixture/desktop-bindings.js","/bindings/github.com/obalunenko/Fallout-Terminal/v2/desktopservice.js":"/__fixture/desktop-bindings.js"}}</script>`, 1)
 		page = strings.Replace(page, `class="start-screen" id="startScreen"`, `class="start-screen" id="startScreen" style="display:none"`, 1)
 		page = strings.Replace(page, `id="mainLayout" style="display:none"`, `id="mainLayout" style="display:flex"`, 1)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
+		_, _ = response.Write([]byte(page))
+	})
+	// agent-access serves the Overseer as it launches: the start screen, with
+	// no session open, holds the «ПОМОЩНИК CLAUDE» panel (043 FR-001).
+	mux.HandleFunc("GET /__fixture/agent-access", func(response http.ResponseWriter, _ *http.Request) {
+		raw, readErr := os.ReadFile(filepath.Clean("../../frontend/overseer/src/index.html"))
+		if readErr != nil {
+			http.Error(response, "fixture overseer page is unavailable", http.StatusInternalServerError)
+			return
+		}
+		page := strings.Replace(string(raw), `<head>`, `<head>
+<script type="importmap">{"imports":{"@wailsio/runtime":"/__fixture/desktop-bindings.js","/bindings/github.com/obalunenko/Fallout-Terminal/v2/desktopservice.js":"/__fixture/desktop-bindings.js"}}</script>`, 1)
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("POST /__fixture/runtime-logs/seed", func(response http.ResponseWriter, request *http.Request) {
@@ -4605,7 +4932,7 @@ func run(ctx context.Context) error {
 			http.Error(response, "retained-log fixture is unavailable", http.StatusNotFound)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(struct {
 			Path     string `json:"path"`
 			Contents string `json:"contents"`
@@ -4622,7 +4949,7 @@ func run(ctx context.Context) error {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("POST /__fixture/state-changing-command-authoring/reset", func(response http.ResponseWriter, _ *http.Request) {
@@ -4630,7 +4957,7 @@ func run(ctx context.Context) error {
 		response.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-authoring/session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(authoringStore.snapshot())
 	})
 	mux.HandleFunc("POST /__fixture/state-changing-command-authoring/save", func(response http.ResponseWriter, request *http.Request) {
@@ -4639,7 +4966,7 @@ func run(ctx context.Context) error {
 			http.Error(response, "invalid authoring session", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(authoringStore.save(session))
 	})
 	mux.HandleFunc("POST /__fixture/state-changing-command-authoring/reset-command", func(response http.ResponseWriter, request *http.Request) {
@@ -4648,7 +4975,7 @@ func run(ctx context.Context) error {
 			http.Error(response, "invalid reset-command request", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(authoringStore.resetCommand(payload))
 	})
 	mux.HandleFunc("GET /__fixture/terminal-grouping/overseer", func(response http.ResponseWriter, _ *http.Request) {
@@ -4662,11 +4989,11 @@ func run(ctx context.Context) error {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/terminal-grouping/desktop-bindings.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJavaScriptContentType)
 		_, _ = fmt.Fprint(response, `import { authoringOperations } from "/__fixture/authoring-operations.js";
 export * from "/__fixture/desktop-bindings.js";
 
@@ -4743,11 +5070,11 @@ export async function RequestTerminalActivation(payload) {
 		response.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /__fixture/terminal-grouping/session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(terminalGroupingStore.persistedSnapshot())
 	})
 	mux.HandleFunc("GET /__fixture/terminal-grouping/open-session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(terminalGroupingStore.activeSnapshot())
 	})
 	mux.HandleFunc("POST /__fixture/terminal-grouping/save-authoring", func(response http.ResponseWriter, request *http.Request) {
@@ -4756,7 +5083,7 @@ export async function RequestTerminalActivation(payload) {
 			http.Error(response, "invalid terminal-grouping authoring save", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(terminalGroupingStore.saveAuthoring(payload))
 	})
 	mux.HandleFunc("POST /__fixture/terminal-grouping/describe", func(response http.ResponseWriter, request *http.Request) {
@@ -4765,7 +5092,7 @@ export async function RequestTerminalActivation(payload) {
 			http.Error(response, "invalid terminal-grouping presentation request", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(terminalGroupingStore.describe(payload))
 	})
 	mux.HandleFunc("GET /__fixture/terminal-grouping/status", func(response http.ResponseWriter, _ *http.Request) {
@@ -4773,11 +5100,11 @@ export async function RequestTerminalActivation(payload) {
 		if terminalGroupingStore.orderedNavigation() {
 			coordination = service.Snapshot()
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(terminalGroupingStore.runtimeStatus(coordination))
 	})
 	mux.HandleFunc("GET /__fixture/terminal-grouping/navigation-state", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(terminalGroupingStore.navigationState(service.Snapshot()))
 	})
 	mux.HandleFunc("POST /__fixture/terminal-grouping/activate-terminal", func(response http.ResponseWriter, request *http.Request) {
@@ -4802,7 +5129,7 @@ export async function RequestTerminalActivation(payload) {
 			result["status"] = "decision-required"
 			result["switchId"] = state.PendingSwitch.SwitchID
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("POST /__fixture/terminal-grouping/resolve-navigation", func(response http.ResponseWriter, request *http.Request) {
@@ -4819,7 +5146,7 @@ export async function RequestTerminalActivation(payload) {
 		if err != nil {
 			result["error"] = err.Error()
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("POST /__fixture/terminal-grouping/resolve-command", func(response http.ResponseWriter, request *http.Request) {
@@ -4836,7 +5163,7 @@ export async function RequestTerminalActivation(payload) {
 		if err != nil {
 			result["error"] = err.Error()
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("POST /__fixture/terminal-grouping/replace-groups", func(response http.ResponseWriter, request *http.Request) {
@@ -4851,8 +5178,39 @@ export async function RequestTerminalActivation(payload) {
 		if result.OK && result.Session != nil {
 			navigationCatalog.replace(*result.Session)
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
+	})
+	// agent-replace-groups replaces the groups as Claude's
+	// replace_terminal_groups does and returns the attributed session-state
+	// event for the journey to emit.
+	mux.HandleFunc("POST /__fixture/terminal-grouping/agent-replace-groups", func(response http.ResponseWriter, request *http.Request) {
+		var payload fixtureAgentGroupReplacementRequest
+		decoder := json.NewDecoder(request.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&payload); err != nil {
+			http.Error(response, "invalid agent terminal group replacement", http.StatusBadRequest)
+			return
+		}
+		replaced := terminalGroupingStore.agentReplaceGroups(payload)
+		if replaced.Result.OK && replaced.Result.Session != nil {
+			navigationCatalog.replace(*replaced.Result.Session)
+		}
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
+		_ = json.NewEncoder(response).Encode(replaced)
+	})
+	// agent-save saves a Claude step as the agent port does and returns the
+	// attributed session-state event for the journey to emit.
+	mux.HandleFunc("POST /__fixture/terminal-grouping/agent-save", func(response http.ResponseWriter, request *http.Request) {
+		var payload fixtureAgentSaveRequest
+		decoder := json.NewDecoder(request.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&payload); err != nil {
+			http.Error(response, fixtureInvalidAgentSave, http.StatusBadRequest)
+			return
+		}
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
+		_ = json.NewEncoder(response).Encode(terminalGroupingStore.agentSave(payload))
 	})
 	mux.HandleFunc("POST /__fixture/terminal-grouping/advance-revisions", func(response http.ResponseWriter, request *http.Request) {
 		var payload struct {
@@ -4877,11 +5235,11 @@ export async function RequestTerminalActivation(payload) {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/terminal-navigation/session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(navigationCatalog.snapshot())
 	})
 	mux.HandleFunc("POST /__fixture/terminal-navigation/save", func(response http.ResponseWriter, request *http.Request) {
@@ -4898,7 +5256,7 @@ export async function RequestTerminalActivation(payload) {
 		}
 		navigationCatalog.replace(candidate)
 		navigationProjectionRevision.Add(1)
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(map[string]any{"ok": true, "revision": navigationProjectionRevision.Load()})
 	})
 	mux.HandleFunc("GET /__fixture/terminal-navigation/state", func(response http.ResponseWriter, _ *http.Request) {
@@ -4913,7 +5271,7 @@ export async function RequestTerminalActivation(payload) {
 				TargetTerminalID: "security", TargetTerminalName: "Терминал охраны",
 			}
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(state)
 	})
 	mux.HandleFunc("POST /__fixture/terminal-navigation/reset", func(response http.ResponseWriter, _ *http.Request) {
@@ -4967,7 +5325,7 @@ export async function RequestTerminalActivation(payload) {
 		} else if pending := service.Snapshot().PendingCommandExecution; pending != nil && pending.RequestID == payload.RequestID {
 			resolved, _, _, resolveErr := service.ResolveCommandExecution(request.Context(), payload.RequestID, domain.CommandExecutionDecision(payload.Decision))
 			if resolveErr != nil {
-				response.Header().Set("Content-Type", "application/json")
+				response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 				_ = json.NewEncoder(response).Encode(map[string]any{"ok": false, "error": resolveErr.Error(), "state": resolved})
 				return
 			}
@@ -4979,14 +5337,14 @@ export async function RequestTerminalActivation(payload) {
 			}
 			resolved, resolveErr := service.ResolveTerminalNavigation(payload.RequestID, decision)
 			if resolveErr != nil {
-				response.Header().Set("Content-Type", "application/json")
+				response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 				_ = json.NewEncoder(response).Encode(map[string]any{"ok": false, "error": resolveErr.Error(), "state": resolved})
 				return
 			}
 			state = resolved
 		}
 		state.Revision += navigationProjectionRevision.Load()
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(map[string]any{"ok": true, "state": state})
 	})
 	mux.HandleFunc("POST /__fixture/terminal-navigation/switch-source", func(response http.ResponseWriter, _ *http.Request) {
@@ -5087,7 +5445,7 @@ export async function RequestTerminalActivation(payload) {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-approval/state", func(response http.ResponseWriter, _ *http.Request) {
@@ -5095,16 +5453,16 @@ export async function RequestTerminalActivation(payload) {
 		if state.PendingCommandExecution != nil {
 			state.PendingCommandExecution.RequestID = fixtureApprovalRequestID
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(state)
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-approval/session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(approvalStore.session())
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-approval/audit", func(response http.ResponseWriter, _ *http.Request) {
 		executeWrites, completed := approvalStore.audit()
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(map[string]any{
 			"executeWrites": executeWrites,
 			"completed":     completed,
@@ -5153,7 +5511,7 @@ export async function RequestTerminalActivation(payload) {
 		if resolveErr != nil {
 			result["error"] = resolveErr.Error()
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-sync/overseer", func(response http.ResponseWriter, _ *http.Request) {
@@ -5167,16 +5525,16 @@ export async function RequestTerminalActivation(payload) {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-sync/state", func(response http.ResponseWriter, _ *http.Request) {
 		state := service.Snapshot()
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(state)
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-sync/session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(approvalStore.syncSession())
 	})
 	mux.HandleFunc("POST /__fixture/state-changing-command-sync/reset", func(response http.ResponseWriter, _ *http.Request) {
@@ -5227,7 +5585,7 @@ export async function RequestTerminalActivation(payload) {
 		if resolveErr != nil {
 			result["error"] = resolveErr.Error()
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("POST /__fixture/state-changing-command-sync/switch-away", func(response http.ResponseWriter, _ *http.Request) {
@@ -5264,7 +5622,7 @@ export async function RequestTerminalActivation(payload) {
 		if service.Snapshot().PendingCommandExecution != nil {
 			pendingRequests = 1
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(map[string]any{
 			"executeWrites":   executeWrites,
 			"pendingRequests": pendingRequests,
@@ -5282,11 +5640,11 @@ export async function RequestTerminalActivation(payload) {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/facility-diagnostics/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/facility-diagnostics/desktop-bindings.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJavaScriptContentType)
 		_, _ = fmt.Fprint(response, `import * as base from "/__fixture/desktop-bindings.js";
 export * from "/__fixture/desktop-bindings.js";
 
@@ -5397,15 +5755,15 @@ export async function ResolveCommandExecution(payload) {
 			http.Error(response, "facility diagnostic fixture is inactive", http.StatusConflict)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(session)
 	})
 	mux.HandleFunc("GET /__fixture/facility-diagnostics/coordination", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(service.Snapshot())
 	})
 	mux.HandleFunc("GET /__fixture/facility-diagnostics/state", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityDiagnosticState.snapshot())
 	})
 	mux.HandleFunc("POST /__fixture/facility-diagnostics/replay-projection", func(response http.ResponseWriter, _ *http.Request) {
@@ -5464,7 +5822,7 @@ export async function ResolveCommandExecution(payload) {
 		if resolveErr != nil {
 			result["error"] = "facility diagnostic decision failed"
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	// set-condition-active is the Overseer's fault switch,
@@ -5498,7 +5856,7 @@ export async function ResolveCommandExecution(payload) {
 			http.Error(response, err.Error(), http.StatusConflict)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/overseer", func(response http.ResponseWriter, _ *http.Request) {
@@ -5512,11 +5870,11 @@ export async function ResolveCommandExecution(payload) {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/desktop-bindings.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJavaScriptContentType)
 		_, _ = fmt.Fprint(response, `import * as base from "/__fixture/desktop-bindings.js";
 import { authoringOperations } from "/__fixture/authoring-operations.js";
 export * from "/__fixture/desktop-bindings.js";
@@ -5604,7 +5962,16 @@ async function post(path, payload) {
 }
 
 export const { SaveAuthoring, ResetScene, DescribePresentation } = authoringOperations("/__fixture/facility-authoring");
-export const InspectFacilityDependencies = payload => post("inspect", payload);
+// CheckSession is tracked, so a journey can hold a check in flight.
+export const CheckSession = () => globalThis.__desktopFixture.track("CheckSession", [], async () => {
+  const response = await fetch("/__fixture/facility-authoring/check-session");
+  if (!response.ok) throw new Error("facility authoring check is unavailable");
+  return response.json();
+});
+// InspectFacilityDependencies is tracked, so a journey can hold a report
+// while a Claude step's event reaches the page first.
+export const InspectFacilityDependencies = payload => globalThis.__desktopFixture.track(
+  "InspectFacilityDependencies", [payload], ([retained]) => post("inspect", retained));
 export const PreviewFacility = payload => post("preview", payload);
 export const ResetFacilityDevice = payload => post("reset-device", payload);
 export const ApplyFacilityDeviceTransition = payload => post("apply-transition", payload);
@@ -5630,22 +5997,22 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/status", func(response http.ResponseWriter, _ *http.Request) {
 		opened := facilityAuthoringState.opened()
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(map[string]uint64{
 			"sessionRevision": opened.SessionRevision, "authoringRevision": opened.AuthoringRevision,
 		})
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/open-session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.opened())
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/session", func(response http.ResponseWriter, _ *http.Request) {
 		session, _ := facilityAuthoringState.sessionSnapshot()
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(session)
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/state", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.snapshot())
 	})
 	mux.HandleFunc("POST /__fixture/facility-authoring/inspect", func(response http.ResponseWriter, request *http.Request) {
@@ -5656,7 +6023,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, "invalid facility dependency inspection", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.inspect(payload))
 	})
 	// save seeds the session for a journey; the Overseer saves through
@@ -5669,7 +6036,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, "invalid facility authoring seed", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.seed(payload))
 	})
 	mux.HandleFunc("POST /__fixture/facility-authoring/save-authoring", func(response http.ResponseWriter, request *http.Request) {
@@ -5680,8 +6047,68 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, "invalid facility authoring save", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.saveAuthoring(payload))
+	})
+	// agent-save saves a Claude step as the agent port does and returns the
+	// attributed session-state event for the journey to emit.
+	mux.HandleFunc("POST /__fixture/facility-authoring/agent-save", func(response http.ResponseWriter, request *http.Request) {
+		var payload fixtureAgentSaveRequest
+		decoder := json.NewDecoder(request.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&payload); err != nil {
+			http.Error(response, fixtureInvalidAgentSave, http.StatusBadRequest)
+			return
+		}
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
+		_ = json.NewEncoder(response).Encode(facilityAuthoringState.agentSave(payload))
+	})
+	// check-session is the Overseer's CheckSession: the session check of the
+	// canonical session with the demo roster loaded.
+	mux.HandleFunc("GET /__fixture/facility-authoring/check-session", func(response http.ResponseWriter, _ *http.Request) {
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
+		_ = json.NewEncoder(response).Encode(facilityAuthoringState.checkSession(demoRoster))
+	})
+	// agent-open opens a session as Claude's open_session does and returns
+	// the session-state event that announces it, for the journey to emit.
+	mux.HandleFunc("POST /__fixture/facility-authoring/agent-open", func(response http.ResponseWriter, request *http.Request) {
+		var payload fixtureAgentOpenRequest
+		decoder := json.NewDecoder(request.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&payload); err != nil {
+			http.Error(response, "invalid agent session open", http.StatusBadRequest)
+			return
+		}
+		event, err := facilityAuthoringState.agentOpen(payload)
+		if err != nil {
+			http.Error(response, err.Error(), http.StatusBadRequest)
+			return
+		}
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
+		_ = json.NewEncoder(response).Encode(event)
+	})
+	// agent-link links a player configuration as Claude's open_player_config
+	// does and returns the session-state event that announces the link, for
+	// the journey to emit.
+	mux.HandleFunc("POST /__fixture/facility-authoring/agent-link", func(response http.ResponseWriter, request *http.Request) {
+		var payload fixtureAgentLinkRequest
+		decoder := json.NewDecoder(request.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&payload); err != nil {
+			http.Error(response, "invalid agent player config link", http.StatusBadRequest)
+			return
+		}
+		event, err := facilityAuthoringState.agentLink(payload)
+		if errors.Is(err, errFixtureLinkStale) {
+			http.Error(response, err.Error(), http.StatusConflict)
+			return
+		}
+		if err != nil {
+			http.Error(response, err.Error(), http.StatusBadRequest)
+			return
+		}
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
+		_ = json.NewEncoder(response).Encode(event)
 	})
 	mux.HandleFunc("POST /__fixture/facility-authoring/describe", func(response http.ResponseWriter, request *http.Request) {
 		var payload fixturePresentationRequest
@@ -5691,7 +6118,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, "invalid facility presentation request", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.describe(payload))
 	})
 	mux.HandleFunc("POST /__fixture/facility-authoring/next-operation", func(response http.ResponseWriter, request *http.Request) {
@@ -5715,7 +6142,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, "invalid facility preview", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.preview(liveService, payload))
 	})
 	mux.HandleFunc("POST /__fixture/facility-authoring/reset-device", func(response http.ResponseWriter, request *http.Request) {
@@ -5726,7 +6153,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, "invalid facility device reset", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.resetDevice(payload))
 	})
 	mux.HandleFunc("POST /__fixture/facility-authoring/reset-scene", func(response http.ResponseWriter, request *http.Request) {
@@ -5737,13 +6164,22 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, "invalid scene reset", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.resetScene(payload))
 	})
 	mux.HandleFunc("POST /__fixture/facility-authoring/apply-transition", serveFixtureJSON(
 		"invalid facility device transition",
 		func(_ context.Context, payload fixtureFacilityTransitionRequest) any {
-			return facilityAuthoringState.applyTransition(payload)
+			return facilityAuthoringState.applyTransition(payload, domain.FacilityChangeActorOverseer)
+		},
+	))
+	// agent-transition runs a device transition as Claude's confirmed
+	// perform_live_action does: the Overseer's play change, with its feed
+	// entry attributed to the agent.
+	mux.HandleFunc("POST /__fixture/facility-authoring/agent-transition", serveFixtureJSON(
+		"invalid agent device transition",
+		func(_ context.Context, payload fixtureFacilityTransitionRequest) any {
+			return facilityAuthoringState.applyTransition(payload, domain.FacilityChangeActorAgent)
 		},
 	))
 	mux.HandleFunc("POST /__fixture/facility-authoring/force-state", serveFixtureJSON(
@@ -5774,7 +6210,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, resolveErr.Error(), http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	// player-entry is a controller opening an entry: a fault that blocks
@@ -5795,15 +6231,15 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, readErr.Error(), http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(map[string]bool{"refused": refused})
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/player-session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.playerSession())
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/coordination", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.coordination())
 	})
 
@@ -5818,11 +6254,11 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/facility-diagnostics/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/facility-player-state/desktop-bindings.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJavaScriptContentType)
 		_, _ = fmt.Fprint(response, `import * as base from "/__fixture/desktop-bindings.js";
 import { authoringOperations } from "/__fixture/authoring-operations.js";
 export * from "/__fixture/desktop-bindings.js";
@@ -5975,11 +6411,11 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 		response.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /__fixture/facility-player-state/session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityPlayerState.opened().Session)
 	})
 	mux.HandleFunc("GET /__fixture/facility-player-state/open-session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityPlayerState.opened())
 	})
 	mux.HandleFunc("POST /__fixture/facility-player-state/save-authoring", func(response http.ResponseWriter, request *http.Request) {
@@ -6001,8 +6437,38 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 			})
 			result = *operation
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
+	})
+	// agent-save saves a Claude step as the agent port does: through the
+	// coordinator, which refreshes every broadcast terminal, so connected
+	// players see the step at once. It returns the attributed session-state
+	// event for the journey to emit to the Overseer.
+	mux.HandleFunc("POST /__fixture/facility-player-state/agent-save", func(response http.ResponseWriter, request *http.Request) {
+		var payload fixtureAgentSaveRequest
+		decoder := json.NewDecoder(request.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&payload); err != nil || payload.Session == nil {
+			http.Error(response, fixtureInvalidAgentSave, http.StatusBadRequest)
+			return
+		}
+		_, operation, _ := service.SaveAuthoring(request.Context(), control.AuthoringSaveRequest{
+			Candidate: *payload.Session, ExpectedAuthoringRevision: payload.ExpectedAuthoringRevision,
+			CorrelationID: fixtureAgentSaveCorrelationID,
+		})
+		saved := fixtureAgentSaveResult{Result: *operation}
+		if operation.OK && operation.Changed && operation.Session != nil {
+			session := domain.CloneSession(*operation.Session)
+			saved.Event = &fixtureAgentSessionEvent{
+				Revision: operation.SessionRevision, Session: &session,
+				AuthoringChange: fixtureAuthoringChange{
+					Actor: "agent", Label: payload.Label,
+					PreviousAuthoringRevision: payload.ExpectedAuthoringRevision, AuthoringRevision: operation.AuthoringRevision,
+				},
+			}
+		}
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
+		_ = json.NewEncoder(response).Encode(saved)
 	})
 	mux.HandleFunc("POST /__fixture/facility-player-state/reset-scene", func(response http.ResponseWriter, request *http.Request) {
 		var payload fixtureSceneResetRequest
@@ -6012,28 +6478,28 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 			http.Error(response, "invalid shared facility scene reset", http.StatusBadRequest)
 			return
 		}
-		_, operation, _ := service.ResetScene(request.Context(), control.SceneResetRequest(payload))
-		response.Header().Set("Content-Type", "application/json")
+		_, operation, _ := service.ResetScene(request.Context(), payload.control())
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(operation)
 	})
 	mux.HandleFunc("POST /__fixture/facility-player-state/apply-transition", serveFixtureJSON(
 		"invalid shared facility device transition",
 		func(ctx context.Context, payload fixtureFacilityTransitionRequest) any {
-			_, operation, _ := service.ApplyFacilityDeviceTransition(ctx, control.FacilityDeviceTransitionRequest(payload))
+			_, operation, _ := service.ApplyFacilityDeviceTransition(ctx, payload.control())
 			return facilityPlayerState.withStaleSession(operation)
 		},
 	))
 	mux.HandleFunc("POST /__fixture/facility-player-state/force-state", serveFixtureJSON(
 		"invalid shared facility device force",
 		func(ctx context.Context, payload fixtureFacilityForceRequest) any {
-			_, operation, _ := service.ForceFacilityDeviceState(ctx, control.FacilityDeviceForceRequest(payload))
+			_, operation, _ := service.ForceFacilityDeviceState(ctx, payload.control())
 			return facilityPlayerState.withStaleSession(operation)
 		},
 	))
 	mux.HandleFunc("POST /__fixture/facility-player-state/set-condition-active", serveFixtureJSON(
 		"invalid shared facility condition switch",
 		func(ctx context.Context, payload fixtureFacilityConditionActiveRequest) any {
-			_, operation, _ := service.SetFacilityConditionActive(ctx, control.FacilityConditionActiveRequest(payload))
+			_, operation, _ := service.SetFacilityConditionActive(ctx, payload.control())
 			return facilityPlayerState.withStaleSession(operation)
 		},
 	))
@@ -6045,7 +6511,7 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 			http.Error(response, "invalid shared facility presentation request", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityPlayerState.describe(payload))
 	})
 	mux.HandleFunc("GET /__fixture/facility-player-state/coordination", func(response http.ResponseWriter, _ *http.Request) {
@@ -6054,11 +6520,11 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 			http.Error(response, stateErr.Error(), http.StatusInternalServerError)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(state)
 	})
 	mux.HandleFunc("GET /__fixture/facility-player-state/state", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityPlayerState.snapshot())
 	})
 	mux.HandleFunc("POST /__fixture/facility-player-state/resolve", func(response http.ResponseWriter, request *http.Request) {
@@ -6084,7 +6550,7 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 		} else if !ok {
 			result["error"] = "facility command could not change shared state"
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("POST /__fixture/facility-player-state/repeat-current-decision", func(response http.ResponseWriter, request *http.Request) {
@@ -6095,7 +6561,7 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 				"facilityResult": facilityPlayerState.recordDuplicate(pending.RequestID),
 				"error":          "facility command decision failed",
 			}
-			response.Header().Set("Content-Type", "application/json")
+			response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 			_ = json.NewEncoder(response).Encode(result)
 			return
 		}
@@ -6108,7 +6574,7 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 		if resolveErr != nil {
 			result["error"] = "facility command decision failed"
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("POST /__fixture/facility-player-state/activate-terminal", func(response http.ResponseWriter, request *http.Request) {
@@ -6216,11 +6682,11 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/facility-lifecycle/desktop-bindings.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJavaScriptContentType)
 		_, _ = fmt.Fprint(response, `import * as base from "/__fixture/desktop-bindings.js";
 export * from "/__fixture/desktop-bindings.js";
 
@@ -6307,15 +6773,15 @@ export async function OpenSession() {
 		response.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /__fixture/facility-lifecycle/session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityLifecycleState.loadedSession())
 	})
 	mux.HandleFunc("GET /__fixture/facility-lifecycle/coordination", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(service.Snapshot())
 	})
 	mux.HandleFunc("GET /__fixture/facility-lifecycle/state", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityLifecycleState.snapshot(service))
 	})
 	mux.HandleFunc("POST /__fixture/facility-lifecycle/stop-start-broadcast", func(response http.ResponseWriter, _ *http.Request) {
@@ -6354,7 +6820,7 @@ export async function OpenSession() {
 		http.ServeFile(response, request, "fixtures/desktop-bindings.js")
 	})
 	mux.HandleFunc("GET /__fixture/authoring-operations.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJavaScriptContentType)
 		_, _ = fmt.Fprint(response, fixtureAuthoringOperationsScript)
 	})
 	mux.HandleFunc("POST /__fixture/reset", func(response http.ResponseWriter, _ *http.Request) {
@@ -6400,7 +6866,7 @@ export async function OpenSession() {
 			http.Error(response, err.Error(), http.StatusConflict)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(map[string]any{
 			"controllerSessionId": target,
 			"revision":            updated.Revision,
@@ -6519,15 +6985,15 @@ export async function OpenSession() {
 			http.NotFound(response, request)
 			return
 		}
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(snapshot)
 	})
 	mux.HandleFunc("POST /__fixture/public-access/recover", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(edge.publicRecovery())
 	})
 	mux.HandleFunc("GET /__fixture/edge/status", func(response http.ResponseWriter, request *http.Request) {
-		response.Header().Set("Content-Type", "application/json")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(fixtureEdgeStatus{
 			AuthBoundary: "application-ingress", Upstream: "http://" + fixtureAddress,
 			Active: edge.active.Load(), AuthorizationForwarded: request.Header.Get("Authorization") != "",

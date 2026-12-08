@@ -1,0 +1,127 @@
+# Expected failures of `task agent:conformance` against the agent MCP adapter
+# (feature 043, constitution 8.5.0 Local Agent Access, Protocol). Suite:
+# @modelcontextprotocol/conformance 0.2.0-alpha.12, --requirements 2026-07-28.
+# Every entry names one check (<scenario>:<check-id>) so the scenario's other
+# checks stay enforced. Each group states its reason; plan.md § Conformance
+# Baseline repeats them. No wire-schema-valid check fails.
+#
+# With --requirements the suite checks this file only against the scenarios
+# the revision scores: a scored check that fails without an entry, or passes
+# with one, fails the run. The scenarios the revision does not score (the
+# tasks-* extension scenarios and the pending json-schema-2020-12 and
+# http-custom-header-server-validation) still run and are reported. Their
+# failing checks are listed in the second part with their reasons, but the
+# suite does not enforce those entries, so a change in them shows only in the
+# report.
+server:
+
+  # ── Scored by the 2026-07-28 requirements: enforced ───────────────────────
+
+  # Deliberate policy (research R4, contracts/mcp-endpoint.md check 2): the
+  # endpoint refuses every request that carries an Origin header, including
+  # localhost origins, because browsers always send Origin and a local agent
+  # client never does. This closes DNS rebinding without an origin allowlist.
+  - dns-rebinding-protection:localhost-host-valid-accepted
+
+  # The server declares no prompts, completions, or resource templates
+  # (contracts/mcp-endpoint.md § Methods: 11 methods only), so -32601 Method not
+  # found is the correct answer for an undeclared capability.
+  - caching:sep-2549-prompts-list-caching-hints
+  - input-required-result-non-tool-request:sep-2322-non-tool-incomplete
+  - caching:sep-2549-resources-templates-list-caching-hints
+  - completion-complete:completion-complete
+  - prompts-get-embedded-resource:prompts-get-embedded-resource
+  - prompts-get-simple:prompts-get-simple
+  - prompts-get-with-args:prompts-get-with-args
+  - prompts-get-with-image:prompts-get-with-image
+  - prompts-list:prompts-list
+
+  # The scenario drives a tool, resource, or diagnostic fixture of the suite's
+  # reference server that the agent service has no counterpart for (test_*
+  # content and diagnostic tools, test:// resources). The agent server exposes
+  # only its fixed 20-tool domain catalogue and its playbook resources, so the
+  # check cannot run or fails on the unknown name. The fixture plays only the
+  # reference tools that fit the agent service (fixture/main.go suiteTools).
+  - resources-read-binary:resources-read-binary
+  - resources-read-text:resources-read-text
+  - resources-templates-read:resources-templates-read
+  - server-stateless:sep-2575-http-server-no-independent-requests-on-stream
+  - server-stateless:sep-2575-missing-capability-http-400
+  - server-stateless:sep-2575-server-no-log-without-loglevel
+  - server-stateless:sep-2575-server-rejects-undeclared-capability
+  - tools-call-audio:tools-call-audio
+  - tools-call-embedded-resource:tools-call-embedded-resource
+  - tools-call-error:tools-call-error
+  - tools-call-image:tools-call-image
+  - tools-call-mixed-content:tools-call-mixed-content
+  - tools-call-simple-text:tools-call-simple-text
+  - tools-call-with-progress:tools-call-with-progress
+
+  # The agent's only input request is the GM's confirmation: one
+  # elicitation/create form keyed confirm-<n>, asked once per call
+  # (contracts/mcp-endpoint.md § Tool results). The checks need the reference
+  # fixture's own key (user_name), sampling or roots/list requests, or a second
+  # round, which the agent never asks for, so the fixture does not play
+  # test_input_required_result_sampling, _list_roots, or _multiple_inputs.
+  - input-required-result-basic-elicitation:sep-2322-elicitation-incomplete
+  - input-required-result-basic-list-roots:sep-2322-list-roots-incomplete
+  - input-required-result-basic-sampling:sep-2322-sampling-incomplete
+  - input-required-result-multi-round:sep-2322-multi-round-r2
+  - input-required-result-multiple-input-requests:sep-2322-multiple-inputs-incomplete
+
+  # A client with neither the tasks extension nor elicitation has no
+  # confirmation path (research R5), so the agent sends no elicitation/create
+  # and ends the call with CONFIRMATION_UNSUPPORTED as a tool error. The check
+  # expects a sampling-only InputRequiredResult, and the agent never asks for
+  # sampling.
+  - input-required-result-capability-check:sep-2322-respect-client-capabilities
+
+  # SHOULD-level (warning): the agent reads inputResponses only on an MRTR
+  # retry, which carries the signed requestState (contracts/mcp-endpoint.md
+  # § requestState). The check sends them without requestState, so the call
+  # starts again and asks for a new confirmation instead of completing.
+  - input-required-result-ignore-extra-params:sep-2322-ignore-unexpected-params
+
+  # SHOULD-level (warning): the catalogue and the playbooks are fixed for each
+  # application version, so the server never mutates its tool list during a run
+  # and never sends notifications/tools/list_changed (contracts/mcp-endpoint.md
+  # § Methods, subscriptions/listen). The check mutates the list through a
+  # reference-server fixture.
+  - server-stateless:sep-2575-server-sends-tools-list-changed-on-subscription
+
+  # ── Not scored (extension or pending): recorded, not enforced ─────────────
+
+  # Pending: the check drives the reference tool json_schema_2020_12_tool,
+  # which the agent service has no counterpart for.
+  - json-schema-2020-12:json-schema-2020-12-tool-found
+
+  # Pending: no agent tool declares x-mcp-header annotations, so the
+  # custom-header requirements of SEP-2243 are not testable against this
+  # server.
+  - http-custom-header-server-validation:sep-2243-server-decode-base64
+  - http-custom-header-server-validation:sep-2243-server-no-xmcp-tool
+  - http-custom-header-server-validation:sep-2243-server-reject-invalid-param-chars
+  - http-custom-header-server-validation:sep-2243-server-reject-param-mismatch
+  - http-custom-header-server-validation:sep-2243-server-validate-param-match
+
+  # Tasks extension: the agent asks for one confirmation at a time, so the
+  # fixture does not play multi_input, whose two inputs are pending at once.
+  - tasks-mrtr-input:tasks-mrtr-partial-fulfillment
+
+  # Tasks extension: a client with the tasks extension and elicitation is asked
+  # inside a task (research R5); the agent never escalates an MRTR round to a
+  # task, so the fixture does not play test_tool_with_task.
+  - tasks-mrtr-composition:sep-2663-mrtr-synchronous-before-task-creation
+
+  # Tasks extension, research R11: a long operation runs synchronously for a
+  # client without the extension, so no agent tool requires it and the
+  # endpoint never answers -32021 for it. The check calls failing_job without
+  # the extension and gets its tool error.
+  - tasks-required-task-error:sep-2663-server-returns-missing-capability-when-required
+
+  # Tasks extension: the check expects greet's text to be the reference
+  # fixture's «Hello, sep-2243!». An agent tool result's text is the result's
+  # ProtoJSON (contracts/mcp-endpoint.md § Tool results), so the fixture plays
+  # greet with get_status, whose text differs. The routing header itself is
+  # tolerated: the call completes.
+  - tasks-request-headers:tasks-headers-tolerate-mcp-method-on-tools-call

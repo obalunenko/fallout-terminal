@@ -1,0 +1,901 @@
+// Design draft of proto/fallout/terminal/agent/v1/agent.proto (feature 043).
+// The implementation MAY split this file by area but MUST keep message names,
+// field numbers, and semantics. Comments on fields become JSON Schema
+// descriptions (research R6), so they are written for the agent in Russian
+// where they reach Claude and in English otherwise.
+syntax = "proto3";
+
+package fallout.terminal.agent.v1;
+
+import "fallout/terminal/persistence/v1/session.proto";
+import "fallout/terminal/private/v1/coordination.proto";
+import "fallout/terminal/private/v1/desktop.proto";
+
+option go_package = "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/agent/v1;agentv1";
+
+// ─── Common ──────────────────────────────────────────────────────────────
+
+enum AgentErrorCode {
+  AGENT_ERROR_CODE_UNSPECIFIED = 0;
+  AGENT_ERROR_CODE_INVALID_ARGUMENT = 1;   // malformed or out-of-range argument
+  AGENT_ERROR_CODE_NOT_FOUND = 2;          // unknown terminal, node, device, character…
+  AGENT_ERROR_CODE_NO_SESSION = 3;
+  AGENT_ERROR_CODE_NO_BROADCAST = 4;
+  AGENT_ERROR_CODE_BROADCAST_RUNNING = 5;  // refused during a broadcast (FR-025)
+  AGENT_ERROR_CODE_STALE = 6;              // dependency guard failed (FR-029)
+  AGENT_ERROR_CODE_REJECTED = 7;           // the Overseer validation refused it
+  AGENT_ERROR_CODE_CONFIRMATION_UNSUPPORTED = 8; // FR-038
+  AGENT_ERROR_CODE_PATH_NOT_ALLOWED = 9;   // FR-024 path rules
+  AGENT_ERROR_CODE_NO_RELATIVE_LINK = 10;  // FR-042
+  AGENT_ERROR_CODE_LIMIT_EXCEEDED = 11;    // FR-022 size limits
+  AGENT_ERROR_CODE_OPERATION_LIMIT = 12;   // long-operation store full
+  AGENT_ERROR_CODE_PERSISTENCE_FAILED = 13;
+  AGENT_ERROR_CODE_NO_PLAYER_CONFIG = 14;
+  AGENT_ERROR_CODE_INTERNAL = 15;
+}
+
+message ValidationIssue {
+  // Stable machine code of the Overseer validation rule.
+  string code = 1;
+  // Сообщение по-русски, как его показывает Overseer.
+  string message = 2;
+  string terminal_id = 3;
+  string node_id = 4;
+  string entity_kind = 5;
+  string entity_id = 6;
+}
+
+message AgentError {
+  AgentErrorCode code = 1;
+  // Причина по-русски.
+  string message = 2;
+  repeated ValidationIssue issues = 3;
+  repeated fallout.terminal.private.v1.FacilityIssue facility_issues = 4;
+  // Names the exceeded limit for LIMIT_EXCEEDED.
+  string limit = 5;
+}
+
+// Revisions a result reflects. 64-bit values travel as JSON strings.
+message Revisions {
+  uint64 session_revision = 1;
+  uint64 authoring_revision = 2;
+  uint64 facility_revision = 3;
+  uint64 coordination_revision = 4;
+  string broadcast_id = 5;
+  // SHA-256 of the canonical roster; guards character changes.
+  string roster_digest = 6;
+  // The open document (ActiveSession.Activation): it changes whenever a
+  // document opens, even the same file or a copy, and never on an edit, a
+  // save, or play; 0 with no session open. Requests pass it as
+  // based_on_document.
+  uint64 document = 7;
+}
+
+enum ConfirmationOutcome {
+  CONFIRMATION_OUTCOME_UNSPECIFIED = 0;
+  CONFIRMATION_OUTCOME_NOT_REQUIRED = 1;
+  CONFIRMATION_OUTCOME_CONFIRMED = 2;
+  CONFIRMATION_OUTCOME_STALE = 3;
+  CONFIRMATION_OUTCOME_DECLINED = 4;
+  CONFIRMATION_OUTCOME_EXPIRED = 5;
+  CONFIRMATION_OUTCOME_WITHDRAWN = 6;  // state changed, request cancelled, poll gap, disable, or key replaced; a state change is named in outcome.error (STALE)
+}
+
+message ActionOutcome {
+  ConfirmationOutcome confirmation = 1;
+  // True only when the change was committed.
+  bool applied = 2;
+  // Every effect, one line each, in Russian; the confirmation showed these.
+  repeated string effects = 3;
+  // On WITHDRAWN caused by a state change: the STALE reason (current revision and changed items); isError stays false.
+  AgentError error = 4;
+  // Correlates with the retained log records (FR-056).
+  string correlation_id = 5;
+}
+
+// ─── Status and reading ──────────────────────────────────────────────────
+
+message GetStatusRequest {}
+
+message StatusResult {
+  string application_version = 1;
+  string protocol_revision = 2;
+  bool session_open = 3;
+  string session_path = 4;
+  string session_name = 5;
+  string player_config_path = 6;
+  string player_config_status = 7;
+  bool broadcast_running = 8;
+  string active_terminal_id = 9;
+  string public_access_state = 10;
+  repeated string player_addresses = 11;
+  repeated string playbooks = 12;
+  Revisions revisions = 13;
+}
+
+message GetSessionOverviewRequest {}
+
+// FR-015: the overview names every identifier later calls address, without
+// authored texts.
+enum MenuNodeKind {
+  MENU_NODE_KIND_UNSPECIFIED = 0;
+  MENU_NODE_KIND_FOLDER = 1;
+  MENU_NODE_KIND_ENTRY = 2;
+  MENU_NODE_KIND_COMMAND = 3;
+}
+
+enum CommandMode {
+  COMMAND_MODE_UNSPECIFIED = 0;           // not a command
+  COMMAND_MODE_ORDINARY = 1;
+  COMMAND_MODE_STATE_CHANGE = 2;
+  COMMAND_MODE_TERMINAL_TRANSITION = 3;
+}
+
+message MenuNodeSummary {
+  string id = 1;
+  string parent_id = 2;                   // empty for the root folder
+  MenuNodeKind kind = 3;
+  string name = 4;
+  CommandMode command_mode = 5;
+  string target_terminal_id = 6;          // terminal-transition commands
+  repeated string block_ids = 7;          // entries with blocks
+}
+
+// A menu node's reference to the facility, with the kind
+// inspect_dependencies reports: COMMAND_ACTION, NAME_VARIANT,
+// ENTRY_CONTENT_VARIANT, VISIBILITY, or AVAILABILITY.
+message FacilityBinding {
+  fallout.terminal.private.v1.FacilityDependencyKind kind = 1;
+  string terminal_id = 2;
+  string node_id = 3;
+  string block_id = 4;                    // text variants
+  string state_id = 5;                    // display rules
+  string transition_id = 6;               // command transitions
+}
+
+message DeviceTransitionSummary {
+  string id = 1;
+  string name = 2;
+  string source_state_id = 3;
+  string destination_state_id = 4;
+  bool recovery = 5;
+}
+
+message ConditionSummary {
+  string id = 1;
+  string name = 2;
+  string device_id = 3;
+  string terminal_id = 4;
+  repeated fallout.terminal.persistence.v1.DiagnosticRecoveryReference recovery = 5;
+}
+
+message RecoveryProgramSummary {
+  string id = 1;
+  string name = 2;
+  repeated fallout.terminal.persistence.v1.FacilityTransitionRequest transitions = 3;
+  repeated FacilityBinding bindings = 4;  // commands that run the program
+}
+
+message CharacterSummary {
+  string id = 1;
+  string display_name = 2;
+}
+
+message TerminalSummary {
+  string id = 1;
+  string name = 2;
+  string group_id = 3;
+  int32 hack_level = 4;
+  uint32 folder_count = 5;
+  uint32 entry_count = 6;
+  uint32 command_count = 7;
+  uint32 executed_command_count = 8;
+  repeated MenuNodeSummary nodes = 9;     // parents first, root folder first
+}
+
+message DeviceSummary {
+  string id = 1;
+  string name = 2;
+  fallout.terminal.persistence.v1.FacilityDeviceKind kind = 3;
+  string initial_state_id = 4;
+  string current_state_id = 5;
+  uint32 state_count = 6;
+  uint32 transition_count = 7;
+  uint32 active_fault_count = 8;
+  repeated fallout.terminal.persistence.v1.FacilityDeviceState states = 9;
+  repeated DeviceTransitionSummary transitions = 10;
+  repeated FacilityBinding bindings = 11;
+}
+
+message SessionOverview {
+  Revisions revisions = 1;
+  string name = 2;
+  string player_config_reference = 3;
+  repeated TerminalSummary terminals = 4;
+  repeated fallout.terminal.persistence.v1.TerminalGroup terminal_groups = 5;
+  repeated DeviceSummary devices = 6;
+  uint32 condition_count = 7;
+  uint32 recovery_program_count = 8;
+  repeated ValidationIssue validation = 9;
+  repeated ConditionSummary conditions = 10;
+  repeated RecoveryProgramSummary recovery_programs = 11;
+  repeated CharacterSummary characters = 12; // the coordination roster
+}
+
+message GetTerminalRequest {
+  string terminal_id = 1;
+}
+
+message TerminalDetail {
+  Revisions revisions = 1;
+  fallout.terminal.persistence.v1.Terminal terminal = 2;
+  string group_id = 3;
+}
+
+message GetFacilityRequest {}
+
+message FacilityDetail {
+  Revisions revisions = 1;
+  fallout.terminal.persistence.v1.Facility facility = 2;
+}
+
+message PreviewTerminalRequest {
+  string terminal_id = 1;
+  uint64 based_on_authoring_revision = 2;
+  uint64 based_on_facility_revision = 3;
+  // Ровно одно из двух или ничего: без варианта возвращается текущий вид.
+  oneof variant {
+    fallout.terminal.private.v1.PreviewFacilityDeviceState device_state = 4;
+    fallout.terminal.private.v1.PreviewFacilityCondition condition = 5;
+  }
+}
+
+message PreviewTerminalResult {
+  Revisions revisions = 1;
+  fallout.terminal.private.v1.TerminalPresentation current = 2;
+  fallout.terminal.private.v1.PreviewFacilityResult preview = 3;
+  AgentError error = 4;
+}
+
+message InspectDependenciesRequest {
+  fallout.terminal.private.v1.FacilityEntityReference target = 1;
+}
+
+message InspectDependenciesResult {
+  Revisions revisions = 1;
+  fallout.terminal.private.v1.FacilityDependencyReport report = 2;
+  AgentError error = 3;
+}
+
+// ─── Game situation, history, waits ──────────────────────────────────────
+
+enum HackingStage {
+  HACKING_STAGE_UNSPECIFIED = 0;
+  HACKING_STAGE_NONE = 1;
+  HACKING_STAGE_IN_PROGRESS = 2;
+  HACKING_STAGE_SOLVED = 3;
+  HACKING_STAGE_LOCKED_OUT = 4;
+}
+
+message HackingSituation {
+  HackingStage stage = 1;
+  int32 level = 2;
+  int32 attempts_left = 3;
+  int32 attempts_max = 4;
+  // Identity of the current attempt; never the answer.
+  string puzzle_id = 5;
+}
+
+message PlayerSituation {
+  string logical_session_id = 1;
+  string character_id = 2;
+  string character_name = 3;
+  bool connected = 4;
+  fallout.terminal.private.v1.LogicalSessionState session = 5;
+}
+
+message DecisionEffects {
+  // Что изменит одобрение, по строке на эффект.
+  repeated string on_approve = 1;
+  // Что изменит отказ.
+  repeated string on_reject = 2;
+}
+
+message PendingDecision {
+  oneof request {
+    fallout.terminal.private.v1.PendingCommandExecution command_execution = 1;
+    fallout.terminal.private.v1.PendingTerminalNavigation terminal_navigation = 2;
+    fallout.terminal.private.v1.PendingTerminalSwitch terminal_switch = 3;
+  }
+  DecisionEffects effects = 4;
+}
+
+message DeviceSituation {
+  string device_id = 1;
+  string device_name = 2;
+  string state_id = 3;
+  string state_name = 4;
+  repeated string active_condition_ids = 5;
+}
+
+message TerminalFaultSituation {
+  string terminal_id = 1;
+  string terminal_name = 2;
+  repeated string active_condition_ids = 3;
+}
+
+message GameSituation {
+  Revisions revisions = 1;
+  bool broadcast_running = 2;
+  // Что нужно, чтобы начать трансляцию, если её нет.
+  string start_hint = 3;
+  string active_terminal_id = 4;
+  string active_terminal_name = 5;
+  string active_group_id = 6;
+  // Названия пунктов от корня до текущего экрана, как их видят игроки.
+  repeated string menu_path = 7;
+  string open_node_id = 8;
+  string open_node_name = 9;
+  HackingSituation hacking = 10;
+  PlayerSituation controller = 11;
+  repeated PlayerSituation observers = 12;
+  repeated PendingDecision pending = 13;
+  repeated DeviceSituation devices = 14;
+  repeated PlayerAction recent_actions = 15;  // at most 50, newest last
+  uint64 last_sequence = 16;
+  repeated TerminalFaultSituation terminal_faults = 17;  // terminals with active faults, in session order
+}
+
+message GetSituationRequest {}
+
+enum PlayerActionKind {
+  PLAYER_ACTION_KIND_UNSPECIFIED = 0;
+  PLAYER_ACTION_KIND_CONNECTED = 1;
+  PLAYER_ACTION_KIND_DISCONNECTED = 2;
+  PLAYER_ACTION_KIND_ROLE_CHANGED = 3;
+  PLAYER_ACTION_KIND_NAVIGATED = 4;
+  PLAYER_ACTION_KIND_ENTRY_OPENED = 5;
+  PLAYER_ACTION_KIND_COMMAND_REQUESTED = 6;
+  PLAYER_ACTION_KIND_COMMAND_DECIDED = 7;
+  PLAYER_ACTION_KIND_TERMINAL_NAVIGATION_REQUESTED = 8;
+  PLAYER_ACTION_KIND_TERMINAL_NAVIGATION_DECIDED = 9;
+  PLAYER_ACTION_KIND_HACK_STARTED = 10;
+  PLAYER_ACTION_KIND_HACK_GUESS = 11;
+  PLAYER_ACTION_KIND_HACK_SOLVED = 12;
+  PLAYER_ACTION_KIND_HACK_LOCKED_OUT = 13;
+  PLAYER_ACTION_KIND_FACILITY_REQUEST = 14;
+  PLAYER_ACTION_KIND_FACILITY_REFUSED = 15;
+  PLAYER_ACTION_KIND_OTHER = 16;
+}
+
+message PlayerAction {
+  uint64 sequence = 1;
+  // RFC 3339 UTC.
+  string occurred_at = 2;
+  PlayerActionKind kind = 3;
+  string logical_session_id = 4;
+  string character_id = 5;
+  string character_name = 6;
+  string terminal_id = 7;
+  string terminal_name = 8;
+  string node_id = 9;
+  string node_name = 10;
+  string request_id = 11;
+  // Safe outcome category (accepted, rejected, stale, …).
+  string outcome = 12;
+  string reason = 13;
+}
+
+message ListPlayerActionsRequest {
+  uint64 after_sequence = 1;
+  // 1..200, default 50.
+  uint32 page_size = 2;
+  // The broadcast after_sequence was read in. When it has ended, its history
+  // has cleared: the page is empty, message says so, and the page's
+  // broadcast_id and next_after_sequence point at the first entry of the
+  // running broadcast, because sequences restart at 1 in each broadcast. A
+  // sequence above 0 without it is refused with INVALID_ARGUMENT, because the
+  // server cannot tell which broadcast it belongs to.
+  optional string broadcast_id = 3;
+}
+
+message PlayerActionPage {
+  string broadcast_id = 1;
+  repeated PlayerAction actions = 2;
+  uint64 next_after_sequence = 3;
+  bool more = 4;
+  // Set when older entries of this broadcast were dropped (cap 10 000).
+  uint64 truncated_before_sequence = 5;
+  // Set when the request's broadcast_id named a broadcast that has ended:
+  // its history cleared, so actions is empty.
+  string message = 6;
+}
+
+enum GameEventKind {
+  GAME_EVENT_KIND_UNSPECIFIED = 0;
+  GAME_EVENT_KIND_DECISION_NEEDED = 1;
+  GAME_EVENT_KIND_PLAYER_ACTION = 2;
+  GAME_EVENT_KIND_CONTROLLER_CHANGED = 3;
+  GAME_EVENT_KIND_PLAYER_CONNECTION = 4;
+  GAME_EVENT_KIND_FACILITY_CHANGED = 5;
+  GAME_EVENT_KIND_BROADCAST_ENDED = 6;
+}
+
+message WaitForGameEventRequest {
+  // Пусто — любое событие.
+  repeated GameEventKind kinds = 1;
+  optional uint64 after_sequence = 2;
+  // 1..3600, default 600.
+  uint32 timeout_seconds = 3;
+  // The broadcast after_sequence was read in. When it has ended, its history
+  // has cleared. While no wait has reported the end, or a wait's page at the
+  // end left more, the wait ends at once with BROADCAST_ENDED, no actions,
+  // and undelivered_actions, once. Otherwise, in another broadcast, or with
+  // none running, after_sequence is ignored and every action counts from the
+  // first, so a cursor of an ended broadcast never hides the next one's. A
+  // sequence above 0 without it is refused with INVALID_ARGUMENT.
+  optional string broadcast_id = 4;
+}
+
+message GameEventResult {
+  bool matched = 1;
+  GameEventKind kind = 2;
+  // At most 200; when more is true, the next wait with broadcast_id and
+  // next_after_sequence returns the rest at once. After BROADCAST_ENDED, the
+  // ended broadcast's actions after this wait's cursor; then its history
+  // clears.
+  repeated PlayerAction actions = 3;
+  GameSituation situation = 4;
+  // «ничего не произошло» on timeout; after BROADCAST_ENDED, that the history
+  // cleared and how many actions no result delivered.
+  string message = 5;
+  // The cursor the next wait passes: the broadcast of actions (the ended one
+  // after BROADCAST_ENDED) and the last sequence in actions, or the wait's
+  // own cursor when actions is empty.
+  string broadcast_id = 6;
+  uint64 next_after_sequence = 7;
+  // True when more actions of the broadcast already follow actions. After
+  // BROADCAST_ENDED they are gone with the history: the next wait with
+  // broadcast_id ends at once with BROADCAST_ENDED and their number.
+  bool more = 8;
+  // Set on the BROADCAST_ENDED a wait naming an ended broadcast returns at
+  // once: how many of its actions after the newest sequence handed to Claude
+  // no result delivered. They cannot be read: the history of an ended
+  // broadcast clears and is never saved (FR-030a).
+  uint64 undelivered_actions = 9;
+}
+
+// ─── Session check ───────────────────────────────────────────────────────
+
+enum FindingSeverity {
+  FINDING_SEVERITY_UNSPECIFIED = 0;
+  FINDING_SEVERITY_PROBLEM = 1;
+  FINDING_SEVERITY_NOTE = 2;
+}
+
+enum FindingKind {
+  FINDING_KIND_UNSPECIFIED = 0;
+  FINDING_KIND_VALIDATION = 1;
+  FINDING_KIND_UNRECOVERABLE_BLOCK = 2;
+  FINDING_KIND_GROUP_MEMBERSHIP = 3;
+  FINDING_KIND_PLAYER_CONFIG_MISSING = 4;
+  FINDING_KIND_CHARACTER_FIELD = 5;
+  FINDING_KIND_UNREACHED_STATE = 6;
+  FINDING_KIND_UNUSED_TRANSITION = 7;
+  FINDING_KIND_EMPTY_CONTENT = 8;
+}
+
+message SessionFinding {
+  FindingKind kind = 1;
+  FindingSeverity severity = 2;
+  string message = 3;
+  string terminal_id = 4;
+  string node_id = 5;
+  string group_id = 6;
+  string device_id = 7;
+  string state_id = 8;
+  string transition_id = 9;
+  string condition_id = 10;
+  string character_id = 11;
+}
+
+message CheckSessionRequest {}
+
+message SessionCheckReport {
+  Revisions revisions = 1;
+  repeated SessionFinding problems = 2;
+  repeated SessionFinding notes = 3;
+}
+
+// ─── Authoring ───────────────────────────────────────────────────────────
+
+message TerminalSettings {
+  string id = 1;
+  string name = 2;
+  int32 hack_level = 3;
+  string intro_text = 4;
+}
+
+message PutTerminal { TerminalSettings terminal = 1; }
+message DeleteTerminal { string terminal_id = 1; }
+
+message PutNode {
+  string terminal_id = 1;
+  // Folder that holds the node; the terminal root when empty.
+  string parent_id = 2;
+  // Position among siblings; appended when absent.
+  optional uint32 index = 3;
+  fallout.terminal.persistence.v1.ContentNode node = 4;
+  // Folders keep their existing children unless this is true.
+  bool replace_children = 5;
+}
+
+message DeleteNode {
+  string terminal_id = 1;
+  string node_id = 2;
+}
+
+message PutDevice { fallout.terminal.persistence.v1.FacilityDevice device = 1; }
+message DeleteDevice { string device_id = 1; }
+message PutCondition { fallout.terminal.persistence.v1.DiagnosticCondition condition = 1; }
+message DeleteCondition { string condition_id = 1; }
+message PutRecoveryProgram { fallout.terminal.persistence.v1.RecoveryProgram program = 1; }
+message DeleteRecoveryProgram { string program_id = 1; }
+
+message AuthoringChange {
+  // Ровно одно из полей.
+  oneof change {
+    PutTerminal put_terminal = 1;
+    DeleteTerminal delete_terminal = 2;
+    PutNode put_node = 3;
+    DeleteNode delete_node = 4;
+    PutDevice put_device = 5;
+    DeleteDevice delete_device = 6;
+    PutCondition put_condition = 7;
+    DeleteCondition delete_condition = 8;
+    PutRecoveryProgram put_recovery_program = 9;
+    DeleteRecoveryProgram delete_recovery_program = 10;
+  }
+}
+
+message ApplyAuthoringChangesRequest {
+  uint64 based_on_authoring_revision = 1;
+  // Короткая подпись шага для «ОТМЕНИТЬ: CLAUDE: …», до 80 символов.
+  string label = 2;
+  // 1..500 changes, applied in order to one candidate.
+  repeated AuthoringChange changes = 3;
+}
+
+message AuthoringChangeResult {
+  ActionOutcome outcome = 1;
+  Revisions revisions = 2;
+  repeated ValidationIssue validation = 3;
+  repeated fallout.terminal.private.v1.FacilityIssue facility_issues = 4;
+}
+
+message ReplaceTerminalGroupsRequest {
+  uint64 based_on_session_revision = 1;
+  repeated fallout.terminal.persistence.v1.TerminalGroup terminal_groups = 2;
+  // The document Claude read (Revisions.document). When another document,
+  // such as a copy of the session, is open, the call is refused as STALE
+  // before asking. Absent: the document open when the call arrives.
+  optional uint64 based_on_document = 3;
+}
+
+message TerminalGroupsResult {
+  ActionOutcome outcome = 1;
+  Revisions revisions = 2;
+  repeated fallout.terminal.persistence.v1.TerminalGroup terminal_groups = 3;
+}
+
+// ─── Files and the handout pack ──────────────────────────────────────────
+
+message OpenSessionRequest {
+  string path = 1;
+  // Ревизия авторского содержимого, на которую опирается вызов; 0, если сессия не открыта.
+  uint64 based_on_authoring_revision = 2;
+}
+
+message CreateSessionRequest {
+  string path = 1;
+  string name = 2;
+  // Ревизия авторского содержимого, на которую опирается вызов; 0, если сессия не открыта.
+  uint64 based_on_authoring_revision = 3;
+}
+
+message SessionFileResult {
+  ActionOutcome outcome = 1;
+  string path = 2;
+  Revisions revisions = 3;
+  repeated ValidationIssue validation = 4;
+}
+
+message OpenPlayerConfigRequest {
+  string path = 1;
+  // Ревизия авторского содержимого открытой сессии, на которую опирается вызов.
+  uint64 based_on_authoring_revision = 2;
+}
+
+message CreatePlayerConfigRequest {
+  string path = 1;
+  string name = 2;
+  // Ревизия авторского содержимого открытой сессии, на которую опирается вызов.
+  uint64 based_on_authoring_revision = 3;
+}
+
+message PlayerConfigFileResult {
+  ActionOutcome outcome = 1;
+  string path = 2;
+  // As stored in the session: relative to the session's folder.
+  string reference = 3;
+  repeated fallout.terminal.private.v1.CharacterState roster = 4;
+  Revisions revisions = 5;
+}
+
+message RunCardNote {
+  // Заголовок раздела; пустой — заметка идёт без заголовка.
+  string title = 1;
+  // Markdown, вставляется дословно.
+  string markdown = 2;
+}
+
+// The pack covers the open session at its own path (FR-040). Claude first
+// creates or opens the session at the target path; the pack never writes a
+// session copy elsewhere.
+message WriteHandoutPackRequest {
+  // Absent: no run card is written, and the pack only checks and verifies.
+  optional string run_card_path = 1;
+  // Written verbatim before the generated part (e.g. front matter), ≤16 KiB.
+  string run_card_header = 2;
+  // Written verbatim after the generated part, ≤64 KiB in total.
+  repeated RunCardNote run_card_notes = 3;
+  // The session Claude prepared: when present and the open session's
+  // authoring revision or document differs, before asking, while the GM
+  // decides, or while the session saves, the pack is refused as STALE and
+  // writes nothing (FR-029). Absent: the session open when the pack writes.
+  optional uint64 based_on_authoring_revision = 4;
+  optional uint64 based_on_document = 5;
+}
+
+enum WrittenFileKind {
+  WRITTEN_FILE_KIND_UNSPECIFIED = 0;
+  // The open session, verified as saved at its own path; never rewritten by the pack.
+  WRITTEN_FILE_KIND_SESSION = 1;
+  WRITTEN_FILE_KIND_RUN_CARD = 2;
+}
+
+message WrittenFile {
+  string path = 1;
+  WrittenFileKind kind = 2;
+  uint64 bytes = 3;
+  bool overwritten = 4;
+}
+
+message HandoutPackResult {
+  ActionOutcome outcome = 1;
+  repeated WrittenFile files = 2;
+  string player_config_reference = 3;
+  repeated SessionFinding problems = 4;
+  Revisions revisions = 5;
+}
+
+// ─── Live play ───────────────────────────────────────────────────────────
+
+message StartBroadcast {}
+message StopBroadcast {}
+
+enum ProgressChoice {
+  PROGRESS_CHOICE_UNSPECIFIED = 0;  // refuse when progress exists
+  PROGRESS_CHOICE_PRESERVE = 1;
+  PROGRESS_CHOICE_DISCARD = 2;
+}
+
+message ActivateTerminal {
+  string terminal_id = 1;
+  ProgressChoice on_existing_progress = 2;
+}
+
+message ClearTerminal {
+  ProgressChoice on_existing_progress = 1;
+}
+
+enum RequestDecision {
+  REQUEST_DECISION_UNSPECIFIED = 0;
+  REQUEST_DECISION_APPROVE = 1;
+  REQUEST_DECISION_REJECT = 2;
+}
+
+// Works for both a command execution and a terminal navigation request.
+message DecidePlayerRequest {
+  string request_id = 1;
+  RequestDecision decision = 2;
+}
+
+message RunDeviceTransition {
+  string device_id = 1;
+  string transition_id = 2;
+  uint64 based_on_facility_revision = 3;
+  // The document Claude read (Revisions.document). When another document,
+  // such as a copy of the session, is open, the call is refused as STALE
+  // before asking. Absent: the document open when the call arrives.
+  optional uint64 based_on_document = 4;
+}
+
+message ForceDeviceState {
+  string device_id = 1;
+  string state_id = 2;
+  uint64 based_on_facility_revision = 3;
+  // The document Claude read (Revisions.document). When another document,
+  // such as a copy of the session, is open, the call is refused as STALE
+  // before asking. Absent: the document open when the call arrives.
+  optional uint64 based_on_document = 4;
+}
+
+message SetFaultActive {
+  string condition_id = 1;
+  bool active = 2;
+  uint64 based_on_facility_revision = 3;
+  // The document Claude read (Revisions.document). When another document,
+  // such as a copy of the session, is open, the call is refused as STALE
+  // before asking. Absent: the document open when the call arrives.
+  optional uint64 based_on_document = 4;
+}
+
+message ResetDevice {
+  string device_id = 1;
+  uint64 based_on_facility_revision = 2;
+  // The document Claude read (Revisions.document). When another document,
+  // such as a copy of the session, is open, the call is refused as STALE
+  // before asking. Absent: the document open when the call arrives.
+  optional uint64 based_on_document = 3;
+}
+
+message ResetScene {
+  uint64 based_on_session_revision = 1;
+  uint64 based_on_facility_revision = 2;
+  // The document Claude read (Revisions.document). When another document,
+  // such as a copy of the session, is open, the call is refused as STALE
+  // before asking. Absent: the document open when the call arrives.
+  optional uint64 based_on_document = 3;
+}
+
+message ResetCommandState {
+  string terminal_id = 1;
+  string command_id = 2;
+}
+
+message ResetFailedHack { string terminal_id = 1; }
+message ForceHackSuccess {}
+message SetController { string logical_session_id = 1; }
+
+message AssignCharacter {
+  string logical_session_id = 1;
+  string character_id = 2;
+}
+
+message ReleaseCharacter { string logical_session_id = 1; }
+
+message MoveCharacter {
+  string character_id = 1;
+  string destination_session_id = 2;
+}
+
+message RenameLogicalSession {
+  string logical_session_id = 1;
+  string fallback_name = 2;
+}
+
+message PerformLiveActionRequest {
+  // Ровно одно действие.
+  oneof action {
+    StartBroadcast start_broadcast = 1;
+    StopBroadcast stop_broadcast = 2;
+    ActivateTerminal activate_terminal = 3;
+    ClearTerminal clear_terminal = 4;
+    DecidePlayerRequest decide_player_request = 5;
+    RunDeviceTransition run_device_transition = 6;
+    ForceDeviceState force_device_state = 7;
+    SetFaultActive set_fault_active = 8;
+    ResetDevice reset_device = 9;
+    ResetScene reset_scene = 10;
+    ResetCommandState reset_command_state = 11;
+    ResetFailedHack reset_failed_hack = 12;
+    ForceHackSuccess force_hack_success = 13;
+    SetController set_controller = 14;
+    AssignCharacter assign_character = 15;
+    ReleaseCharacter release_character = 16;
+    MoveCharacter move_character = 17;
+    RenameLogicalSession rename_logical_session = 18;
+  }
+  // Следующие действия того же запроса ведущего, по порядку, не больше 7: одно
+  // подтверждение на все; действие, которое предыдущие сделали невозможным,
+  // останавливает остальные.
+  repeated LiveAction then = 19;
+}
+
+message LiveAction {
+  oneof action {
+    StartBroadcast start_broadcast = 1;
+    StopBroadcast stop_broadcast = 2;
+    ActivateTerminal activate_terminal = 3;
+    ClearTerminal clear_terminal = 4;
+    DecidePlayerRequest decide_player_request = 5;
+    RunDeviceTransition run_device_transition = 6;
+    ForceDeviceState force_device_state = 7;
+    SetFaultActive set_fault_active = 8;
+    ResetDevice reset_device = 9;
+    ResetScene reset_scene = 10;
+    ResetCommandState reset_command_state = 11;
+    ResetFailedHack reset_failed_hack = 12;
+    ForceHackSuccess force_hack_success = 13;
+    SetController set_controller = 14;
+    AssignCharacter assign_character = 15;
+    ReleaseCharacter release_character = 16;
+    MoveCharacter move_character = 17;
+    RenameLogicalSession rename_logical_session = 18;
+  }
+}
+
+message LiveActionResult {
+  ActionOutcome outcome = 1;
+  Revisions revisions = 2;
+  fallout.terminal.private.v1.FacilityOperationResult facility_result = 3;
+  GameSituation situation = 4;
+  // Сколько действий запроса с then применено, по порядку.
+  uint32 applied_actions = 5;
+}
+
+// ─── Characters ──────────────────────────────────────────────────────────
+
+message ListCharactersRequest {}
+
+message CharacterList {
+  string player_config_path = 1;
+  Revisions revisions = 2;
+  repeated fallout.terminal.private.v1.CharacterState roster = 3;
+  repeated fallout.terminal.private.v1.LogicalSessionState logical_sessions = 4;
+}
+
+message AddCharacter {
+  string display_name = 1;
+  // 1..10.
+  int32 intelligence = 2;
+  bool hacker_perk_available = 3;
+}
+
+message UpdateCharacter {
+  string character_id = 1;
+  string display_name = 2;
+  int32 intelligence = 3;
+  bool hacker_perk_available = 4;
+}
+
+message DeleteCharacter { string character_id = 1; }
+
+message ChangeCharacterRequest {
+  string based_on_roster_digest = 1;
+  // Ровно одно изменение.
+  oneof change {
+    AddCharacter add = 2;
+    UpdateCharacter update = 3;
+    DeleteCharacter delete = 4;
+  }
+}
+
+message ChangeCharacterResult {
+  ActionOutcome outcome = 1;
+  Revisions revisions = 2;
+  string character_id = 3;
+  repeated fallout.terminal.private.v1.CharacterState roster = 4;
+}
+
+// ─── Confirmation description (shared with the Overseer card) ────────────
+
+message ConfirmationDescription {
+  // Заголовок, например «Claude просит подтвердить».
+  string title = 1;
+  // Каждый эффект отдельной строкой с названиями и состояниями «до → после».
+  repeated string effects = 2;
+  // RFC 3339 UTC.
+  string expires_at = 3;
+}

@@ -1,0 +1,55 @@
+{
+  "type": "object",
+  "description": "Аргументы preview_terminal.\n\nРовно одно из: deviceState, condition. Ровно одно из двух или ничего: без варианта возвращается текущий вид.",
+  "properties": {
+    "terminalId": {
+      "type": "string",
+      "description": "ID терминала."
+    },
+    "basedOnAuthoringRevision": {
+      "type": "string",
+      "description": "Ревизия авторского содержимого, на которую опирается запрос.",
+      "pattern": "^[0-9]+$"
+    },
+    "basedOnFacilityRevision": {
+      "type": "string",
+      "description": "Ревизия объекта, на которую опирается запрос.",
+      "pattern": "^[0-9]+$"
+    },
+    "deviceState": {
+      "$ref": "#/$defs/fallout.terminal.private.v1.PreviewFacilityDeviceState",
+      "description": "Показать вид при другом состоянии устройства."
+    },
+    "condition": {
+      "$ref": "#/$defs/fallout.terminal.private.v1.PreviewFacilityCondition",
+      "description": "Показать вид при включённой или выключенной неисправности."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "fallout.terminal.private.v1.PreviewFacilityCondition": {
+      "type": "object",
+      "properties": {
+        "conditionId": {
+          "type": "string"
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.private.v1.PreviewFacilityDeviceState": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "stateId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

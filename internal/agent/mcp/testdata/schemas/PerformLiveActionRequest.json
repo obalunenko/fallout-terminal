@@ -1,0 +1,450 @@
+{
+  "type": "object",
+  "description": "Аргументы perform_live_action.\n\nРовно одно из: startBroadcast, stopBroadcast, activateTerminal, clearTerminal, decidePlayerRequest, runDeviceTransition, forceDeviceState, setFaultActive, resetDevice, resetScene, resetCommandState, resetFailedHack, forceHackSuccess, setController, assignCharacter, releaseCharacter, moveCharacter, renameLogicalSession. Ровно одно действие.",
+  "properties": {
+    "startBroadcast": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.StartBroadcast",
+      "description": "Начать трансляцию."
+    },
+    "stopBroadcast": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.StopBroadcast",
+      "description": "Закончить трансляцию."
+    },
+    "activateTerminal": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.ActivateTerminal",
+      "description": "Показать игрокам терминал."
+    },
+    "clearTerminal": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.ClearTerminal",
+      "description": "Убрать терминал с экранов игроков."
+    },
+    "decidePlayerRequest": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.DecidePlayerRequest",
+      "description": "Решить запрос игрока."
+    },
+    "runDeviceTransition": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.RunDeviceTransition",
+      "description": "Выполнить переход устройства."
+    },
+    "forceDeviceState": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.ForceDeviceState",
+      "description": "Принудительно перевести устройство в состояние."
+    },
+    "setFaultActive": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.SetFaultActive",
+      "description": "Включить или выключить неисправность."
+    },
+    "resetDevice": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.ResetDevice",
+      "description": "Вернуть устройство в начальное состояние."
+    },
+    "resetScene": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.ResetScene",
+      "description": "Вернуть весь объект в начальное состояние."
+    },
+    "resetCommandState": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.ResetCommandState",
+      "description": "Сбросить выполненную команду."
+    },
+    "resetFailedHack": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.ResetFailedHack",
+      "description": "Снять блокировку после неудачного взлома."
+    },
+    "forceHackSuccess": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.ForceHackSuccess",
+      "description": "Засчитать текущий взлом как успешный."
+    },
+    "setController": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.SetController",
+      "description": "Передать управление терминалом игроку."
+    },
+    "assignCharacter": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.AssignCharacter",
+      "description": "Назначить персонажа игроку."
+    },
+    "releaseCharacter": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.ReleaseCharacter",
+      "description": "Освободить персонажа игрока."
+    },
+    "moveCharacter": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.MoveCharacter",
+      "description": "Перенести персонажа к другому игроку."
+    },
+    "renameLogicalSession": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.RenameLogicalSession",
+      "description": "Переименовать игрока без персонажа."
+    },
+    "then": {
+      "type": "array",
+      "description": "Следующие действия того же запроса ведущего, по порядку, не больше 7. Все действия описывает одно подтверждение, и одно «Подтвердить» применяет их по очереди. Изменение, от которого зависит любое из них, пока подтверждение ждёт, отзывает его целиком. Действие, которое предыдущие сделали невозможным, останавливает остальные.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.agent.v1.LiveAction"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "fallout.terminal.agent.v1.ActivateTerminal": {
+      "type": "object",
+      "description": "Показать игрокам терминал.",
+      "properties": {
+        "terminalId": {
+          "type": "string",
+          "description": "ID терминала."
+        },
+        "onExistingProgress": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ProgressChoice",
+          "description": "Что делать с прогрессом на текущем терминале; без значения — отказ, если прогресс есть."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.AssignCharacter": {
+      "type": "object",
+      "description": "Назначить персонажа игроку.",
+      "properties": {
+        "logicalSessionId": {
+          "type": "string",
+          "description": "ID логической сессии игрока."
+        },
+        "characterId": {
+          "type": "string",
+          "description": "ID персонажа."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.ClearTerminal": {
+      "type": "object",
+      "description": "Убрать терминал с экранов игроков.",
+      "properties": {
+        "onExistingProgress": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ProgressChoice",
+          "description": "Что делать с прогрессом на текущем терминале; без значения — отказ, если прогресс есть."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.DecidePlayerRequest": {
+      "type": "object",
+      "description": "Решить запрос игрока: выполнение команды или переход на другой терминал.",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "ID ожидающего запроса."
+        },
+        "decision": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.RequestDecision",
+          "description": "Решение."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.ForceDeviceState": {
+      "type": "object",
+      "description": "Принудительно перевести устройство в состояние.",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "description": "ID устройства."
+        },
+        "stateId": {
+          "type": "string",
+          "description": "ID нового состояния."
+        },
+        "basedOnFacilityRevision": {
+          "type": "string",
+          "description": "Ревизия объекта, на которую опирается действие.",
+          "pattern": "^[0-9]+$"
+        },
+        "basedOnDocument": {
+          "type": "string",
+          "description": "Документ, на который опирается действие: revisions.document из чтения. Если с тех пор открыт другой документ, например копия той же сессии, действие отклоняется с кодом STALE до подтверждения. Без значения действие относится к документу, открытому, когда вызов пришёл.",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.ForceHackSuccess": {
+      "type": "object",
+      "description": "Засчитать текущий взлом как успешный.",
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.LiveAction": {
+      "type": "object",
+      "description": "Одно действие из then: те же действия, что и у perform_live_action.\n\nРовно одно из: startBroadcast, stopBroadcast, activateTerminal, clearTerminal, decidePlayerRequest, runDeviceTransition, forceDeviceState, setFaultActive, resetDevice, resetScene, resetCommandState, resetFailedHack, forceHackSuccess, setController, assignCharacter, releaseCharacter, moveCharacter, renameLogicalSession. Ровно одно действие.",
+      "properties": {
+        "startBroadcast": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.StartBroadcast",
+          "description": "Начать трансляцию."
+        },
+        "stopBroadcast": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.StopBroadcast",
+          "description": "Закончить трансляцию."
+        },
+        "activateTerminal": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ActivateTerminal",
+          "description": "Показать игрокам терминал."
+        },
+        "clearTerminal": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ClearTerminal",
+          "description": "Убрать терминал с экранов игроков."
+        },
+        "decidePlayerRequest": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.DecidePlayerRequest",
+          "description": "Решить запрос игрока."
+        },
+        "runDeviceTransition": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.RunDeviceTransition",
+          "description": "Выполнить переход устройства."
+        },
+        "forceDeviceState": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ForceDeviceState",
+          "description": "Принудительно перевести устройство в состояние."
+        },
+        "setFaultActive": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.SetFaultActive",
+          "description": "Включить или выключить неисправность."
+        },
+        "resetDevice": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ResetDevice",
+          "description": "Вернуть устройство в начальное состояние."
+        },
+        "resetScene": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ResetScene",
+          "description": "Вернуть весь объект в начальное состояние."
+        },
+        "resetCommandState": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ResetCommandState",
+          "description": "Сбросить выполненную команду."
+        },
+        "resetFailedHack": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ResetFailedHack",
+          "description": "Снять блокировку после неудачного взлома."
+        },
+        "forceHackSuccess": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ForceHackSuccess",
+          "description": "Засчитать текущий взлом как успешный."
+        },
+        "setController": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.SetController",
+          "description": "Передать управление терминалом игроку."
+        },
+        "assignCharacter": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.AssignCharacter",
+          "description": "Назначить персонажа игроку."
+        },
+        "releaseCharacter": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.ReleaseCharacter",
+          "description": "Освободить персонажа игрока."
+        },
+        "moveCharacter": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.MoveCharacter",
+          "description": "Перенести персонажа к другому игроку."
+        },
+        "renameLogicalSession": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.RenameLogicalSession",
+          "description": "Переименовать игрока без персонажа."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.MoveCharacter": {
+      "type": "object",
+      "description": "Перенести персонажа к другому игроку.",
+      "properties": {
+        "characterId": {
+          "type": "string",
+          "description": "ID персонажа."
+        },
+        "destinationSessionId": {
+          "type": "string",
+          "description": "ID логической сессии, которая получит персонажа."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.ProgressChoice": {
+      "type": "string",
+      "description": "Что делать с прогрессом игроков на терминале.\n\nPROGRESS_CHOICE_PRESERVE — Сохранить прогресс.\nPROGRESS_CHOICE_DISCARD — Сбросить прогресс.",
+      "enum": [
+        "PROGRESS_CHOICE_PRESERVE",
+        "PROGRESS_CHOICE_DISCARD"
+      ]
+    },
+    "fallout.terminal.agent.v1.ReleaseCharacter": {
+      "type": "object",
+      "description": "Освободить персонажа игрока.",
+      "properties": {
+        "logicalSessionId": {
+          "type": "string",
+          "description": "ID логической сессии игрока."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.RenameLogicalSession": {
+      "type": "object",
+      "description": "Переименовать игрока без персонажа.",
+      "properties": {
+        "logicalSessionId": {
+          "type": "string",
+          "description": "ID логической сессии игрока."
+        },
+        "fallbackName": {
+          "type": "string",
+          "description": "Имя, которое видно, пока персонаж не выбран."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.RequestDecision": {
+      "type": "string",
+      "description": "Решение по запросу игрока.\n\nREQUEST_DECISION_APPROVE — Одобрить.\nREQUEST_DECISION_REJECT — Отказать.",
+      "enum": [
+        "REQUEST_DECISION_APPROVE",
+        "REQUEST_DECISION_REJECT"
+      ]
+    },
+    "fallout.terminal.agent.v1.ResetCommandState": {
+      "type": "object",
+      "description": "Сбросить выполненную команду, чтобы её можно было выполнить снова; всегда требует подтверждения.",
+      "properties": {
+        "terminalId": {
+          "type": "string",
+          "description": "ID терминала."
+        },
+        "commandId": {
+          "type": "string",
+          "description": "ID команды."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.ResetDevice": {
+      "type": "object",
+      "description": "Вернуть устройство в начальное состояние; всегда требует подтверждения.",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "description": "ID устройства."
+        },
+        "basedOnFacilityRevision": {
+          "type": "string",
+          "description": "Ревизия объекта, на которую опирается действие.",
+          "pattern": "^[0-9]+$"
+        },
+        "basedOnDocument": {
+          "type": "string",
+          "description": "Документ, на который опирается действие: revisions.document из чтения. Если с тех пор открыт другой документ, например копия той же сессии, действие отклоняется с кодом STALE до подтверждения. Без значения действие относится к документу, открытому, когда вызов пришёл.",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.ResetFailedHack": {
+      "type": "object",
+      "description": "Снять блокировку после неудачного взлома; всегда требует подтверждения.",
+      "properties": {
+        "terminalId": {
+          "type": "string",
+          "description": "ID терминала."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.ResetScene": {
+      "type": "object",
+      "description": "Вернуть весь объект в начальное состояние; всегда требует подтверждения.",
+      "properties": {
+        "basedOnSessionRevision": {
+          "type": "string",
+          "description": "Ревизия сессии, на которую опирается действие.",
+          "pattern": "^[0-9]+$"
+        },
+        "basedOnFacilityRevision": {
+          "type": "string",
+          "description": "Ревизия объекта, на которую опирается действие.",
+          "pattern": "^[0-9]+$"
+        },
+        "basedOnDocument": {
+          "type": "string",
+          "description": "Документ, на который опирается действие: revisions.document из чтения. Если с тех пор открыт другой документ, например копия той же сессии, действие отклоняется с кодом STALE до подтверждения. Без значения действие относится к документу, открытому, когда вызов пришёл.",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.RunDeviceTransition": {
+      "type": "object",
+      "description": "Выполнить переход устройства.",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "description": "ID устройства."
+        },
+        "transitionId": {
+          "type": "string",
+          "description": "ID перехода."
+        },
+        "basedOnFacilityRevision": {
+          "type": "string",
+          "description": "Ревизия объекта, на которую опирается действие.",
+          "pattern": "^[0-9]+$"
+        },
+        "basedOnDocument": {
+          "type": "string",
+          "description": "Документ, на который опирается действие: revisions.document из чтения. Если с тех пор открыт другой документ, например копия той же сессии, действие отклоняется с кодом STALE до подтверждения. Без значения действие относится к документу, открытому, когда вызов пришёл.",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.SetController": {
+      "type": "object",
+      "description": "Передать управление терминалом игроку.",
+      "properties": {
+        "logicalSessionId": {
+          "type": "string",
+          "description": "ID логической сессии игрока."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.SetFaultActive": {
+      "type": "object",
+      "description": "Включить или выключить неисправность.",
+      "properties": {
+        "conditionId": {
+          "type": "string",
+          "description": "ID неисправности."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "true — включить, false — выключить."
+        },
+        "basedOnFacilityRevision": {
+          "type": "string",
+          "description": "Ревизия объекта, на которую опирается действие.",
+          "pattern": "^[0-9]+$"
+        },
+        "basedOnDocument": {
+          "type": "string",
+          "description": "Документ, на который опирается действие: revisions.document из чтения. Если с тех пор открыт другой документ, например копия той же сессии, действие отклоняется с кодом STALE до подтверждения. Без значения действие относится к документу, открытому, когда вызов пришёл.",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.StartBroadcast": {
+      "type": "object",
+      "description": "Начать трансляцию; всегда требует подтверждения.",
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.StopBroadcast": {
+      "type": "object",
+      "description": "Закончить трансляцию.",
+      "additionalProperties": false
+    }
+  }
+}

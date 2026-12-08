@@ -15,6 +15,8 @@ import type * as domain$0 from "../../../../obalunenko/Fallout-Terminal/v2/inter
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "agent-access-status": main$0.AgentAccessSnapshot;
+            "agent-confirmations": main$0.AgentConfirmationsEvent;
             "application-update-status": main$0.ApplicationUpdateSnapshot;
             "client-count": number;
             "coordination-state": domain$0.MasterCoordinationState | null;

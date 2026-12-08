@@ -1,0 +1,38 @@
+{
+  "type": "object",
+  "description": "Аргументы inspect_dependencies.",
+  "properties": {
+    "target": {
+      "$ref": "#/$defs/fallout.terminal.private.v1.FacilityEntityReference",
+      "description": "Объект, зависимости которого нужно найти."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "fallout.terminal.private.v1.FacilityEntityKind": {
+      "type": "string",
+      "enum": [
+        "FACILITY_ENTITY_KIND_DEVICE",
+        "FACILITY_ENTITY_KIND_DEVICE_STATE",
+        "FACILITY_ENTITY_KIND_DEVICE_TRANSITION",
+        "FACILITY_ENTITY_KIND_CONDITION",
+        "FACILITY_ENTITY_KIND_RECOVERY_PROGRAM"
+      ]
+    },
+    "fallout.terminal.private.v1.FacilityEntityReference": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/fallout.terminal.private.v1.FacilityEntityKind"
+        },
+        "entityId": {
+          "type": "string"
+        },
+        "ownerId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

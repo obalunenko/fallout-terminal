@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "description": "Аргументы list_player_actions.",
+  "properties": {
+    "afterSequence": {
+      "type": "string",
+      "description": "Вернуть записи с номером больше этого; 0 — с начала.",
+      "pattern": "^[0-9]+$"
+    },
+    "pageSize": {
+      "type": "integer",
+      "description": "Размер страницы 1..200, по умолчанию 50.",
+      "minimum": 0
+    },
+    "broadcastId": {
+      "type": "string",
+      "description": "ID трансляции, в которой прочитан after_sequence: broadcast_id прошлой страницы или revisions.broadcast_id ситуации. Обязателен, если after_sequence больше 0: номера в каждой трансляции начинаются с 1, поэтому номер без трансляции отклоняется (INVALID_ARGUMENT). Если эта трансляция закончилась, её история уже очищена: страница пуста, message говорит об этом, а broadcast_id и next_after_sequence ответа указывают на начало идущей трансляции."
+    }
+  },
+  "additionalProperties": false
+}

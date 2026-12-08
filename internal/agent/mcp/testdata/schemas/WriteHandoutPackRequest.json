@@ -1,0 +1,49 @@
+{
+  "type": "object",
+  "description": "Аргументы write_handout_pack. Пакет покрывает открытую сессию по её собственному пути и никогда не пишет копию сессии в другое место. Чтобы собрать пакет по новому пути, сначала создайте или откройте там сессию.",
+  "properties": {
+    "runCardPath": {
+      "type": "string",
+      "description": "Абсолютный путь карточки ведущего .md; без значения карточка не пишется, пакет только проверяет сессию."
+    },
+    "runCardHeader": {
+      "type": "string",
+      "description": "Пишется дословно перед сгенерированной частью (например, front matter), до 16 КиБ."
+    },
+    "runCardNotes": {
+      "type": "array",
+      "description": "Пишутся дословно после сгенерированной части, всего до 64 КиБ.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.agent.v1.RunCardNote"
+      }
+    },
+    "basedOnAuthoringRevision": {
+      "type": "string",
+      "description": "Ревизия авторского содержимого сессии, которую вы подготовили к пакету. Если сессия с тех пор изменилась, пакет отклоняется с кодом STALE и ничего не пишет. Без значения пакет покрывает сессию, открытую, когда он пишется.",
+      "pattern": "^[0-9]+$"
+    },
+    "basedOnDocument": {
+      "type": "string",
+      "description": "Документ сессии, которую вы подготовили к пакету: revisions.document из чтения. Если с тех пор открыт другой документ, пакет отклоняется с кодом STALE и ничего не пишет.",
+      "pattern": "^[0-9]+$"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "fallout.terminal.agent.v1.RunCardNote": {
+      "type": "object",
+      "description": "Заметка карточки ведущего.",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Заголовок раздела; пустой — заметка идёт без заголовка."
+        },
+        "markdown": {
+          "type": "string",
+          "description": "Markdown, вставляется дословно."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

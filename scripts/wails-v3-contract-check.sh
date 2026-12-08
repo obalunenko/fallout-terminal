@@ -200,7 +200,7 @@ scan_lifecycle_schema() {
   update_digest="$(shasum -a 256 "$update_schema" | awk '{print $1}')"
   revision_digest="$(shasum -a 256 "$scan_root/proto/schema-revision.txt" | awk '{print $1}')"
   baseline_digest="$(shasum -a 256 "$scan_root/proto/compatibility-baseline.binpb" | awk '{print $1}')"
-  [[ "$runtime_digest" == 6d137c97b08cfe2992bacb1b0f080192fc5051af3c54128920991bedd29f0e54 ]] || {
+  [[ "$runtime_digest" == d3d6bf4bee7f9baf796bb9469ab1db947d4cc097a4c56d99ab0294e1ecad01d3 ]] || {
     fail 'reviewed private runtime schema changed unexpectedly'
     return 1
   }
@@ -208,7 +208,7 @@ scan_lifecycle_schema() {
     fail 'reviewed private update schema changed unexpectedly'
     return 1
   }
-  [[ "$revision_digest" == 80ab384c9ebe390ff8e82d004001f43b553f716542bad396c4f8db18f641e7dd ]] || {
+  [[ "$revision_digest" == 10ebbb35120734a7473c9144244ac0f74382f2a8d59397f65d65b195597648dd ]] || {
     fail 'reviewed schema revision record changed unexpectedly'
     return 1
   }

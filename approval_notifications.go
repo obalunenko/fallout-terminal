@@ -4,6 +4,7 @@ import (
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"sync"
 
@@ -20,6 +21,10 @@ const (
 	approvalNotificationIDPrefix   = "fallout-terminal.command-approval:"
 	approvalNotificationTitle      = "ТРЕБУЕТСЯ РЕШЕНИЕ СМОТРИТЕЛЯ"
 	approvalNotificationBodyLimit  = 512
+	// agentConfirmationNotificationIDPrefix starts the ID of a «Claude
+	// просит подтвердить» card's notification
+	// (contracts/desktop-bridge.md § New named events).
+	agentConfirmationNotificationIDPrefix = "fallout-terminal.agent-confirmation:"
 )
 
 type approvalRequestKind string
@@ -62,9 +67,20 @@ type currentApprovalNotification struct {
 	invalidated     bool
 }
 
+// agentCardNotification is the system notification of one waiting
+// Overseer-card confirmation.
+type agentCardNotification struct {
+	confirmationID  string
+	notificationID  string
+	title, body     string
+	delivery        approvalDeliveryState
+	decisionPending bool
+}
+
 type approvalNotificationTarget interface {
 	ResolveCommandExecution(CommandExecutionDecisionPayload) ResolveCommandExecutionResult
 	ResolveTerminalNavigation(TerminalNavigationDecisionPayload) ResolveTerminalNavigationResult
+	DecideAgentConfirmation(AgentConfirmationDecisionPayload) AgentConfirmationDecisionResult
 }
 
 type approvalNativeNotifier interface {
@@ -93,6 +109,9 @@ type approvalNotificationService struct {
 	launchID     string
 	launchIDErr  error
 	current      *currentApprovalNotification
+	// cards holds one notification per waiting Overseer card, by
+	// confirmation ID.
+	cards map[string]*agentCardNotification
 }
 
 func newApprovalNotificationService(
@@ -173,10 +192,14 @@ func (service *approvalNotificationService) ServiceShutdown() error {
 	generation := service.generation
 	service.availability = approvalNotificationsStopped
 	old := service.invalidateCurrentLocked()
+	cards := service.forgetCardsLocked()
 	service.mu.Unlock()
 	service.native.OnNotificationResponse(nil)
 	go func() {
 		service.cleanup(old, generation, true)
+		for _, notificationID := range cards {
+			service.cleanup(notificationID, generation, true)
+		}
 		service.nativeMu.Lock()
 		err := service.native.ServiceShutdown()
 		service.nativeMu.Unlock()
@@ -242,9 +265,13 @@ func (service *approvalNotificationService) authorize(generation uint64) {
 	}
 	service.availability = approvalNotificationsReady
 	request, currentGeneration := service.claimDeliveryLocked()
+	cards := service.claimCardDeliveriesLocked()
 	service.mu.Unlock()
 	if request != nil {
 		go service.applyTransition("", request, currentGeneration)
+	}
+	if len(cards) > 0 {
+		go service.applyCardTransition(nil, cards, currentGeneration)
 	}
 }
 
@@ -317,6 +344,10 @@ func (service *approvalNotificationService) handleResponse(result wailsnotificat
 	if !ok || result.Response.CategoryID != approvalNotificationCategoryID {
 		return
 	}
+	if strings.HasPrefix(result.Response.ID, agentConfirmationNotificationIDPrefix) {
+		service.decideCard(result.Response.ID, action == string(domain.CommandExecutionApprove))
+		return
+	}
 
 	service.mu.Lock()
 	current := service.current
@@ -372,6 +403,167 @@ func (service *approvalNotificationService) releaseDecision(notificationID strin
 		service.current.decisionPending = false
 	}
 	service.mu.Unlock()
+}
+
+// observeAgentConfirmations keeps one system notification per waiting
+// Overseer card of event: a new card is notified once, and the notification
+// of a card that ended is removed. The in-app card stays authoritative.
+func (service *approvalNotificationService) observeAgentConfirmations(event AgentConfirmationsEvent) {
+	if service == nil {
+		return
+	}
+	service.mu.Lock()
+	if service.availability == approvalNotificationsStopped {
+		service.mu.Unlock()
+		return
+	}
+	waiting := make(map[string]bool, len(event.Cards))
+	for _, card := range event.Cards {
+		waiting[card.ConfirmationID] = true
+	}
+	var ended []string
+	for id, card := range service.cards {
+		if !waiting[id] {
+			ended = append(ended, card.notificationID)
+			delete(service.cards, id)
+		}
+	}
+	for _, card := range event.Cards {
+		if card.ConfirmationID == "" || service.cards[card.ConfirmationID] != nil {
+			continue
+		}
+		if service.cards == nil {
+			service.cards = make(map[string]*agentCardNotification)
+		}
+		service.cards[card.ConfirmationID] = &agentCardNotification{
+			confirmationID: card.ConfirmationID,
+			notificationID: agentConfirmationNotificationIDPrefix + service.launchID + ":" + card.ConfirmationID,
+			title:          card.Description.Title,
+			body:           truncateRunes(strings.Join(card.Description.Effects, "\n"), approvalNotificationBodyLimit),
+			delivery:       approvalDeliveryWaiting,
+		}
+	}
+	ready := service.claimCardDeliveriesLocked()
+	generation := service.generation
+	service.mu.Unlock()
+	if len(ended) > 0 || len(ready) > 0 {
+		go service.applyCardTransition(ended, ready, generation)
+	}
+}
+
+// claimCardDeliveriesLocked marks every waiting card notification as being
+// sent and returns copies of them, once notifications are authorized.
+func (service *approvalNotificationService) claimCardDeliveriesLocked() []agentCardNotification {
+	if service.availability != approvalNotificationsReady {
+		return nil
+	}
+	var ready []agentCardNotification
+	for _, card := range service.cards {
+		if card.delivery == approvalDeliveryWaiting {
+			card.delivery = approvalDeliveryAttempting
+			ready = append(ready, *card)
+		}
+	}
+	slices.SortFunc(ready, func(a, b agentCardNotification) int { return strings.Compare(a.notificationID, b.notificationID) })
+	return ready
+}
+
+// forgetCardsLocked drops every card notification and returns their IDs.
+func (service *approvalNotificationService) forgetCardsLocked() []string {
+	ids := make([]string, 0, len(service.cards))
+	for _, card := range service.cards {
+		ids = append(ids, card.notificationID)
+	}
+	service.cards = nil
+	return ids
+}
+
+// applyCardTransition removes the notifications of ended cards and sends
+// those of new ones, as applyTransition does for a player request.
+func (service *approvalNotificationService) applyCardTransition(ended []string, ready []agentCardNotification, generation uint64) {
+	for _, notificationID := range ended {
+		service.cleanup(notificationID, generation, false)
+	}
+	for _, card := range ready {
+		service.nativeMu.Lock()
+		service.mu.Lock()
+		current := service.cards[card.confirmationID]
+		canSend := generation == service.generation && service.availability == approvalNotificationsReady &&
+			current != nil && current.notificationID == card.notificationID && current.delivery == approvalDeliveryAttempting
+		service.mu.Unlock()
+		if !canSend {
+			service.nativeMu.Unlock()
+			continue
+		}
+		err := service.native.SendNotificationWithActions(wailsnotifications.NotificationOptions{
+			ID:                card.notificationID,
+			Title:             card.title,
+			Body:              card.body,
+			CategoryID:        approvalNotificationCategoryID,
+			InterruptionLevel: wailsnotifications.InterruptionLevelActive,
+		})
+		service.nativeMu.Unlock()
+
+		service.mu.Lock()
+		if current := service.cards[card.confirmationID]; generation == service.generation && current != nil &&
+			current.notificationID == card.notificationID && current.delivery == approvalDeliveryAttempting {
+			current.delivery = approvalDeliveryDelivered
+			if err != nil {
+				current.delivery = approvalDeliveryFailed
+			}
+		}
+		service.mu.Unlock()
+		if err != nil {
+			service.logFailure("notification.send")
+		}
+	}
+}
+
+// decideCard answers the card a notification shows: APPROVE confirms and
+// REJECT declines through DecideAgentConfirmation. Only the card the
+// notification ID names is decided, once; a decision that did not take keeps
+// the notification for another try.
+func (service *approvalNotificationService) decideCard(notificationID string, confirm bool) {
+	service.mu.Lock()
+	var card *agentCardNotification
+	for _, candidate := range service.cards {
+		if candidate.notificationID == notificationID {
+			card = candidate
+		}
+	}
+	if service.availability == approvalNotificationsStopped || card == nil || card.decisionPending {
+		service.mu.Unlock()
+		return
+	}
+	card.decisionPending = true
+	target := service.target
+	generation := service.generation
+	service.mu.Unlock()
+
+	decided := false
+	if target != nil {
+		decision := "decline"
+		if confirm {
+			decision = "confirm"
+		}
+		decided = target.DecideAgentConfirmation(AgentConfirmationDecisionPayload{
+			ConfirmationID: card.confirmationID, Decision: decision,
+		}).OK
+	}
+
+	service.mu.Lock()
+	if current := service.cards[card.confirmationID]; current != card || generation != service.generation {
+		service.mu.Unlock()
+		return
+	}
+	if !decided {
+		card.decisionPending = false
+		service.mu.Unlock()
+		return
+	}
+	delete(service.cards, card.confirmationID)
+	service.mu.Unlock()
+	go service.cleanup(notificationID, generation, false)
 }
 
 func (service *approvalNotificationService) claimDeliveryLocked() (*approvalNotificationRequest, uint64) {

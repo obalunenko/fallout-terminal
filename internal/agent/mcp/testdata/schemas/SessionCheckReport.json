@@ -1,0 +1,140 @@
+{
+  "type": "object",
+  "description": "Отчёт проверки сессии; тот же, что показывает «ПРОВЕРИТЬ СЕССИЮ» у Смотрителя.",
+  "properties": {
+    "revisions": {
+      "$ref": "#/$defs/fallout.terminal.agent.v1.Revisions",
+      "description": "Ревизии проверенной сессии."
+    },
+    "problems": {
+      "type": "array",
+      "description": "Проблемы, которые нужно исправить.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.agent.v1.SessionFinding"
+      }
+    },
+    "notes": {
+      "type": "array",
+      "description": "Заметки.",
+      "items": {
+        "$ref": "#/$defs/fallout.terminal.agent.v1.SessionFinding"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "fallout.terminal.agent.v1.FindingKind": {
+      "type": "string",
+      "description": "Вид находки проверки сессии.\n\nFINDING_KIND_VALIDATION — Замечание обычной проверки сессии и объекта.\nFINDING_KIND_UNRECOVERABLE_BLOCK — Неисправность блокирует действие или путь, и ничто её не снимает.\nFINDING_KIND_GROUP_MEMBERSHIP — Терминал не входит ни в одну группу или входит в несколько.\nFINDING_KIND_PLAYER_CONFIG_MISSING — Player-config не указан или не загрузился.\nFINDING_KIND_CHARACTER_FIELD — У персонажа пустое имя, интеллект вне 1..10 или повторяющийся ID.\nFINDING_KIND_UNREACHED_STATE — Состояние устройства недостижимо из начального никакими переходами.\nFINDING_KIND_UNUSED_TRANSITION — Переход не запускает ни одна команда, программа восстановления или ссылка восстановления.\nFINDING_KIND_EMPTY_CONTENT — Пустая папка, запись без текста или команда без результата и действия.",
+      "enum": [
+        "FINDING_KIND_VALIDATION",
+        "FINDING_KIND_UNRECOVERABLE_BLOCK",
+        "FINDING_KIND_GROUP_MEMBERSHIP",
+        "FINDING_KIND_PLAYER_CONFIG_MISSING",
+        "FINDING_KIND_CHARACTER_FIELD",
+        "FINDING_KIND_UNREACHED_STATE",
+        "FINDING_KIND_UNUSED_TRANSITION",
+        "FINDING_KIND_EMPTY_CONTENT"
+      ]
+    },
+    "fallout.terminal.agent.v1.FindingSeverity": {
+      "type": "string",
+      "description": "Серьёзность находки проверки.\n\nFINDING_SEVERITY_PROBLEM — Проблема: её нужно исправить до игры.\nFINDING_SEVERITY_NOTE — Заметка: стоит посмотреть, но играть можно.",
+      "enum": [
+        "FINDING_SEVERITY_PROBLEM",
+        "FINDING_SEVERITY_NOTE"
+      ]
+    },
+    "fallout.terminal.agent.v1.Revisions": {
+      "type": "object",
+      "description": "Ревизии состояния, которое отражает результат. 64-битные числа передаются строками JSON.",
+      "properties": {
+        "sessionRevision": {
+          "type": "string",
+          "description": "Ревизия канонической сессии.",
+          "pattern": "^[0-9]+$"
+        },
+        "authoringRevision": {
+          "type": "string",
+          "description": "Ревизия авторского содержимого; передавайте её в based_on_authoring_revision.",
+          "pattern": "^[0-9]+$"
+        },
+        "facilityRevision": {
+          "type": "string",
+          "description": "Ревизия состояния объекта (устройств и неисправностей); передавайте её в based_on_facility_revision.",
+          "pattern": "^[0-9]+$"
+        },
+        "coordinationRevision": {
+          "type": "string",
+          "description": "Ревизия координации игроков и трансляции.",
+          "pattern": "^[0-9]+$"
+        },
+        "broadcastId": {
+          "type": "string",
+          "description": "ID текущей трансляции; пусто, если трансляция не идёт."
+        },
+        "rosterDigest": {
+          "type": "string",
+          "description": "SHA-256 канонического состава персонажей; передавайте его в based_on_roster_digest."
+        },
+        "document": {
+          "type": "string",
+          "description": "Открытый документ: меняется при каждом открытии сессии, даже того же файла или её копии, и никогда — при правке, сохранении или игре; 0, если сессия не открыта. Передавайте его в based_on_document.",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fallout.terminal.agent.v1.SessionFinding": {
+      "type": "object",
+      "description": "Находка проверки сессии с объектом, к которому она относится.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.FindingKind",
+          "description": "Вид находки."
+        },
+        "severity": {
+          "$ref": "#/$defs/fallout.terminal.agent.v1.FindingSeverity",
+          "description": "Серьёзность."
+        },
+        "message": {
+          "type": "string",
+          "description": "Описание по-русски."
+        },
+        "terminalId": {
+          "type": "string",
+          "description": "ID терминала; пусто, если не относится."
+        },
+        "nodeId": {
+          "type": "string",
+          "description": "ID узла меню; пусто, если не относится."
+        },
+        "groupId": {
+          "type": "string",
+          "description": "ID группы терминалов; пусто, если не относится."
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "ID устройства; пусто, если не относится."
+        },
+        "stateId": {
+          "type": "string",
+          "description": "ID состояния устройства; пусто, если не относится."
+        },
+        "transitionId": {
+          "type": "string",
+          "description": "ID перехода устройства; пусто, если не относится."
+        },
+        "conditionId": {
+          "type": "string",
+          "description": "ID неисправности; пусто, если не относится."
+        },
+        "characterId": {
+          "type": "string",
+          "description": "ID персонажа; пусто, если не относится."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

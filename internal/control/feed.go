@@ -120,57 +120,80 @@ func facilityChangeRefusalReason(failure domain.FacilityFailureCode) (domain.Fac
 	}
 }
 
-// facilityTransitionChange records an Overseer card transition of deviceID.
+// The Overseer-side builders below record who made the change. An empty
+// actor reads as the Overseer, so callers that predate the agent keep their
+// attribution.
+
+// facilityChangeActor returns actor, or the Overseer when actor is empty.
+func facilityChangeActor(actor domain.FacilityChangeActor) domain.FacilityChangeActor {
+	return cmp.Or(actor, domain.FacilityChangeActorOverseer)
+}
+
+// facilityTransitionChange records a card transition of deviceID.
 func facilityTransitionChange(
 	previous, resulting *domain.Facility,
 	deviceID, transitionID string,
+	actor domain.FacilityChangeActor,
 ) (domain.FacilityChange, bool) {
 	from, to, ok := movedFacilityDevice(previous, resulting, deviceID)
 	if !ok {
 		return domain.FacilityChange{}, false
 	}
-	return domain.FacilityChange{DeviceID: deviceID, Transition: &domain.FacilityChangeTransition{
+	return domain.FacilityChange{DeviceID: deviceID, Actor: facilityChangeActor(actor), Transition: &domain.FacilityChangeTransition{
 		TransitionID: transitionID, FromStateID: from, ToStateID: to,
 	}}, true
 }
 
-// facilityForcedChange records a state the Overseer forced on deviceID.
-func facilityForcedChange(previous, resulting *domain.Facility, deviceID string) (domain.FacilityChange, bool) {
+// facilityForcedChange records a state forced on deviceID.
+func facilityForcedChange(
+	previous, resulting *domain.Facility,
+	deviceID string,
+	actor domain.FacilityChangeActor,
+) (domain.FacilityChange, bool) {
 	from, to, ok := movedFacilityDevice(previous, resulting, deviceID)
 	if !ok {
 		return domain.FacilityChange{}, false
 	}
 	return domain.FacilityChange{
 		DeviceID: deviceID,
+		Actor:    facilityChangeActor(actor),
 		Forced:   &domain.FacilityChangeForced{FromStateID: from, ToStateID: to},
 	}, true
 }
 
 // facilityFaultChange records a fault switch in the feed of the fault's
 // device. A terminal-scoped fault has no device feed.
-func facilityFaultChange(resulting *domain.Facility, conditionID string) (domain.FacilityChange, bool) {
+func facilityFaultChange(
+	resulting *domain.Facility,
+	conditionID string,
+	actor domain.FacilityChangeActor,
+) (domain.FacilityChange, bool) {
 	condition := facilityCondition(resulting, conditionID)
 	if condition == nil || condition.Device == nil {
 		return domain.FacilityChange{}, false
 	}
-	return domain.FacilityChange{DeviceID: condition.Device.DeviceID, Fault: &domain.FacilityChangeFault{
+	return domain.FacilityChange{DeviceID: condition.Device.DeviceID, Actor: facilityChangeActor(actor), Fault: &domain.FacilityChangeFault{
 		ConditionID: conditionID, Active: condition.CurrentActive,
 	}}, true
 }
 
 // facilityResetChange records a device reset that changed deviceID's state or
 // its device-scoped faults.
-func facilityResetChange(previous, resulting *domain.Facility, deviceID string) (domain.FacilityChange, bool) {
+func facilityResetChange(
+	previous, resulting *domain.Facility,
+	deviceID string,
+	actor domain.FacilityChangeActor,
+) (domain.FacilityChange, bool) {
 	reset, ok := facilityDeviceReset(previous, resulting, deviceID)
 	if !ok {
 		return domain.FacilityChange{}, false
 	}
-	return domain.FacilityChange{DeviceID: deviceID, Reset: reset}, true
+	return domain.FacilityChange{DeviceID: deviceID, Actor: facilityChangeActor(actor), Reset: reset}, true
 }
 
 // facilitySceneResetChanges records one scene-reset entry per changed device,
 // in device ID order.
-func facilitySceneResetChanges(previous, resulting *domain.Facility) []domain.FacilityChange {
+func facilitySceneResetChanges(previous, resulting *domain.Facility, actor domain.FacilityChangeActor) []domain.FacilityChange {
 	if resulting == nil {
 		return nil
 	}
@@ -182,7 +205,7 @@ func facilitySceneResetChanges(previous, resulting *domain.Facility) []domain.Fa
 	var changes []domain.FacilityChange
 	for _, deviceID := range deviceIDs {
 		if reset, ok := facilityDeviceReset(previous, resulting, deviceID); ok {
-			changes = append(changes, domain.FacilityChange{DeviceID: deviceID, SceneReset: reset})
+			changes = append(changes, domain.FacilityChange{DeviceID: deviceID, Actor: facilityChangeActor(actor), SceneReset: reset})
 		}
 	}
 	return changes

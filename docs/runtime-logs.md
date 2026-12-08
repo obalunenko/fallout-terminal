@@ -67,6 +67,33 @@ categories, revisions, and counts. Rejected, failed, declined, stale, superseded
 outcomes are logged as warnings; the rest are informational. The full vocabulary is defined in
 [the runtime audit contract](../specs/034-overseer-runtime-logs/contracts/runtime-audit.md).
 
+<a id="agent-records"></a>Requests from Claude through the local agent endpoint
+([agent-access.md](agent-access.md)) add `agent.*` records with `source: claude`:
+
+- `agent.request` and `agent.outcome` for every call that changes or tries to change state, sharing
+  a `correlation_id`, with the tool, the action, log-safe target IDs, and revisions before and
+  after; a refused confirmation retry has the action `confirmation_retry` and a `failure` such as
+  `request_state_expired` or `unknown_confirmation`; a call the endpoint refuses before it reaches
+  its tool has a `failure` of `request_too_large`, `invalid_request`, or `invalid_params`;
+  the `outcome` is `applied`, `not_applied`, or `partially_applied`, the last for a batch of live
+  actions that stopped part way, with `applied_actions` counting the actions that applied and a
+  `failure` saying why the next one did not apply (`rejected` when it went stale or the request
+  ended, never `cancelled`);
+- `agent.confirmation` with the confirmation path (`dialog_task`, `overseer_card`, or
+  `dialog_mrtr`) and its outcome;
+- `agent.reads`, one record per tool per minute with a `count`, instead of one record per read;
+- `agent.busy`, one record per tool per minute with a `count` of the calls that would change state
+  and were refused because the endpoint was busy;
+- `agent.access.enabled`, `agent.access.disabled`, `agent.access.key_replaced`, and
+  `agent.access.listen_failed` with a `category`;
+- `agent.connection.opened` and `agent.connection.closed` with a random `stream_id` and
+  `open_streams`;
+- `agent.auth.refused` with a `category` (`host`, `origin`, `key`, `in_flight`, or `stream_limit`),
+  at most once per category per minute.
+
+Agent records never contain the access key, `requestState`, file paths, display names, or authored
+text. A failing log sink never changes the outcome of Claude's request.
+
 Logs never contain credentials, player or provider secrets, character or display names, terminal
 or command text, command output, navigation targets, hacking candidates, passwords, board content,
 or raw dependency errors.

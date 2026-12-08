@@ -15,7 +15,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/domain"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/nav"
@@ -201,6 +200,15 @@ type AuditEvent struct {
 	AttemptsMax      int
 	AttemptsLeft     int
 	Facility         *FacilityAuditFacts
+	// NodeID is the folder or entry a navigation request opens. It is set
+	// only when the active terminal's menu holds the node, so it is always an
+	// authored identifier.
+	NodeID string
+	// CharacterID is the character SessionID held when the event was
+	// committed: the one it holds after the commit or, when the commit
+	// released it, the one it held before. It is a stable roster ID, never a
+	// display name, and empty for a session without a character.
+	CharacterID domain.CharacterID
 }
 
 type playerActionAuditContext struct {
@@ -435,6 +443,93 @@ func (service *Service) Snapshot() *domain.MasterCoordinationState {
 	service.mu.RLock()
 	defer service.mu.RUnlock()
 	return domain.CloneMasterCoordinationState(masterSnapshot(&service.runtime))
+}
+
+// ActivePuzzle identifies the hacking puzzle on the active terminal and how
+// far it got. It never reveals the puzzle's answer.
+type ActivePuzzle struct {
+	// ID is the puzzle's generation ID, or empty when no terminal is active
+	// or the active terminal has no puzzle. It stays the same while the
+	// puzzle is solved or failed and changes only when a new puzzle is
+	// generated. Every public pattern ID already encodes it.
+	ID string
+	// Solved reports a puzzle the players or the GM solved; Failed, one the
+	// players locked out.
+	Solved bool
+	Failed bool
+}
+
+// activePuzzleOf returns the puzzle of terminal, or the zero ActivePuzzle
+// when it has none.
+func activePuzzleOf(terminal *domain.TerminalRuntime) ActivePuzzle {
+	if terminal == nil || terminal.Hack == nil {
+		return ActivePuzzle{}
+	}
+	return ActivePuzzle{ID: terminal.Hack.GenerationID, Solved: terminal.Hack.Solved, Failed: terminal.Hack.Failed}
+}
+
+// ErrHackStale refuses a trusted hacking operation decided on a puzzle that
+// the active terminal no longer shows at that stage: another terminal became
+// active, or the puzzle was replaced, solved, or locked out meanwhile.
+var ErrHackStale = errors.New("hacking puzzle changed after the operation was decided")
+
+// errNoActivePuzzle refuses a hacking operation with no puzzle to act on.
+var errNoActivePuzzle = errors.New("no active hacking puzzle")
+
+// PuzzleExpectation is the active terminal and its puzzle as a trusted
+// hacking operation was decided on them, for example when an Overseer action
+// waited for the GM's confirmation.
+type PuzzleExpectation struct {
+	TerminalID string
+	Puzzle     ActivePuzzle
+}
+
+// holds reports whether the active terminal of broadcast and its puzzle are
+// the expected ones. A nil expectation always holds.
+func (expected *PuzzleExpectation) holds(broadcast *domain.LiveBroadcast) bool {
+	if expected == nil {
+		return true
+	}
+	if broadcast == nil || broadcast.ActiveTerminalID == nil || *broadcast.ActiveTerminalID != expected.TerminalID {
+		return false
+	}
+	return activePuzzleOf(activeTerminalRuntime(broadcast)) == expected.Puzzle
+}
+
+// PlayState is what the coordinator holds of the running broadcast beyond
+// its Overseer projection: the hacking puzzle on the active terminal and the
+// route the players' «НАЗАД» returns along.
+type PlayState struct {
+	Puzzle ActivePuzzle
+	// ReturnRoute lists the terminal IDs of the broadcast's return route in
+	// stack order: «НАЗАД» returns to the last one first. It is empty when
+	// «НАЗАД» returns nowhere. A terminal activation or clear drops it.
+	ReturnRoute []string
+	// RuntimeTerminals lists, sorted, the terminals the broadcast keeps a
+	// runtime for: the active one and every one whose progress a switch
+	// preserved. An authoring change cannot remove them while it runs.
+	RuntimeTerminals []string
+}
+
+// SnapshotWithPlay returns Snapshot together with the PlayState, read under
+// one lock so that both belong to the snapshot's broadcast and active
+// terminal.
+func (service *Service) SnapshotWithPlay() (*domain.MasterCoordinationState, PlayState) {
+	service.mu.RLock()
+	defer service.mu.RUnlock()
+	play := PlayState{Puzzle: activePuzzleOf(activeTerminalRuntime(service.runtime.Broadcast))}
+	if broadcast := service.runtime.Broadcast; broadcast != nil {
+		for _, point := range broadcast.Route {
+			play.ReturnRoute = append(play.ReturnRoute, point.TerminalID)
+		}
+		for terminalID, terminal := range broadcast.TerminalRuntimes {
+			if terminal != nil {
+				play.RuntimeTerminals = append(play.RuntimeTerminals, terminalID)
+			}
+		}
+		slices.Sort(play.RuntimeTerminals)
+	}
+	return domain.CloneMasterCoordinationState(masterSnapshot(&service.runtime)), play
 }
 
 // ReplaceTerminalGroups serializes one trusted complete-set replacement with
@@ -866,9 +961,10 @@ func (service *Service) DeleteCharacter(payload domain.CharacterDeletePayload) (
 }
 
 // RenameLogicalSession changes only the process-local technical label. The
-// trimmed label remains unique across all recognized sessions.
+// trimmed label remains unique across all recognized sessions. A refusal is
+// the *RenameRefusal CheckRenameLogicalSession gives for the state it met.
 func (service *Service) RenameLogicalSession(sessionID domain.LogicalSessionID, fallbackName string) (*domain.MasterCoordinationState, error) {
-	fallbackName, err := validatedCoordinationName(fallbackName, "session fallback name")
+	fallbackName, err := FallbackName(fallbackName)
 	if err != nil {
 		return service.Snapshot(), err
 	}
@@ -876,22 +972,13 @@ func (service *Service) RenameLogicalSession(sessionID domain.LogicalSessionID, 
 	var state *domain.MasterCoordinationState
 	var renameErr error
 	result := service.commit(func(runtime *domain.ProcessRuntime) transition {
+		state = masterSnapshot(runtime)
+		if _, renameErr = CheckRenameLogicalSession(state, sessionID, fallbackName); renameErr != nil {
+			return transition{}
+		}
 		session := runtime.SessionsByID[sessionID]
-		if session == nil {
-			state = masterSnapshot(runtime)
-			renameErr = fmt.Errorf("logical session %q does not exist", sessionID)
-			return transition{}
-		}
 		if session.FallbackName == fallbackName {
-			state = masterSnapshot(runtime)
 			return transition{}
-		}
-		for candidateID, candidate := range runtime.SessionsByID {
-			if candidateID != sessionID && candidate != nil && candidate.FallbackName == fallbackName {
-				state = masterSnapshot(runtime)
-				renameErr = fmt.Errorf("session fallback name %q is already in use", fallbackName)
-				return transition{}
-			}
 		}
 		session.FallbackName = fallbackName
 		state = masterSnapshot(runtime)
@@ -907,28 +994,15 @@ func (service *Service) AssignCharacter(sessionID domain.LogicalSessionID, chara
 	var state *domain.MasterCoordinationState
 	var assignErr error
 	result := service.commit(func(runtime *domain.ProcessRuntime) transition {
-		broadcast := runtime.Broadcast
-		session := runtime.SessionsByID[sessionID]
-		switch {
-		case broadcast == nil:
-			assignErr = fmt.Errorf("no broadcast is active")
-		case session == nil:
-			assignErr = fmt.Errorf("logical session %q does not exist", sessionID)
-		case runtime.RosterByID[characterID] == nil:
-			assignErr = fmt.Errorf("character %q does not exist", characterID)
-		case sessionAssigned(broadcast, sessionID):
-			assignErr = fmt.Errorf("logical session %q already has a character", sessionID)
-		case characterClaimed(broadcast, characterID):
-			assignErr = fmt.Errorf("character %q is currently claimed", characterID)
-		}
-		if assignErr != nil {
-			state = masterSnapshot(runtime)
+		state = masterSnapshot(runtime)
+		if assignErr = CheckAssignCharacter(state, sessionID, characterID); assignErr != nil {
 			return transition{}
 		}
+		broadcast := runtime.Broadcast
 		ensureAssignmentIndexes(broadcast)
 		broadcast.AssignmentsBySession[sessionID] = characterID
 		broadcast.SessionByCharacter[characterID] = sessionID
-		if broadcast.ControllerSessionID == nil && len(session.ConnectionIDs) > 0 {
+		if broadcast.ControllerSessionID == nil && len(runtime.SessionsByID[sessionID].ConnectionIDs) > 0 {
 			controller := sessionID
 			broadcast.ControllerSessionID = &controller
 		}
@@ -947,23 +1021,12 @@ func (service *Service) ReleaseCharacter(sessionID domain.LogicalSessionID) (*do
 	var state *domain.MasterCoordinationState
 	var releaseErr error
 	result := service.commit(func(runtime *domain.ProcessRuntime) transition {
+		state = masterSnapshot(runtime)
+		if releaseErr = CheckReleaseCharacter(state, sessionID); releaseErr != nil {
+			return transition{}
+		}
 		broadcast := runtime.Broadcast
-		if broadcast == nil {
-			releaseErr = fmt.Errorf("no broadcast is active")
-			state = masterSnapshot(runtime)
-			return transition{}
-		}
-		if runtime.SessionsByID[sessionID] == nil {
-			releaseErr = fmt.Errorf("logical session %q does not exist", sessionID)
-			state = masterSnapshot(runtime)
-			return transition{}
-		}
-		characterID, assigned := broadcast.AssignmentsBySession[sessionID]
-		if !assigned {
-			releaseErr = fmt.Errorf("logical session %q has no character", sessionID)
-			state = masterSnapshot(runtime)
-			return transition{}
-		}
+		characterID := broadcast.AssignmentsBySession[sessionID]
 		delete(broadcast.AssignmentsBySession, sessionID)
 		delete(broadcast.SessionByCharacter, characterID)
 		clearControllerIfSession(broadcast, sessionID)
@@ -981,22 +1044,12 @@ func (service *Service) MoveCharacter(characterID domain.CharacterID, toSessionI
 	var state *domain.MasterCoordinationState
 	var moveErr error
 	result := service.commit(func(runtime *domain.ProcessRuntime) transition {
-		broadcast := runtime.Broadcast
-		switch {
-		case broadcast == nil:
-			moveErr = fmt.Errorf("no broadcast is active")
-		case runtime.RosterByID[characterID] == nil:
-			moveErr = fmt.Errorf("character %q does not exist", characterID)
-		case runtime.SessionsByID[toSessionID] == nil:
-			moveErr = fmt.Errorf("logical session %q does not exist", toSessionID)
-		case sessionAssigned(broadcast, toSessionID):
-			moveErr = fmt.Errorf("logical session %q already has a character", toSessionID)
-		}
-		if moveErr != nil {
-			state = masterSnapshot(runtime)
+		state = masterSnapshot(runtime)
+		if moveErr = CheckMoveCharacter(state, characterID, toSessionID); moveErr != nil {
 			return transition{}
 		}
 
+		broadcast := runtime.Broadcast
 		ensureAssignmentIndexes(broadcast)
 		if fromSessionID, claimed := characterOwner(broadcast, characterID); claimed {
 			delete(broadcast.AssignmentsBySession, fromSessionID)
@@ -1018,24 +1071,12 @@ func (service *Service) SetActiveController(sessionID domain.LogicalSessionID) (
 	var state *domain.MasterCoordinationState
 	var controllerErr error
 	result := service.commit(func(runtime *domain.ProcessRuntime) transition {
-		broadcast := runtime.Broadcast
-		session := runtime.SessionsByID[sessionID]
-		switch {
-		case broadcast == nil:
-			controllerErr = fmt.Errorf("no broadcast is active")
-		case session == nil:
-			controllerErr = fmt.Errorf("logical session %q does not exist", sessionID)
-		case !sessionAssigned(broadcast, sessionID):
-			controllerErr = fmt.Errorf("logical session %q has no character", sessionID)
-		case len(session.ConnectionIDs) == 0:
-			controllerErr = fmt.Errorf("logical session %q is disconnected", sessionID)
-		}
-		if controllerErr != nil {
-			state = masterSnapshot(runtime)
+		state = masterSnapshot(runtime)
+		if controllerErr = CheckSetActiveController(state, sessionID); controllerErr != nil {
 			return transition{}
 		}
+		broadcast := runtime.Broadcast
 		if broadcast.ControllerSessionID != nil && *broadcast.ControllerSessionID == sessionID {
-			state = masterSnapshot(runtime)
 			return transition{}
 		}
 		controller := sessionID
@@ -1941,6 +1982,18 @@ func (service *Service) RefreshActiveTerminal(target domain.TerminalTarget) (*do
 // from the trusted desktop boundary; every unrelated coordinator field and
 // runtime slot remains on the transaction's private clone unchanged.
 func (service *Service) ResetFailedHack(target domain.TerminalTarget) (*domain.MasterCoordinationState, error) {
+	return service.resetFailedHack(target, nil)
+}
+
+// ResetExpectedFailedHack is ResetFailedHack for a reset decided on expected.
+// In the commit that would replace the puzzle it refuses with ErrHackStale
+// when the active terminal or its puzzle is not the expected one, so a newer
+// locked-out puzzle is never replaced unseen.
+func (service *Service) ResetExpectedFailedHack(target domain.TerminalTarget, expected PuzzleExpectation) (*domain.MasterCoordinationState, error) {
+	return service.resetFailedHack(target, &expected)
+}
+
+func (service *Service) resetFailedHack(target domain.TerminalTarget, expected *PuzzleExpectation) (*domain.MasterCoordinationState, error) {
 	target.TerminalID = strings.TrimSpace(target.TerminalID)
 	if target.TerminalID == "" {
 		return service.Snapshot(), fmt.Errorf("terminal ID must not be blank")
@@ -1949,45 +2002,12 @@ func (service *Service) ResetFailedHack(target domain.TerminalTarget) (*domain.M
 	var state *domain.MasterCoordinationState
 	var resetErr error
 	result := service.commit(func(runtime *domain.ProcessRuntime) transition {
-		broadcast := runtime.Broadcast
-		active := activeTerminalRuntime(broadcast)
-		if broadcast == nil || broadcast.ActiveTerminalID == nil || active == nil {
-			state = masterSnapshot(runtime)
-			resetErr = fmt.Errorf("no terminal is active")
-			return transition{}
-		}
-		if *broadcast.ActiveTerminalID != target.TerminalID || active.TerminalID != target.TerminalID {
-			state = masterSnapshot(runtime)
-			resetErr = fmt.Errorf("failed hacking puzzle reset is stale")
-			return transition{}
-		}
-		if active.Lifecycle != domain.TerminalLifecycleActive || active.Hack == nil || !active.Hack.Failed || active.Hack.Solved {
-			state = masterSnapshot(runtime)
-			resetErr = fmt.Errorf("active hacking puzzle is not failed")
-			return transition{}
-		}
-		lifecycle, ok := service.terminals.(failedHackLifecycle)
-		if !ok {
-			state = masterSnapshot(runtime)
-			resetErr = fmt.Errorf("failed hacking puzzle lifecycle is unavailable")
-			return transition{}
-		}
-
-		replacement, projection := lifecycle.ResetFailedHack(active, target)
-		if replacement == nil || projection == nil || replacement.TerminalID != target.TerminalID || replacement.Hack == nil || replacement.Hack.Failed || replacement.Hack.Solved {
-			state = masterSnapshot(runtime)
-			resetErr = fmt.Errorf("failed hacking puzzle could not be reset")
-			return transition{}
-		}
-		replacement.Lifecycle = domain.TerminalLifecycleActive
-		broadcast.TerminalRuntimes[target.TerminalID] = replacement
-		projection = service.terminals.ProjectFacility(replacement, runtime.Facility)
-		if projection == nil {
-			state = masterSnapshot(runtime)
-			resetErr = fmt.Errorf("failed hacking puzzle could not be projected")
-			return transition{}
-		}
+		projection, err := service.replaceFailedHack(runtime, target, expected)
 		state = masterSnapshot(runtime)
+		if err != nil {
+			resetErr = err
+			return transition{}
+		}
 		effects := stateEffects(runtime)
 		effects = append(effects, Effect{Live: projection})
 		return transition{accepted: true, effects: effects}
@@ -1997,6 +2017,48 @@ func (service *Service) ResetFailedHack(target domain.TerminalTarget) (*domain.M
 	}
 	state.Revision = result.revision
 	return domain.CloneMasterCoordinationState(state), resetErr
+}
+
+// replaceFailedHack replaces, in runtime, the failed hacking puzzle of the
+// active terminal that target names with a fresh one and returns the
+// terminal's facility projection. It refuses with ErrHackStale when expected
+// does not hold, and with another error when the terminal is not active, its
+// puzzle is not failed, or the puzzle cannot be reset or projected.
+func (service *Service) replaceFailedHack(
+	runtime *domain.ProcessRuntime,
+	target domain.TerminalTarget,
+	expected *PuzzleExpectation,
+) (*domain.PublicLiveState, error) {
+	broadcast := runtime.Broadcast
+	active := activeTerminalRuntime(broadcast)
+	if !expected.holds(broadcast) {
+		return nil, ErrHackStale
+	}
+	if broadcast == nil || broadcast.ActiveTerminalID == nil || active == nil {
+		return nil, fmt.Errorf("no terminal is active")
+	}
+	if *broadcast.ActiveTerminalID != target.TerminalID || active.TerminalID != target.TerminalID {
+		return nil, fmt.Errorf("failed hacking puzzle reset is stale")
+	}
+	if active.Lifecycle != domain.TerminalLifecycleActive || active.Hack == nil || !active.Hack.Failed || active.Hack.Solved {
+		return nil, fmt.Errorf("active hacking puzzle is not failed")
+	}
+	lifecycle, ok := service.terminals.(failedHackLifecycle)
+	if !ok {
+		return nil, fmt.Errorf("failed hacking puzzle lifecycle is unavailable")
+	}
+
+	replacement, projection := lifecycle.ResetFailedHack(active, target)
+	if replacement == nil || projection == nil || replacement.TerminalID != target.TerminalID || replacement.Hack == nil || replacement.Hack.Failed || replacement.Hack.Solved {
+		return nil, fmt.Errorf("failed hacking puzzle could not be reset")
+	}
+	replacement.Lifecycle = domain.TerminalLifecycleActive
+	broadcast.TerminalRuntimes[target.TerminalID] = replacement
+	projection = service.terminals.ProjectFacility(replacement, runtime.Facility)
+	if projection == nil {
+		return nil, fmt.Errorf("failed hacking puzzle could not be projected")
+	}
+	return projection, nil
 }
 
 // ReplaceFacility installs the validated facility aggregate for a newly
@@ -2825,9 +2887,30 @@ func (service *Service) rejectRecognizedPlayerAction(
 // ForceHackSuccess executes the exact private Overseer operation inside the
 // coordinator order. It spends no attempt and grants no player authority.
 func (service *Service) ForceHackSuccess() (*domain.PublicHackState, bool) {
+	state, err := service.forceHackSuccess(nil)
+	return state, err == nil
+}
+
+// ForceExpectedHackSuccess is ForceHackSuccess for a completion decided on
+// expected. In the commit that would complete the puzzle it refuses with
+// ErrHackStale when the active terminal or its puzzle is not the expected
+// one, so the puzzle of a terminal the GM shows meanwhile is never solved.
+func (service *Service) ForceExpectedHackSuccess(expected PuzzleExpectation) (*domain.PublicHackState, error) {
+	return service.forceHackSuccess(&expected)
+}
+
+func (service *Service) forceHackSuccess(expected *PuzzleExpectation) (*domain.PublicHackState, error) {
 	var state *domain.PublicHackState
+	forceErr := errNoActivePuzzle
 	result := service.commit(func(runtime *domain.ProcessRuntime) transition {
-		if service.trustedHack == nil || runtime.Broadcast == nil {
+		if service.trustedHack == nil {
+			return transition{}
+		}
+		if !expected.holds(runtime.Broadcast) {
+			forceErr = ErrHackStale
+			return transition{}
+		}
+		if runtime.Broadcast == nil {
 			return transition{}
 		}
 		terminal := activeTerminalRuntime(runtime.Broadcast)
@@ -2848,9 +2931,9 @@ func (service *Service) ForceHackSuccess() (*domain.PublicHackState, bool) {
 		}
 	})
 	if !result.accepted {
-		return nil, false
+		return nil, forceErr
 	}
-	return clonePublicHackState(state), true
+	return clonePublicHackState(state), nil
 }
 
 func (service *Service) nextID() string {
@@ -2891,6 +2974,7 @@ func (service *Service) commit(apply func(*domain.ProcessRuntime) transition) tr
 		result.boundary(revision)
 	}
 	for _, effect := range result.effects {
+		stampAuditCharacters(effect.Audit, before, &service.runtime)
 		service.enqueue(detachEffect(effect, revision))
 	}
 	if result.accepted {
@@ -2958,17 +3042,6 @@ func nextFallbackName(runtime *domain.ProcessRuntime) string {
 			return candidate
 		}
 	}
-}
-
-func validatedCoordinationName(value string, label string) (string, error) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "", fmt.Errorf("%s must not be blank", label)
-	}
-	if utf8.RuneCountInString(value) > 80 {
-		return "", fmt.Errorf("%s must not exceed 80 characters", label)
-	}
-	return value, nil
 }
 
 func ensureAssignmentIndexes(broadcast *domain.LiveBroadcast) {
@@ -3353,11 +3426,6 @@ func characterOwner(broadcast *domain.LiveBroadcast, characterID domain.Characte
 		}
 	}
 	return "", false
-}
-
-func characterClaimed(broadcast *domain.LiveBroadcast, characterID domain.CharacterID) bool {
-	_, claimed := characterOwner(broadcast, characterID)
-	return claimed
 }
 
 func clearControllerIfSession(broadcast *domain.LiveBroadcast, sessionID domain.LogicalSessionID) {
@@ -4049,6 +4117,31 @@ func roleForSession(broadcast *domain.LiveBroadcast, sessionID domain.LogicalSes
 	return domain.PlayerRoleObserver
 }
 
+// stampAuditCharacters gives each event of a logical session the character
+// the session held when the event was committed: the one it holds in after
+// or, when the commit released it, the one it held in before.
+func stampAuditCharacters(events []AuditEvent, before, after *domain.ProcessRuntime) {
+	for index := range events {
+		event := &events[index]
+		if event.SessionID == "" || event.CharacterID != "" {
+			continue
+		}
+		if characterID, ok := assignedCharacterID(after, event.SessionID); ok {
+			event.CharacterID = characterID
+		} else if characterID, ok := assignedCharacterID(before, event.SessionID); ok {
+			event.CharacterID = characterID
+		}
+	}
+}
+
+func assignedCharacterID(runtime *domain.ProcessRuntime, sessionID domain.LogicalSessionID) (domain.CharacterID, bool) {
+	if runtime.Broadcast == nil {
+		return "", false
+	}
+	characterID, assigned := runtime.Broadcast.AssignmentsBySession[sessionID]
+	return characterID, assigned
+}
+
 func assignedCharacter(runtime *domain.ProcessRuntime, sessionID domain.LogicalSessionID) *domain.CharacterRosterEntry {
 	if runtime.Broadcast == nil {
 		return nil
@@ -4148,6 +4241,7 @@ func newPlayerActionAuditContextForSession(
 		event.Role = roleForSession(runtime.Broadcast, sessionID)
 		if runtime.Broadcast.ActiveTerminalID != nil && *runtime.Broadcast.ActiveTerminalID == command.TerminalID {
 			event.TerminalID = *runtime.Broadcast.ActiveTerminalID
+			event.NodeID = navigationAuditNode(activeTerminalRuntime(runtime.Broadcast), command)
 		}
 	}
 	context := playerActionAuditContext{request: event}
@@ -4211,6 +4305,19 @@ func (context playerActionAuditContext) events(
 		outcome.Role = roleForSession(runtime.Broadcast, outcome.SessionID)
 	}
 	return []AuditEvent{request, outcome}
+}
+
+// navigationAuditNode returns the folder or entry a navigation request
+// opens when terminal's menu holds it, and "" otherwise.
+func navigationAuditNode(terminal *domain.TerminalRuntime, command domain.RuntimeCommand) string {
+	if terminal == nil || command.Kind != domain.RuntimeCommandNavigate ||
+		(command.Action != "enter" && command.Action != "entry") {
+		return ""
+	}
+	if _, ok := findContentNode(&terminal.Tree, command.NodeID); !ok {
+		return ""
+	}
+	return command.NodeID
 }
 
 func playerActionAuditMode(command domain.RuntimeCommand) string {

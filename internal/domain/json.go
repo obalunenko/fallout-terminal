@@ -38,6 +38,21 @@ var (
 
 // DecodePlayerConfig strictly decodes one standalone version-1 authored roster.
 func DecodePlayerConfig(data []byte) (PlayerConfig, error) {
+	config, err := DecodePlayerConfigForCheck(data)
+	if err != nil {
+		return PlayerConfig{}, err
+	}
+	if err := ValidatePlayerConfig(config); err != nil {
+		return PlayerConfig{}, fmt.Errorf("validate player config: %w", err)
+	}
+	return config, nil
+}
+
+// DecodePlayerConfigForCheck decodes one standalone version-1 roster as
+// DecodePlayerConfig does, but leaves its characters unvalidated, so the
+// session check can name each character with a missing or out-of-range
+// field (FR-047). The application never loads a roster decoded this way.
+func DecodePlayerConfigForCheck(data []byte) (PlayerConfig, error) {
 	var wire playerConfigWire
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -54,9 +69,6 @@ func DecodePlayerConfig(data []byte) (PlayerConfig, error) {
 	config, err := wire.canonical()
 	if err != nil {
 		return PlayerConfig{}, fmt.Errorf("decode player config: %w", err)
-	}
-	if err := ValidatePlayerConfig(config); err != nil {
-		return PlayerConfig{}, fmt.Errorf("validate player config: %w", err)
 	}
 	return config, nil
 }

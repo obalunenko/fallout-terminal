@@ -345,16 +345,16 @@ func TestFacilityChangeBuildersRecordWhatChanged(t *testing.T) {
 					feedDevice(t, facility, "door").CurrentStateID = "open"
 					feedCondition(t, facility, "door-alarm").CurrentActive = true
 				})
-				return feedOne(facilityTransitionChange(initial, resulting, "door", "open"))
+				return feedOne(facilityTransitionChange(initial, resulting, "door", "open", domain.FacilityChangeActorOverseer))
 			},
-			want: []domain.FacilityChange{{DeviceID: "door", Transition: &domain.FacilityChangeTransition{
+			want: []domain.FacilityChange{{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Transition: &domain.FacilityChangeTransition{
 				TransitionID: "open", FromStateID: "sealed", ToStateID: "open",
 			}}},
 		},
 		{
 			name: "card transition that left the device in place",
 			build: func(t *testing.T) []domain.FacilityChange {
-				return feedOne(facilityTransitionChange(initial, feedFacility(), "door", "open"))
+				return feedOne(facilityTransitionChange(initial, feedFacility(), "door", "open", domain.FacilityChangeActorOverseer))
 			},
 		},
 		{
@@ -363,16 +363,16 @@ func TestFacilityChangeBuildersRecordWhatChanged(t *testing.T) {
 				resulting := feedFacilityWith(func(facility *domain.Facility) {
 					feedDevice(t, facility, "power").CurrentStateID = "offline"
 				})
-				return feedOne(facilityForcedChange(initial, resulting, "power"))
+				return feedOne(facilityForcedChange(initial, resulting, "power", domain.FacilityChangeActorOverseer))
 			},
-			want: []domain.FacilityChange{{DeviceID: "power", Forced: &domain.FacilityChangeForced{
+			want: []domain.FacilityChange{{DeviceID: "power", Actor: domain.FacilityChangeActorOverseer, Forced: &domain.FacilityChangeForced{
 				FromStateID: "online", ToStateID: "offline",
 			}}},
 		},
 		{
 			name: "forced change of a missing device",
 			build: func(t *testing.T) []domain.FacilityChange {
-				return feedOne(facilityForcedChange(initial, feedFacility(), "lamp"))
+				return feedOne(facilityForcedChange(initial, feedFacility(), "lamp", domain.FacilityChangeActorOverseer))
 			},
 		},
 		{
@@ -381,31 +381,31 @@ func TestFacilityChangeBuildersRecordWhatChanged(t *testing.T) {
 				resulting := feedFacilityWith(func(facility *domain.Facility) {
 					feedCondition(t, facility, "door-jam").CurrentActive = true
 				})
-				return feedOne(facilityFaultChange(resulting, "door-jam"))
+				return feedOne(facilityFaultChange(resulting, "door-jam", domain.FacilityChangeActorOverseer))
 			},
-			want: []domain.FacilityChange{{DeviceID: "door", Fault: &domain.FacilityChangeFault{
+			want: []domain.FacilityChange{{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Fault: &domain.FacilityChangeFault{
 				ConditionID: "door-jam", Active: true,
 			}}},
 		},
 		{
 			name: "fault switched off records the resulting position",
 			build: func(t *testing.T) []domain.FacilityChange {
-				return feedOne(facilityFaultChange(feedFacility(), "door-jam"))
+				return feedOne(facilityFaultChange(feedFacility(), "door-jam", domain.FacilityChangeActorOverseer))
 			},
-			want: []domain.FacilityChange{{DeviceID: "door", Fault: &domain.FacilityChangeFault{
+			want: []domain.FacilityChange{{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Fault: &domain.FacilityChangeFault{
 				ConditionID: "door-jam", Active: false,
 			}}},
 		},
 		{
 			name: "terminal fault has no device feed",
 			build: func(t *testing.T) []domain.FacilityChange {
-				return feedOne(facilityFaultChange(feedFacility(), "screen-noise"))
+				return feedOne(facilityFaultChange(feedFacility(), "screen-noise", domain.FacilityChangeActorOverseer))
 			},
 		},
 		{
 			name: "missing fault",
 			build: func(t *testing.T) []domain.FacilityChange {
-				return feedOne(facilityFaultChange(feedFacility(), "lamp-flicker"))
+				return feedOne(facilityFaultChange(feedFacility(), "lamp-flicker", domain.FacilityChangeActorOverseer))
 			},
 		},
 		{
@@ -420,9 +420,9 @@ func TestFacilityChangeBuildersRecordWhatChanged(t *testing.T) {
 				resulting := feedFacilityWith(func(facility *domain.Facility) {
 					feedCondition(t, facility, "screen-noise").CurrentActive = true
 				})
-				return feedOne(facilityResetChange(previous, resulting, "door"))
+				return feedOne(facilityResetChange(previous, resulting, "door", domain.FacilityChangeActorOverseer))
 			},
-			want: []domain.FacilityChange{{DeviceID: "door", Reset: &domain.FacilityChangeReset{
+			want: []domain.FacilityChange{{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Reset: &domain.FacilityChangeReset{
 				FromStateID: "open", ToStateID: "sealed", ConditionIDs: []string{"door-alarm", "door-jam"},
 			}}},
 		},
@@ -432,16 +432,16 @@ func TestFacilityChangeBuildersRecordWhatChanged(t *testing.T) {
 				previous := feedFacilityWith(func(facility *domain.Facility) {
 					feedCondition(t, facility, "door-jam").CurrentActive = true
 				})
-				return feedOne(facilityResetChange(previous, feedFacility(), "door"))
+				return feedOne(facilityResetChange(previous, feedFacility(), "door", domain.FacilityChangeActorOverseer))
 			},
-			want: []domain.FacilityChange{{DeviceID: "door", Reset: &domain.FacilityChangeReset{
+			want: []domain.FacilityChange{{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, Reset: &domain.FacilityChangeReset{
 				FromStateID: "sealed", ToStateID: "sealed", ConditionIDs: []string{"door-jam"},
 			}}},
 		},
 		{
 			name: "device reset that changed nothing",
 			build: func(t *testing.T) []domain.FacilityChange {
-				return feedOne(facilityResetChange(initial, feedFacility(), "door"))
+				return feedOne(facilityResetChange(initial, feedFacility(), "door", domain.FacilityChangeActorOverseer))
 			},
 		},
 		{
@@ -453,13 +453,13 @@ func TestFacilityChangeBuildersRecordWhatChanged(t *testing.T) {
 					feedCondition(t, facility, "door-alarm").CurrentActive = true
 					feedCondition(t, facility, "screen-noise").CurrentActive = true
 				})
-				return facilitySceneResetChanges(previous, feedFacility())
+				return facilitySceneResetChanges(previous, feedFacility(), domain.FacilityChangeActorOverseer)
 			},
 			want: []domain.FacilityChange{
-				{DeviceID: "door", SceneReset: &domain.FacilityChangeReset{
+				{DeviceID: "door", Actor: domain.FacilityChangeActorOverseer, SceneReset: &domain.FacilityChangeReset{
 					FromStateID: "open", ToStateID: "sealed", ConditionIDs: []string{"door-alarm"},
 				}},
-				{DeviceID: "power", SceneReset: &domain.FacilityChangeReset{
+				{DeviceID: "power", Actor: domain.FacilityChangeActorOverseer, SceneReset: &domain.FacilityChangeReset{
 					FromStateID: "offline", ToStateID: "online",
 				}},
 			},
@@ -470,7 +470,7 @@ func TestFacilityChangeBuildersRecordWhatChanged(t *testing.T) {
 				previous := feedFacilityWith(func(facility *domain.Facility) {
 					feedCondition(t, facility, "screen-noise").CurrentActive = true
 				})
-				return facilitySceneResetChanges(previous, feedFacility())
+				return facilitySceneResetChanges(previous, feedFacility(), domain.FacilityChangeActorOverseer)
 			},
 		},
 		{
@@ -547,6 +547,45 @@ func TestFacilityChangeBuildersRecordWhatChanged(t *testing.T) {
 	}
 }
 
+// TestFacilityChangeBuildersRecordTheActor covers FR-058: the Overseer-side
+// builders record who made the change, and the player builders name no
+// actor.
+func TestFacilityChangeBuildersRecordTheActor(t *testing.T) {
+	t.Parallel()
+
+	initial := feedFacility()
+	played := feedFacilityWith(func(facility *domain.Facility) {
+		feedDevice(t, facility, "power").CurrentStateID = "offline"
+		feedDevice(t, facility, "door").CurrentStateID = "open"
+		feedCondition(t, facility, "door-jam").CurrentActive = true
+	})
+	requests := []domain.FacilityTransitionRequest{{DeviceID: "door", TransitionID: "open"}}
+	for _, actor := range []domain.FacilityChangeActor{domain.FacilityChangeActorOverseer, domain.FacilityChangeActorAgent} {
+		t.Run(string(actor), func(t *testing.T) {
+			t.Parallel()
+
+			var changes []domain.FacilityChange
+			changes = append(changes, feedOne(facilityTransitionChange(initial, played, "door", "open", actor))...)
+			changes = append(changes, feedOne(facilityForcedChange(initial, played, "power", actor))...)
+			changes = append(changes, feedOne(facilityFaultChange(played, "door-jam", actor))...)
+			changes = append(changes, feedOne(facilityResetChange(played, initial, "door", actor))...)
+			changes = append(changes, facilitySceneResetChanges(played, initial, actor)...)
+			require.Len(t, changes, 6, "every Overseer-side builder must produce its entries")
+			for index, change := range changes {
+				require.Equal(t, actor, change.Actor, "entry %d", index)
+			}
+		})
+	}
+
+	player := facilityPlayerCommandChanges(initial, played, "terminal-1", "command-open", requests)
+	player = append(player, facilityPlayerRefusalChanges("terminal-1", "command-open", requests,
+		domain.FacilityChangeRefusalDeclined)...)
+	require.Len(t, player, 2)
+	for index, change := range player {
+		require.Empty(t, change.Actor, "player entry %d must name no actor", index)
+	}
+}
+
 func TestFacilityChangesCarryIDsOnly(t *testing.T) {
 	t.Parallel()
 
@@ -558,11 +597,11 @@ func TestFacilityChangesCarryIDsOnly(t *testing.T) {
 	})
 	requests := []domain.FacilityTransitionRequest{{DeviceID: "door", TransitionID: "open"}}
 	var changes []domain.FacilityChange
-	changes = append(changes, feedOne(facilityTransitionChange(initial, played, "door", "open"))...)
-	changes = append(changes, feedOne(facilityForcedChange(initial, played, "power"))...)
-	changes = append(changes, feedOne(facilityFaultChange(played, "door-alarm"))...)
-	changes = append(changes, feedOne(facilityResetChange(played, initial, "door"))...)
-	changes = append(changes, facilitySceneResetChanges(played, initial)...)
+	changes = append(changes, feedOne(facilityTransitionChange(initial, played, "door", "open", domain.FacilityChangeActorOverseer))...)
+	changes = append(changes, feedOne(facilityForcedChange(initial, played, "power", domain.FacilityChangeActorOverseer))...)
+	changes = append(changes, feedOne(facilityFaultChange(played, "door-alarm", domain.FacilityChangeActorOverseer))...)
+	changes = append(changes, feedOne(facilityResetChange(played, initial, "door", domain.FacilityChangeActorOverseer))...)
+	changes = append(changes, facilitySceneResetChanges(played, initial, domain.FacilityChangeActorOverseer)...)
 	changes = append(changes, facilityPlayerCommandChanges(initial, played, "terminal-1", "command-open", requests)...)
 	changes = append(changes, facilityPlayerRefusalChanges("terminal-1", "command-open", requests,
 		domain.FacilityChangeRefusalWithdrawn)...)

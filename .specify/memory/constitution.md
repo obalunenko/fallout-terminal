@@ -1,24 +1,43 @@
 <!--
 Sync Impact Report
-- Version change: 8.3.2 -> 8.4.0
-- Modified principles: III. Use ConnectRPC and Keep State Server-Authoritative (title unchanged)
-- Added principles:
-  - IX. Make Demo Sessions Complete, Diegetic, and Coherent
-- Added sections: None
+- Version change: 8.4.0 -> 8.5.0
+- Bump rationale: MINOR. This amendment adds a section and materially expands guidance for a new
+  private capability. It redefines and removes no principle, and every existing obligation stays
+  in force.
+- Modified principles (titles unchanged):
+  - I. Govern the Accepted Desktop Runtime
+  - II. Make Protobuf the Application Contract Source of Truth
+  - III. Use ConnectRPC and Keep State Server-Authoritative
+  - IV. Separate Public and Private Capabilities
+- Added principles: None
+- Added sections: Local Agent Access
 - Removed sections: None
 - Modified guidance:
-  - Make `sessions/` demo assets a living acceptance showcase for every behaviorally distinct
-    session-driven capability
-  - Define terminal groups as independent in-world terminals and group members as access levels or
-    local/remote views of the same terminal
-  - Require coherent Fallout-terminal-style storytelling without player-facing license or
-    attribution warnings
-  - Add demo coverage, narrative, group-semantics, compatibility, and reachability gates to review
-    and development workflow
-  - Principle III: adopt Connect Go v2 generated messages, streams, and transport separation
-  - Dependency Rules: pin the accepted Connect Go runtime and isolated generator at v2.0.0
-  - Migration impact: preserve protobuf schemas, RPC cardinality, wire compatibility, and input limits
-- Updated templates: .specify/templates/plan-template.md (Connect Go v2 dependency baseline)
+  - Project Identity: name the optional loopback-only local agent endpoint.
+  - Principle I: assign the agent service and its protocol adapter to `internal/agent/` and make
+    root composition own the listener, secure-store wiring, and desktop events. The Overseer
+    frontend keeps its single narrow desktop service.
+  - Principle II: agent tool arguments and results are protobuf-defined application contracts,
+    exposed as ProtoJSON with descriptor-derived JSON Schemas. The structures of the Model Context
+    Protocol itself are third-party schemas that MUST NOT be duplicated in protobuf.
+  - Principle III: the local agent endpoint is the only permitted non-ConnectRPC network RPC. It
+    speaks the pinned Model Context Protocol revision through a narrow adapter and never carries
+    player or Overseer UI traffic.
+  - Principle IV: the agent endpoint is private, loopback-only, and limited to the Overseer's own
+    capabilities.
+  - Secret and Credential Governance: the agent access key lives only in the OS secure store and
+    may be shown once, inside the connection command. The disclosed client-side copy lies outside
+    the application.
+  - Dependency Rules: boundaries for `internal/agent/`. No third-party agent-protocol SDK is
+    required.
+  - Testing and Quality Gates: verification gates for local agent access, including protocol
+    conformance against the pinned revision.
+  - Development Workflow and Governance: planning obligations and review rejections for agent
+    access.
+  - Migration impact: none. Existing Overseer, player, persistence, and public-access behavior is
+    unchanged, and the endpoint is off by default.
+- Updated templates: None. The plan, spec, and tasks templates read the constitution at command
+  time.
 - Follow-up TODOs: None
 -->
 # Fallout Terminal Constitution
@@ -29,7 +48,10 @@ Fallout Terminal is a desktop application for tabletop RPG Overseers. The native
 interface edits and publishes Fallout-style terminal content, while the embedded Go player server
 synchronizes authoritative content and state with browser-based player clients. Saved campaign
 state uses the portable version-1 JSON session document; live terminal, navigation, hacking,
-connection, startup, and tunnel state is owned by the running application.
+connection, startup, and tunnel state is owned by the running application. When the Overseer
+enables it, the running application also serves an optional loopback-only local agent endpoint.
+Through it, a trusted AI agent on the same computer acts with no more than the Overseer's
+authority under Local Agent Access.
 
 The production architecture is a Go 1.27 modular monolith whose sole accepted production desktop
 runtime MUST be the repository's exactly pinned Wails v3.0.0 implementation. Runtime, CLI,
@@ -93,6 +115,12 @@ dependencies, compatibility, acceptance, rollback, or release decisions.
 - `internal/tunnel/` MUST remain independent of Wails and domain rules. Root composition and
   platform adapters MUST provide UI, secure-storage, and application-lifecycle wiring through
   narrow interfaces.
+- `internal/agent/` owns the transport-independent local agent service: the operation catalogue,
+  confirmations, long operations, and the player-action history. Its `mcp` subpackage owns the
+  Model Context Protocol adapter. Both MUST remain independent of Wails and MUST reach application
+  behavior only through the same application services the desktop service uses. Root composition
+  owns the loopback listener lifecycle, access-key secure-store wiring, persisted preference, and
+  the desktop events and operations of the agent panel and confirmation cards.
 - A public-access implementation MUST be fail-closed, idempotent, time-bounded, cancellable, and
   testable through deterministic network, provider, and clock fakes. It MUST NOT create a second
   authoritative player server. Local and LAN access MUST remain functional when provider,
@@ -128,6 +156,14 @@ observable or serialized structured contract, including:
 Generated Go and ECMAScript types and explicit boundary adapters MUST implement those contracts.
 Application code MUST NOT maintain handwritten duplicates of transport DTOs.
 
+Local agent tool arguments, structured results, confirmation descriptions, and long-operation
+results are application-owned contracts. They MUST be protobuf messages in a versioned agent
+package. The protocol adapter MUST expose them as ProtoJSON and derive their JSON Schemas
+deterministically from the message descriptors. The Model Context Protocol's own structures are
+third-party protocol schemas and fall under the exclusion below: JSON-RPC envelopes, discovery,
+tool listing, task, skill, resource, and elicitation structures. They MUST NOT be duplicated in
+protobuf.
+
 Secret fields MAY exist only in narrow private mutation inputs and the one-time
 generated-player-password result permitted by Secret and Credential Governance. Secret fields MUST
 NOT appear in public contracts, reusable status or configuration projections, public descriptors,
@@ -151,6 +187,13 @@ structured application messages or state.
 All network RPC communication MUST use ConnectRPC with code generated from the governed schemas for
 Go and ECMAScript. Handwritten JSON wire envelopes, handwritten RPC routers, and duplicated network
 transport DTOs are prohibited.
+
+The governed local agent endpoint is the sole exception. It MUST speak only the pinned Model
+Context Protocol revision named under Local Agent Access, through a narrow adapter. That adapter
+dispatches only the methods the revision and its declared extensions define for the declared
+capabilities, and it maps application payloads through the protobuf contracts of Principle II.
+The exception MUST NOT carry player traffic or Overseer UI traffic, and it MUST NOT become a
+generic dispatcher.
 
 The accepted Go RPC API MUST use `connectrpc.com/connect/v2`. Service handlers and clients MUST
 consume the regenerated v2 API with plain protobuf messages and generated stream types. Service
@@ -215,8 +258,14 @@ and named events. Wails v3 generated bindings and `@wailsio/runtime` MAY impleme
 but the bridge MUST NOT expose a generic dispatcher, arbitrary filesystem, process, or environment
 access, or any player-facing route to desktop capabilities.
 
+The local agent endpoint is a private capability with no more than the Overseer's authority. The
+player listener, LAN addresses, and every public-access endpoint MUST NEVER serve or route it.
+It MUST NOT expose any capability, secret state, hacking answer, or candidate solution the
+Overseer UI does not have.
+
 Browser-controlled values, file references, runtime commands, and external URLs MUST be validated
-again at the privileged Go boundary. Content Security Policy MUST remain restrictive, and external
+again at the privileged Go boundary. Agent-supplied values, identifiers, and paths are untrusted
+in the same way and MUST be validated again at the same boundary. Content Security Policy MUST remain restrictive, and external
 URL handling MUST allowlist HTTP and HTTPS. Public-access mode MUST fail closed without valid
 credentials and supported secure storage. A provider-owned endpoint policy MAY protect every
 public static and ConnectRPC request before forwarding while the player service remains unchanged.
@@ -396,6 +445,11 @@ multi-file demo set is permitted only when every part and its starting path are 
   or domain packages MUST NOT depend on Wails, a provider SDK, Keychain, or another concrete secure
   store. Only serializable application-owned configuration crossing a boundary belongs in
   protobuf.
+- `internal/agent/` and its subpackages MUST remain independent of Wails, the player server,
+  ConnectRPC handlers, and concrete secure stores. They MAY depend on domain, control, session,
+  and player-configuration services through narrow interfaces, and on generated agent protobuf
+  types at the adapter boundary. The Model Context Protocol adapter needs no third-party SDK. A
+  future SDK dependency MUST have a recorded need and an exact pin.
 - `internal/update/` MUST remain independent of Wails, concrete release providers, desktop events,
   and presentation code. Root update adapters MAY depend on `internal/update/`, `internal/version/`,
   the pinned Wails updater API, and narrowly owned HTTP, filesystem, or process integrations.
@@ -453,6 +507,14 @@ to support an explicit Copy action. This one-time result MUST NOT permit readbac
 secret, publication through a named event, persistence in frontend state or storage, or exposure to
 players.
 
+The local agent access key follows the same rule. It MUST be newly and cryptographically
+generated and stored only in the OS secure store. It MAY be returned exactly once, inside the
+connection command of a narrow private protobuf-defined result, to support an explicit Copy
+action. After that it MUST NOT be read back, published through an event, kept in frontend state or
+storage, logged, or put in any status. Replacing the key MUST revoke the previous one at once. The
+agent client may keep its own copy of the key in its configuration. That copy lies outside the
+application, and the Overseer UI MUST disclose it before the key is shown.
+
 For an embedded provider endpoint, a scoped account token and player username/password MAY cross
 transiently from the secure-store callback into the pinned provider SDK solely to authenticate the
 Agent and construct the active endpoint policy. The application MUST NOT write provider policy
@@ -470,6 +532,49 @@ Packaged UX MUST NOT depend on environment variables, command-line secrets, a Te
 an external provider binary. Narrow environment or test-injection seams MAY exist only for
 automation over the single production runtime. The governing feature plan and tests MUST bound
 those seams explicitly, and they MUST NOT create a second provider path.
+
+## Local Agent Access
+
+Local agent access lets an AI agent on the Overseer's computer prepare content, run live play, and
+assist the Overseer through the running application. It is a private capability, and it is
+governed as follows.
+
+- **Enablement**: Access MUST be off by default and MUST be enabled only by an explicit Overseer
+  action. The persisted preference MUST be non-secret Application Support configuration with a
+  protobuf-defined shape. Disabling access, replacing the key, and shutdown MUST close open
+  streams, withdraw waiting confirmations, and cancel running long operations within the
+  application's shutdown budget.
+- **Reachability**: The endpoint MUST bind only to the IPv4 loopback address on a stable
+  configured port. It MUST NOT bind to all interfaces, share the player listener, or be reachable
+  through a public-access endpoint. When its address is unavailable, access MUST fail closed. It
+  MUST NOT affect local, LAN, or public play.
+- **Authentication and origin**: Every request MUST present the access key, and the comparison
+  MUST be constant-time. The endpoint MUST reject requests that carry an `Origin` header, requests
+  with a `Host` other than its loopback address, oversized bodies, and connections beyond its
+  configured limit. A refusal MUST NOT reveal whether a key exists.
+- **Protocol**: The endpoint MUST speak Model Context Protocol revision `2026-07-28` over
+  stateless Streamable HTTP, with only the extensions a feature plan declares. A newer revision
+  needs a constitution amendment. The adapter MUST pass the pinned conformance suite for the
+  revision. Any requirement of that suite left unmet MUST be listed, with a reason, in the
+  governing plan.
+- **Parity**: Every agent operation MUST call the same application service, validation, revision
+  check, transaction, publication, persistence, and logging path as the matching Overseer
+  operation. Agent-only domain rules, capabilities, and shortcuts are prohibited.
+- **Confirmation**: The governing specification defines which agent actions are player-visible or
+  destructive. Those actions MUST wait for the Overseer's explicit confirmation. A confirmation
+  MUST describe every effect of the action and MUST bind to the state revisions the action depends
+  on. It MUST end in exactly one outcome, and only a confirmed, non-stale action MAY change state.
+  Any opaque continuation state returned to the agent MUST be integrity-protected and bound to its
+  action and expiry.
+- **Observability**: Every agent request that changes or attempts to change state MUST emit
+  correlated retained request and outcome records. Each record carries a stable agent source and
+  safe before-and-after revisions, and the redaction, retention, and logging-failure rules of
+  Principle VIII apply to it. Reads MAY be aggregated instead of recorded one by one.
+- **File access**: The agent MAY reach only session JSON and player-configuration files, and the
+  Overseer-only run cards. Each MUST be at an explicit absolute path that the privileged Go
+  boundary validates. Overwriting an existing file MUST require confirmation.
+- **Playbooks**: Agent playbooks MUST be embedded in each release and versioned with it. Their
+  examples MUST pass that release's validation.
 
 ## Go Development Tool Modules
 
@@ -701,6 +806,24 @@ Public-access and secret-handling changes MUST additionally verify:
   credentials or connectivity are unavailable, the result MUST be reported as `NOT RUN`. A
   deterministic fake MUST NOT be presented as evidence of a real public endpoint.
 
+Local agent access changes MUST additionally verify:
+
+- loopback-only binding. Requests from LAN addresses and through the public endpoint MUST be
+  refused;
+- refusals for a missing or wrong key, an `Origin` header, an unexpected `Host`, an oversized
+  body, and the connection limit, each without revealing key presence;
+- parity of every agent operation with its Overseer counterpart, including validation,
+  rejection, revision, publication, and persistence;
+- every confirmation outcome, staleness against each dependent revision, and the
+  integrity-protected continuation state;
+- the long-operation lifecycle: creation, progress, completion, cancellation, retention, and
+  unknown identifiers after restart;
+- agent-activity records, correlation, redaction, and log-sink failure isolation;
+- secret-leak scans that cover the access key across responses, logs, events, files, and fixtures;
+- validation of every playbook example against the release; and
+- conformance against the pinned protocol revision with the pinned conformance suite. When the
+  suite cannot run, the result MUST be reported as `NOT RUN`.
+
 CI MUST invoke Buf and every other Go-based development command through its owning `tools/<tool>`
 module from the pinned Task graph. It MUST enforce Buf formatting/linting, generation drift, and
 generated-code compilation when protobuf schemas are present, and MUST add the breaking-change gate
@@ -743,6 +866,14 @@ cutover cleanup, and owned-resource shutdown.
    identify its owner, expiry, parity criteria, immutable rollback reference, and removal gate.
    Public-access plans MUST also identify provider/runtime selection, secure-store ownership,
    secret lifetime, endpoint authentication ownership, local fallback, and shutdown obligations.
+   Local agent access plans MUST also identify:
+   - the Overseer counterpart of every agent operation;
+   - the confirmation rule and dependent revisions of each operation;
+   - declared protocol extensions;
+   - long-operation retention;
+   - file-path rules;
+   - the access-key lifecycle; and
+   - the conformance evidence.
 5. Run `make tools` only to bootstrap all isolated Go tool modules, then use the pinned Task graph
    for repository workflows. Regenerate pinned Go and ECMAScript code deterministically through
    the isolated `tools/<tool>` modules; never edit generated files or install an unpinned global Go
@@ -803,6 +934,11 @@ demo path, demo terminal groups that contradict Principle IX, out-of-world licen
 player-visible demo content, manually edited generated files, schema-breaking field reuse, public
 capability or secret leakage, stored-secret readback, generic bridge dispatchers, Task-owned
 duplicate build policy, Make workflow aliases, and permanent dual protocols without an explicit
-compatibility requirement.
+compatibility requirement. Reviewers MUST also reject:
 
-**Version**: 8.4.0 | **Ratified**: 2026-08-09 | **Last Amended**: 2026-10-31
+- agent operations without Overseer parity;
+- unconfirmed player-visible or destructive agent actions;
+- agent endpoints reachable beyond loopback; and
+- agent payloads that bypass the protobuf contracts.
+
+**Version**: 8.5.0 | **Ratified**: 2026-08-09 | **Last Amended**: 2026-11-30

@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "description": "Аргументы open_session.",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "Абсолютный путь к существующему файлу сессии .json."
+    },
+    "basedOnAuthoringRevision": {
+      "type": "string",
+      "description": "Ревизия авторского содержимого, на которую опирается вызов; 0, если сессия не открыта.",
+      "pattern": "^[0-9]+$"
+    }
+  },
+  "additionalProperties": false
+}

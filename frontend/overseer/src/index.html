@@ -20,6 +20,27 @@
     </div>
 	<div class="start-status" data-log-access-status role="status" aria-live="polite" aria-atomic="true"></div>
     <div class="start-status" id="startStatus" data-state="starting" role="status" aria-live="polite" aria-atomic="true">ЗАПУСК ЛОКАЛЬНОГО СЕРВЕРА…</div>
+    <!-- «ПОМОЩНИК CLAUDE» shows here until a session opens, then moves to the
+         side panel below «ПУБЛИЧНЫЙ ДОСТУП» (showMainLayout). -->
+    <section class="agent-access" id="agentAccessSection" aria-labelledby="agentAccessHeading" hidden>
+      <h2 class="panel-hdr agent-access-heading" id="agentAccessHeading">ПОМОЩНИК CLAUDE</h2>
+      <div class="agent-access-compact">
+        <div class="agent-access-state-row" data-state="off">
+          <span class="agent-access-state-marker" aria-hidden="true"></span>
+          <output id="agentAccessStatus" aria-live="polite" aria-atomic="true">Выключен</output>
+        </div>
+        <div class="agent-access-detail" id="agentAccessLastRequest" hidden></div>
+        <div class="agent-access-detail" id="agentAccessAddress"></div>
+        <div class="agent-access-detail" id="agentAccessKeyState">Ключ не создан</div>
+        <p id="agentAccessError" role="alert" aria-live="assertive" aria-atomic="true" hidden></p>
+        <p class="agent-access-disclosure" id="agentAccessDisclosure">Claude получит содержимое открытой сессии, player-config и ход игры. Секреты Смотрителя, записанные там, тоже попадут в сервис Claude. Команда подключения содержит ключ: Claude Code сохранит его в своих настройках.</p>
+        <fieldset class="agent-access-actions" aria-label="Управление доступом для Claude">
+          <button class="btn btn-accent" id="btnEnableAgentAccess" type="button">Включить</button>
+          <button class="btn btn-danger" id="btnDisableAgentAccess" type="button" hidden>Выключить</button>
+          <button class="btn btn-secondary" id="btnReplaceAgentAccessKey" type="button" aria-haspopup="dialog" aria-controls="agentAccessReplaceDialog" hidden>Новый ключ</button>
+        </fieldset>
+      </div>
+    </section>
   </div>
 </div>
 
@@ -55,11 +76,33 @@
       <button class="btn btn-mini btn-secondary" id="btnRedo" type="button" aria-describedby="btnRedoReason">ПОВТОРИТЬ</button>
       <button class="btn btn-mini btn-accent" id="btnReapplyEdit" type="button" hidden>ПРИМЕНИТЬ СНОВА</button>
       <button class="btn btn-mini btn-danger" id="btnResetScene" type="button" aria-haspopup="dialog" aria-controls="sceneResetDialog" aria-describedby="btnResetSceneReason">СБРОСИТЬ СЦЕНУ</button>
+      <button class="btn btn-mini btn-secondary" id="btnCheckSession" type="button" aria-controls="sessionCheckReport">ПРОВЕРИТЬ СЕССИЮ</button>
       <span class="control-reason" id="btnUndoReason"></span>
       <span class="control-reason" id="btnRedoReason"></span>
       <span class="control-reason" id="btnResetSceneReason"></span>
     </div>
   </div>
+
+  <!-- The report of «ПРОВЕРИТЬ СЕССИЮ», the check Claude's check_session runs. -->
+  <section class="session-check" id="sessionCheckReport" aria-labelledby="sessionCheckHeading" hidden>
+    <div class="session-check-header">
+      <h2 class="session-check-heading" id="sessionCheckHeading">ПРОВЕРКА СЕССИИ</h2>
+      <span class="session-check-revision" id="sessionCheckRevision"></span>
+      <output class="session-check-summary" id="sessionCheckSummary" aria-live="polite" aria-atomic="true"></output>
+      <button class="btn btn-mini btn-secondary" id="btnCloseSessionCheck" type="button">СКРЫТЬ</button>
+    </div>
+    <div class="session-check-error" id="sessionCheckError" role="alert" aria-live="assertive" aria-atomic="true" hidden></div>
+    <div class="session-check-lists">
+      <section class="session-check-group" aria-labelledby="sessionCheckProblemsHeading">
+        <h3 class="session-check-group-title" id="sessionCheckProblemsHeading">ПРОБЛЕМЫ</h3>
+        <ol class="session-check-list" id="sessionCheckProblems"></ol>
+      </section>
+      <section class="session-check-group" aria-labelledby="sessionCheckNotesHeading">
+        <h3 class="session-check-group-title" id="sessionCheckNotesHeading">ЗАМЕТКИ</h3>
+        <ol class="session-check-list" id="sessionCheckNotes"></ol>
+      </section>
+    </div>
+  </section>
 
   <div class="main" id="terminalWorkspace" role="tabpanel" aria-labelledby="terminalWorkspaceTab">
 
@@ -753,6 +796,11 @@
   </div>
 </dialog>
 
+<aside class="agent-confirmation-panel" id="agentConfirmationPanel" aria-labelledby="agentConfirmationHeading" hidden>
+  <h2 class="panel-hdr agent-confirmation-heading" id="agentConfirmationHeading">ЗАПРОСЫ CLAUDE</h2>
+  <ul class="agent-confirmation-list" id="agentConfirmationList"></ul>
+</aside>
+
 <aside class="application-update-status-panel" id="applicationUpdateStatusPanel" aria-label="Обновление приложения" hidden>
   <div class="application-update-status-copy">
     <div class="application-update-status" id="applicationUpdateStatus" role="status" aria-live="polite" aria-atomic="true"></div>
@@ -1023,10 +1071,11 @@
   </template>
 </dialog>
 
-<dialog class="terminal-switch-dialog player-delete-dialog" id="playerDeleteDialog" aria-modal="true" aria-labelledby="playerDeleteDialogTitle" aria-describedby="playerDeleteDialogDescription" hidden>
+<dialog class="terminal-switch-dialog player-delete-dialog" id="playerDeleteDialog" aria-modal="true" aria-labelledby="playerDeleteDialogTitle" aria-describedby="playerDeleteDialogDescription playerDeleteError" hidden>
   <div class="terminal-switch-dialog-panel">
     <h2 class="terminal-switch-dialog-title" id="playerDeleteDialogTitle">УДАЛИТЬ ИГРОКА?</h2>
     <p class="terminal-switch-dialog-description" id="playerDeleteDialogDescription"></p>
+    <div class="terminal-switch-error" id="playerDeleteError" role="alert" aria-live="assertive" aria-atomic="true" hidden></div>
     <div class="player-delete-actions" role="group" aria-label="Подтверждение удаления игрока">
       <button class="btn btn-danger" id="btnConfirmPlayerDelete" type="button">УДАЛИТЬ ИГРОКА</button>
       <button class="btn btn-secondary" id="btnCancelPlayerDelete" type="button">ОТМЕНА</button>
@@ -1260,6 +1309,30 @@
     <div class="generated-password-actions">
       <button class="btn btn-primary" id="btnCopyGeneratedPassword" type="button">КОПИРОВАТЬ И ЗАКРЫТЬ</button>
       <button class="btn btn-secondary" id="btnDismissGeneratedPassword" type="button">ЗАКРЫТЬ</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="terminal-switch-dialog agent-access-command-dialog" id="agentAccessCommandDialog" aria-modal="true" aria-labelledby="agentAccessCommandDialogTitle" aria-describedby="agentAccessCommandDialogDescription">
+  <div class="terminal-switch-dialog-panel">
+    <h2 class="terminal-switch-dialog-title" id="agentAccessCommandDialogTitle">КОМАНДА ПОДКЛЮЧЕНИЯ</h2>
+    <p class="terminal-switch-dialog-description" id="agentAccessCommandDialogDescription">Вставьте команду в терминал и запустите Claude Code. После закрытия команда больше не будет показана.</p>
+    <output class="agent-access-command" id="agentAccessCommandValue" aria-label="Одноразовая команда подключения"></output>
+    <output class="agent-access-copy-status" id="agentAccessCopyStatus" aria-live="polite" aria-atomic="true"></output>
+    <div class="agent-access-dialog-actions">
+      <button class="btn btn-primary" id="btnCopyAgentAccessCommand" type="button">Скопировать команду</button>
+      <button class="btn btn-secondary" id="btnCloseAgentAccessCommand" type="button">Закрыть</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="terminal-switch-dialog agent-access-replace-dialog" id="agentAccessReplaceDialog" aria-modal="true" aria-labelledby="agentAccessReplaceDialogTitle" aria-describedby="agentAccessReplaceDialogDescription">
+  <div class="terminal-switch-dialog-panel">
+    <h2 class="terminal-switch-dialog-title" id="agentAccessReplaceDialogTitle">НОВЫЙ КЛЮЧ</h2>
+    <p class="terminal-switch-dialog-description" id="agentAccessReplaceDialogDescription">Старый ключ сразу перестанет работать, и Claude отключится. Новую команду подключения нужно будет вставить в Claude Code.</p>
+    <div class="agent-access-dialog-actions">
+      <button class="btn btn-danger" id="btnConfirmAgentAccessReplace" type="button">Новый ключ</button>
+      <button class="btn btn-secondary" id="btnCancelAgentAccessReplace" type="button">Отмена</button>
     </div>
   </div>
 </dialog>

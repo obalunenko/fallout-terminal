@@ -2695,6 +2695,104 @@ func TestUnfinishedTerminalSwitchPreserveKeepsSourceActionableAndRestoresExactCh
 
 }
 
+func TestSnapshotWithPlayIdentifiesTheActiveTerminalPuzzle(t *testing.T) {
+	t.Parallel()
+
+	idle := New(Config{})
+	state, play := idle.SnapshotWithPlay()
+	puzzle := play.Puzzle
+	require.Equal(t, ActivePuzzle{}, puzzle, "no broadcast runs")
+	require.Equal(t, idle.Snapshot(), state)
+
+	fixture := newUS8SwitchFixture(t)
+	state, play = fixture.service.SnapshotWithPlay()
+	puzzle = play.Puzzle
+	require.Equal(t, ActivePuzzle{ID: "generation-terminal-a-1"}, puzzle, "the puzzle is in progress")
+	require.Equal(t, []string{"terminal-a"}, play.RuntimeTerminals, "the active terminal keeps a runtime")
+	require.Equal(t, fixture.service.Snapshot(), state)
+	state.Revision = 999
+	require.NotEqual(t, uint64(999), fixture.service.Snapshot().Revision, "the snapshot must be detached")
+
+	fixture.service.commit(func(runtime *domain.ProcessRuntime) transition {
+		runtime.Broadcast.TerminalRuntimes["terminal-a"].Hack.Solved = true
+		return transition{accepted: true}
+	})
+	_, play = fixture.service.SnapshotWithPlay()
+	puzzle = play.Puzzle
+	require.Equal(t, ActivePuzzle{ID: "generation-terminal-a-1", Solved: true}, puzzle,
+		"a solved puzzle keeps its identity and reports its stage")
+
+	fixture.service.commit(func(runtime *domain.ProcessRuntime) transition {
+		hack := runtime.Broadcast.TerminalRuntimes["terminal-a"].Hack
+		hack.Solved, hack.Failed = false, true
+		return transition{accepted: true}
+	})
+	_, play = fixture.service.SnapshotWithPlay()
+	puzzle = play.Puzzle
+	require.Equal(t, ActivePuzzle{ID: "generation-terminal-a-1", Failed: true}, puzzle,
+		"a locked-out puzzle keeps its identity and reports its stage")
+
+	state, err := fixture.service.RequestTerminalActivation(terminalTarget("terminal-b", "Terminal B"))
+	require.NoError(t, err)
+	if state.PendingSwitch != nil {
+		_, err = fixture.service.ResolveTerminalSwitch(state.PendingSwitch.SwitchID, domain.TerminalSwitchDiscard)
+		require.NoError(t, err)
+	}
+	state, play = fixture.service.SnapshotWithPlay()
+	puzzle = play.Puzzle
+	require.Equal(t, ActivePuzzle{ID: "generation-terminal-b-1"}, puzzle)
+	require.Equal(t, []string{"terminal-a", "terminal-b"}, play.RuntimeTerminals,
+		"the terminal left behind keeps its runtime, so an authoring change cannot remove it")
+	require.NotNil(t, state.Broadcast.ActiveTerminalID)
+	require.Equal(t, "terminal-b", *state.Broadcast.ActiveTerminalID, "the puzzle belongs to the snapshot's active terminal")
+
+	fixture.service.commit(func(runtime *domain.ProcessRuntime) transition {
+		runtime.Broadcast.TerminalRuntimes["terminal-b"].Hack = nil
+		return transition{accepted: true}
+	})
+	_, play = fixture.service.SnapshotWithPlay()
+	puzzle = play.Puzzle
+	require.Equal(t, ActivePuzzle{}, puzzle, "the active terminal has no puzzle")
+
+	state, err = fixture.service.RequestTerminalClear()
+	require.NoError(t, err)
+	if state.PendingSwitch != nil {
+		_, err = fixture.service.ResolveTerminalSwitch(state.PendingSwitch.SwitchID, domain.TerminalSwitchDiscard)
+		require.NoError(t, err)
+	}
+	state, play = fixture.service.SnapshotWithPlay()
+	puzzle = play.Puzzle
+	require.Nil(t, state.Broadcast.ActiveTerminalID)
+	require.Equal(t, ActivePuzzle{}, puzzle, "no terminal is active")
+}
+
+// TestSnapshotWithPlayReportsTheReturnRoute checks that the play state
+// carries the terminals the players' «НАЗАД» returns through, detached, and
+// that a terminal activation drops them even when it waits for the GM's
+// decision about an unfinished puzzle.
+func TestSnapshotWithPlayReportsTheReturnRoute(t *testing.T) {
+	t.Parallel()
+	fixture := newUS8SwitchFixture(t)
+	_, play := fixture.service.SnapshotWithPlay()
+	require.Empty(t, play.ReturnRoute, "the players have not moved between terminals")
+
+	fixture.service.commit(func(runtime *domain.ProcessRuntime) transition {
+		runtime.Broadcast.Route = []domain.TerminalReturnPoint{{TerminalID: "terminal-c"}, {TerminalID: "terminal-d"}}
+		return transition{accepted: true}
+	})
+	_, play = fixture.service.SnapshotWithPlay()
+	require.Equal(t, []string{"terminal-c", "terminal-d"}, play.ReturnRoute)
+	play.ReturnRoute[0] = "changed"
+	_, play = fixture.service.SnapshotWithPlay()
+	require.Equal(t, []string{"terminal-c", "terminal-d"}, play.ReturnRoute, "the route must be detached")
+
+	state, err := fixture.service.RequestTerminalActivation(terminalTarget("terminal-b", "Terminal B"))
+	require.NoError(t, err)
+	require.NotNil(t, state.PendingSwitch, "the unfinished puzzle waits for the GM's decision")
+	_, play = fixture.service.SnapshotWithPlay()
+	require.Empty(t, play.ReturnRoute, "the activation dropped the route")
+}
+
 func TestUnfinishedTerminalSwitchCancelDiscardStaleAndDeletionGuards(t *testing.T) {
 	t.Run("cancel", func(t *testing.T) {
 		fixture := newUS8SwitchFixture(t)
@@ -4689,6 +4787,79 @@ func TestAuditFactsCoverPresenceRolesCommandsAndHackLifecycleWithoutDisplayConte
 	assert.Empty(t, events, "command decisions are explicit, not inferred from an unrelated state diff")
 }
 
+// Every audit event of a logical session names the character the session
+// held when it was committed, so the agent's history keeps who acted after
+// the character is released or moved (FR-030a of feature 043).
+func TestAuditEventsNameTheCharacterTheirSessionHeld(t *testing.T) {
+	fixture := newUS2Fixture(t, &recordingTerminalRuntime{})
+	character := fixture.service.Snapshot().Roster[0].ID
+	eventsOf := func(baseline int, sessionID domain.LogicalSessionID) []AuditEvent {
+		var events []AuditEvent
+		for _, event := range auditEvents(fixture.effects.Values()[baseline:]) {
+			if event.SessionID == sessionID {
+				events = append(events, event)
+			}
+		}
+		require.NotEmpty(t, events, "the session has audit events")
+		return events
+	}
+
+	baseline := len(fixture.effects.Values())
+	fixture.service.DispatchPlayerAction(fixture.controllerConnection, domain.RuntimeCommand{
+		RequestID: "audit-character", BroadcastID: fixture.broadcastID, TerminalID: fixture.terminalID,
+		Kind: domain.RuntimeCommandNavigate, Action: "enter", NodeID: "docs",
+	})
+	for _, event := range eventsOf(baseline, fixture.controllerSession) {
+		assert.Equal(t, character, event.CharacterID, "%s names the controller's character", event.Name)
+	}
+
+	baseline = len(fixture.effects.Values())
+	_, err := fixture.service.ReleaseCharacter(fixture.controllerSession)
+	require.NoError(t, err)
+	for _, event := range eventsOf(baseline, fixture.controllerSession) {
+		assert.Equal(t, character, event.CharacterID, "%s names the character the release took", event.Name)
+	}
+
+	baseline = len(fixture.effects.Values())
+	fixture.service.DispatchPlayerAction(fixture.unassignedConnection, domain.RuntimeCommand{
+		RequestID: "audit-unassigned", BroadcastID: fixture.broadcastID, TerminalID: fixture.terminalID,
+		Kind: domain.RuntimeCommandNavigate, Action: "enter", NodeID: "docs",
+	})
+	for _, event := range eventsOf(baseline, fixture.unassignedSession) {
+		assert.Empty(t, event.CharacterID, "%s of a session without a character names none", event.Name)
+	}
+}
+
+func TestNavigationRequestAuditNamesOnlyAnAuthoredNode(t *testing.T) {
+	cases := map[string]struct {
+		action, nodeID, want string
+	}{
+		"a folder of the active menu":   {action: "enter", nodeID: "docs", want: "docs"},
+		"a node the menu does not hold": {action: "entry", nodeID: "player supplied text"},
+		"back":                          {action: "back"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			fixture := newUS2Fixture(t, &recordingTerminalRuntime{})
+			baseline := len(fixture.effects.Values())
+
+			fixture.service.DispatchPlayerAction(fixture.controllerConnection, domain.RuntimeCommand{
+				RequestID: "audit-node", BroadcastID: fixture.broadcastID, TerminalID: fixture.terminalID,
+				Kind: domain.RuntimeCommandNavigate, Action: tc.action, NodeID: tc.nodeID,
+			})
+
+			var requests []AuditEvent
+			for _, event := range auditEvents(fixture.effects.Values()[baseline:]) {
+				if event.Name == "player.action.request" {
+					requests = append(requests, event)
+				}
+			}
+			require.Len(t, requests, 1)
+			assert.Equal(t, tc.want, requests[0].NodeID)
+		})
+	}
+}
+
 func TestEveryPublicSemanticActionEmitsCorrelatedRequestAndOutcomeAuditFacts(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -5391,6 +5562,8 @@ func TestActiveHackAuditInterruptsWhenControllerBecomesUnavailable(t *testing.T)
 			terminal := canonicalTerminal(t, fixture.service, fixture.terminalID)
 			require.NotNil(t, terminal.Hack)
 			puzzle := *terminal.Hack
+			held := masterSession(t, fixture.service.Snapshot(), fixture.controllerSession).Character
+			require.NotNil(t, held)
 			baseline := len(fixture.effects.Values())
 
 			switch test.operation {
@@ -5420,7 +5593,7 @@ func TestActiveHackAuditInterruptsWhenControllerBecomesUnavailable(t *testing.T)
 			require.Len(t, interruptions, 1)
 			assert.Equal(t, AuditEvent{
 				Name: "hack.interrupted", Outcome: "interrupted", Reason: "controller-unavailable",
-				SessionID: fixture.controllerSession, Role: domain.PlayerRoleActive,
+				SessionID: fixture.controllerSession, CharacterID: held.ID, Role: domain.PlayerRoleActive,
 				BroadcastID: fixture.broadcastID, TerminalID: fixture.terminalID,
 				PuzzleID: puzzle.GenerationID, HackLevel: puzzle.Level,
 				AttemptsMax: puzzle.AttemptsMax, AttemptsLeft: puzzle.AttemptsLeft,

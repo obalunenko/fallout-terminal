@@ -203,6 +203,79 @@ type RecoveryProgram struct {
 	Extra       map[string]json.RawMessage  `json:"-"`
 }
 
+// ContentReferencesDevice reports whether node or any of its descendants
+// refers to device deviceID: a visibility or availability condition, a
+// facility name or text variant, or a state-change command whose
+// transitions, or whose recovery program, change the device. A
+// device-scoped diagnostic condition applies to the terminals whose content
+// refers to its device.
+func ContentReferencesDevice(node ContentNode, facility *Facility, deviceID string) bool {
+	if nodeConditionsReferenceDevice(node, deviceID) {
+		return true
+	}
+	if node.StateChange != nil && facilityActionReferencesDevice(node.StateChange.FacilityAction, facility, deviceID) {
+		return true
+	}
+	for _, child := range node.Children {
+		if ContentReferencesDevice(child, facility, deviceID) {
+			return true
+		}
+	}
+	return false
+}
+
+// nodeConditionsReferenceDevice reports whether the visibility or
+// availability condition, a facility name variant, or a block's facility
+// text variant of node itself, not of its descendants, refers to device
+// deviceID.
+func nodeConditionsReferenceDevice(node ContentNode, deviceID string) bool {
+	if equalityReferencesDevice(node.VisibleWhen, deviceID) || equalityReferencesDevice(node.AvailableWhen, deviceID) {
+		return true
+	}
+	for _, variant := range node.FacilityNameVariants {
+		if variant.When.DeviceID == deviceID {
+			return true
+		}
+	}
+	for _, block := range node.Blocks {
+		for _, variant := range block.FacilityTextVariants {
+			if variant.When.DeviceID == deviceID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// facilityActionReferencesDevice reports whether action, which may be nil,
+// changes device deviceID through its transitions or through a recovery
+// program of facility that expands without issues.
+func facilityActionReferencesDevice(action *FacilityActionConfig, facility *Facility, deviceID string) bool {
+	if action == nil {
+		return false
+	}
+	if action.Transitions != nil && transitionRequestsChangeDevice(action.Transitions.Transitions, deviceID) {
+		return true
+	}
+	if action.RecoveryProgramID == nil {
+		return false
+	}
+	requests, issues := ExpandRecoveryProgram(facility, *action.RecoveryProgramID)
+	return len(issues) == 0 && transitionRequestsChangeDevice(requests, deviceID)
+}
+
+// transitionRequestsChangeDevice reports whether one of requests changes
+// device deviceID.
+func transitionRequestsChangeDevice(requests []FacilityTransitionRequest, deviceID string) bool {
+	return slices.ContainsFunc(requests, func(request FacilityTransitionRequest) bool {
+		return request.DeviceID == deviceID
+	})
+}
+
+func equalityReferencesDevice(equality *FacilityStateEquality, deviceID string) bool {
+	return equality != nil && equality.DeviceID == deviceID
+}
+
 // ExpandRecoveryProgram resolves one authored recovery program to its finite,
 // ordered world action. The returned requests and issues are detached from the
 // facility definition.
@@ -1198,20 +1271,34 @@ const (
 	FacilityChangeRefusalFailed                FacilityChangeRefusalReason = "failed"
 )
 
+// FacilityChangeActor names who made a change: the Overseer in its own
+// interface, or the local agent through the agent endpoint. It is runtime
+// only and never saved.
+type FacilityChangeActor string
+
+const (
+	FacilityChangeActorOverseer FacilityChangeActor = "overseer"
+	FacilityChangeActorAgent    FacilityChangeActor = "agent"
+)
+
 // FacilityChange is one runtime-only entry of a device's recent-changes feed.
 // Exactly one variant is set. Entries carry stable IDs only; the Overseer
 // resolves names from the session.
 type FacilityChange struct {
-	Sequence         uint64                       `json:"sequence"`
-	DeviceID         string                       `json:"deviceId"`
-	OccurredAtUnixMs int64                        `json:"occurredAtUnixMs"`
-	Transition       *FacilityChangeTransition    `json:"transition,omitempty"`
-	Forced           *FacilityChangeForced        `json:"forced,omitempty"`
-	Fault            *FacilityChangeFault         `json:"fault,omitempty"`
-	Reset            *FacilityChangeReset         `json:"reset,omitempty"`
-	SceneReset       *FacilityChangeReset         `json:"sceneReset,omitempty"`
-	PlayerCommand    *FacilityChangePlayerCommand `json:"playerCommand,omitempty"`
-	PlayerRefusal    *FacilityChangePlayerRefusal `json:"playerRefusal,omitempty"`
+	Sequence         uint64 `json:"sequence"`
+	DeviceID         string `json:"deviceId"`
+	OccurredAtUnixMs int64  `json:"occurredAtUnixMs"`
+	// Actor names who made an Overseer-side change: a card transition, a
+	// forced state, a fault switch, or a device or scene reset. Player
+	// entries leave it empty.
+	Actor         FacilityChangeActor          `json:"actor,omitempty"`
+	Transition    *FacilityChangeTransition    `json:"transition,omitempty"`
+	Forced        *FacilityChangeForced        `json:"forced,omitempty"`
+	Fault         *FacilityChangeFault         `json:"fault,omitempty"`
+	Reset         *FacilityChangeReset         `json:"reset,omitempty"`
+	SceneReset    *FacilityChangeReset         `json:"sceneReset,omitempty"`
+	PlayerCommand *FacilityChangePlayerCommand `json:"playerCommand,omitempty"`
+	PlayerRefusal *FacilityChangePlayerRefusal `json:"playerRefusal,omitempty"`
 }
 
 // FacilityChangeTransition records an authored transition the Overseer ran

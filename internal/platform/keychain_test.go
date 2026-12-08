@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/tunnel"
@@ -391,3 +392,159 @@ func (backend *fakeCredentialBackend) Read(_ context.Context, service, account s
 }
 
 var _ credentialBackend = (*fakeCredentialBackend)(nil)
+
+func TestAgentAccessCredentialServiceNameSeparatesProfilesFromPublicAccess(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "com.vaulttec.fallout-terminal.agent-access", AgentAccessCredentialServiceName(true))
+	assert.Equal(t, "com.vaulttec.fallout-terminal.dev.agent-access", AgentAccessCredentialServiceName(false))
+	assert.NotEqual(t, CredentialServiceName(true), AgentAccessCredentialServiceName(true))
+	assert.NotEqual(t, CredentialServiceName(false), AgentAccessCredentialServiceName(false))
+}
+
+func TestAgentKeyStorePresenceReplaceWithKeyAndDelete(t *testing.T) {
+	t.Parallel()
+
+	backend := newFakeCredentialBackend()
+	store := newAgentKeyStore(false, backend)
+
+	present, err := store.Presence(t.Context())
+	require.NoError(t, err)
+	assert.False(t, present)
+	assert.Equal(t, []string{AgentAccessCredentialServiceName(false)}, backend.presenceServices)
+	assert.Equal(t, []string{agentAccessKeyAccount}, backend.presenceAccounts)
+	assert.Empty(t, backend.readAccounts, "presence must never request the key")
+
+	backend.updateErrors[agentAccessKeyAccount] = errCredentialNotFound
+	key := []byte("ftk_" + strings.Repeat("K", 43))
+	require.NoError(t, store.Replace(t.Context(), key))
+	assert.Equal(t, "ftk_"+strings.Repeat("K", 43), string(key), "the caller keeps its own buffer")
+	assert.Equal(t, []string{agentAccessKeyAccount}, backend.updateAccounts)
+	assert.Equal(t, []string{agentAccessKeyAccount}, backend.addAccounts)
+	assert.Equal(t, []string{AgentAccessCredentialServiceName(false)}, backend.addServices)
+	assertClearedByteSlices(t, backend.updateInputs)
+	assertClearedByteSlices(t, backend.addInputs)
+
+	present, err = store.Presence(t.Context())
+	require.NoError(t, err)
+	assert.True(t, present)
+
+	delete(backend.updateErrors, agentAccessKeyAccount)
+	replacement := []byte("ftk_" + strings.Repeat("R", 43))
+	require.NoError(t, store.Replace(t.Context(), replacement))
+	assert.Len(t, backend.addAccounts, 1, "an existing key is updated without a duplicate item")
+
+	var used []byte
+	require.NoError(t, store.WithKey(t.Context(), func(value []byte) error {
+		used = value
+		assert.Equal(t, string(replacement), string(value))
+		return nil
+	}))
+	assert.Equal(t, []string{agentAccessKeyAccount}, backend.readAccounts)
+	assert.Equal(t, []string{AgentAccessCredentialServiceName(false)}, backend.readServices)
+	assertClearedByteSlices(t, [][]byte{used})
+
+	callbackErr := errors.New("synthetic callback failure")
+	err = store.WithKey(t.Context(), func(value []byte) error {
+		used = value
+		return callbackErr
+	})
+	require.ErrorIs(t, err, callbackErr)
+	assertClearedByteSlices(t, [][]byte{used})
+	require.ErrorIs(t, store.WithKey(t.Context(), nil), tunnel.ErrSecretStoreUnavailable)
+
+	require.NoError(t, store.Delete(t.Context()))
+	present, err = store.Presence(t.Context())
+	require.NoError(t, err)
+	assert.False(t, present)
+	backend.deleteErrors[agentAccessKeyAccount] = errCredentialNotFound
+	require.NoError(t, store.Delete(t.Context()), "deleting a missing key succeeds")
+	assert.Equal(t, []string{AgentAccessCredentialServiceName(false), AgentAccessCredentialServiceName(false)}, backend.deleteServices)
+
+	err = store.WithKey(t.Context(), func([]byte) error {
+		require.Fail(t, "callback must not run for a missing key")
+		return nil
+	})
+	require.ErrorIs(t, err, tunnel.ErrSecretStoreUnavailable)
+}
+
+func TestAgentKeyStoreUsesTheProductionServiceInPackagedBuilds(t *testing.T) {
+	t.Parallel()
+
+	backend := newFakeCredentialBackend()
+	store := newAgentKeyStore(true, backend)
+	_, err := store.Presence(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{AgentAccessCredentialServiceName(true)}, backend.presenceServices)
+	assert.NotNil(t, NewAgentKeyStore(true))
+}
+
+func TestAgentKeyStoreMapsLockedDeniedAndUnavailableBackends(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name    string
+		backend error
+		want    error
+	}{
+		{name: "locked", backend: errCredentialLocked, want: tunnel.ErrSecretStoreLocked},
+		{name: "denied", backend: errCredentialDenied, want: tunnel.ErrSecretStoreDenied},
+		{name: "cancelled", backend: errCredentialUserCancelled, want: tunnel.ErrSecretStoreUserCancelled},
+		{name: "unavailable", backend: errCredentialUnavailable, want: tunnel.ErrSecretStoreUnavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			presenceBackend := newFakeCredentialBackend()
+			presenceBackend.presenceErrors[agentAccessKeyAccount] = test.backend
+			present, err := newAgentKeyStore(true, presenceBackend).Presence(t.Context())
+			assert.False(t, present)
+			require.ErrorIs(t, err, test.want)
+
+			replaceBackend := newFakeCredentialBackend()
+			replaceBackend.updateErrors[agentAccessKeyAccount] = test.backend
+			require.ErrorIs(t, newAgentKeyStore(true, replaceBackend).Replace(t.Context(), []byte("ftk_replace-canary")), test.want)
+			assertClearedByteSlices(t, replaceBackend.updateInputs)
+
+			addBackend := newFakeCredentialBackend()
+			addBackend.updateErrors[agentAccessKeyAccount] = errCredentialNotFound
+			addBackend.addErrors[agentAccessKeyAccount] = test.backend
+			require.ErrorIs(t, newAgentKeyStore(true, addBackend).Replace(t.Context(), []byte("ftk_add-canary")), test.want)
+
+			deleteBackend := newFakeCredentialBackend()
+			deleteBackend.deleteErrors[agentAccessKeyAccount] = test.backend
+			require.ErrorIs(t, newAgentKeyStore(true, deleteBackend).Delete(t.Context()), test.want)
+
+			readBackend := newFakeCredentialBackend()
+			readBackend.readErrors[agentAccessKeyAccount] = test.backend
+			err = newAgentKeyStore(true, readBackend).WithKey(t.Context(), func([]byte) error {
+				require.Fail(t, "callback must not run after a read failure")
+				return nil
+			})
+			require.ErrorIs(t, err, test.want)
+			assert.NotContains(t, err.Error(), "canary")
+		})
+	}
+}
+
+func TestAgentKeyStoreCancelledContextStopsBeforeBackend(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	backend := newFakeCredentialBackend()
+	store := newAgentKeyStore(true, backend)
+
+	_, err := store.Presence(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, store.Replace(ctx, []byte("ftk_replace-canary")), context.Canceled)
+	require.ErrorIs(t, store.Delete(ctx), context.Canceled)
+	require.ErrorIs(t, store.WithKey(ctx, func([]byte) error {
+		require.Fail(t, "callback must not run for a cancelled context")
+		return nil
+	}), context.Canceled)
+	assert.Empty(t, backend.presenceAccounts)
+	assert.Empty(t, backend.updateAccounts)
+	assert.Empty(t, backend.deleteAccounts)
+	assert.Empty(t, backend.readAccounts)
+}

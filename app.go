@@ -12,8 +12,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/obalunenko/Fallout-Terminal/v2/internal/agent"
 	controlservice "github.com/obalunenko/Fallout-Terminal/v2/internal/control"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/domain"
+	agentv1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/agent/v1"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/live"
 	playerconfigservice "github.com/obalunenko/Fallout-Terminal/v2/internal/playerconfig"
 	sessionservice "github.com/obalunenko/Fallout-Terminal/v2/internal/session"
@@ -29,6 +31,8 @@ const (
 	coordinationStateEvent  = "coordination-state"
 	sessionStateEvent       = "session-state"
 	publicAccessStatusEvent = "public-access-status"
+	agentAccessStatusEvent  = "agent-access-status"
+	agentConfirmationsEvent = "agent-confirmations"
 )
 
 var (
@@ -52,11 +56,35 @@ type sessionCommands interface {
 	Open(context.Context) sessionservice.SessionResult
 	CopyDemo(context.Context) sessionservice.SessionResult
 	Snapshot() sessionservice.ActiveSession
+	// Reinstate undoes the opening whose Activation is activation (see
+	// sessionservice.Service.Reinstate).
+	Reinstate(activation uint64) bool
 }
 
 type sessionPlayerConfigCommands interface {
 	Snapshot() sessionservice.ActiveSession
 	AssociatePlayerConfig(context.Context, string) sessionservice.SessionResult
+}
+
+// sessionPathCommands opens and creates sessions at explicit paths, the
+// session commands without their native dialog.
+type sessionPathCommands interface {
+	CreateAt(ctx context.Context, path, name string) sessionservice.SessionResult
+	OpenAt(ctx context.Context, path string) sessionservice.SessionResult
+}
+
+// sessionDocumentReader reads and verifies a session file as opening it
+// would, without opening it.
+type sessionDocumentReader interface {
+	ReadAt(ctx context.Context, path string) sessionservice.SessionResult
+}
+
+// playerConfigPathCommands opens and creates player configurations at
+// explicit paths, the player-configuration commands without their native
+// dialog.
+type playerConfigPathCommands interface {
+	CreateAt(ctx context.Context, path, name string) playerconfigservice.Result
+	OpenAt(ctx context.Context, path string) playerconfigservice.Result
 }
 
 type sessionSnapshotService interface {
@@ -207,6 +235,15 @@ type coordinatedHackSuccess interface {
 	ForceHackSuccess() (*domain.PublicHackState, bool)
 }
 
+// coordinatedExpectedHack runs the trusted hacking operations for a caller
+// that decided them on one puzzle: the coordinator refuses them with
+// controlservice.ErrHackStale, in the commit that would act, once another
+// terminal or puzzle is active.
+type coordinatedExpectedHack interface {
+	ForceExpectedHackSuccess(controlservice.PuzzleExpectation) (*domain.PublicHackState, error)
+	ResetExpectedFailedHack(domain.TerminalTarget, controlservice.PuzzleExpectation) (*domain.MasterCoordinationState, error)
+}
+
 // Browser is the allowlisted external-browser boundary.
 type Browser interface {
 	OpenURL(string) error
@@ -282,6 +319,45 @@ type coordinationStateObserver interface {
 	observeCoordinationState(*domain.MasterCoordinationState)
 }
 
+// agentStateObserver is told about every session state and coordination
+// state the App accepts, so the agent can withdraw confirmations whose
+// guarded state changed and finish event waits (research R9). The App calls
+// it after the frontend event, outside its own locks. The coordinator may
+// still hold its lock (it publishes from inside its transactions), so an
+// implementation must return at once and read the new state elsewhere.
+type agentStateObserver interface {
+	observeAgentState()
+}
+
+// activityObserver receives every semantic audit event of the coordinator
+// with its commit revision, the feed of the agent's player-action history
+// (research R9). The App calls it from recordAuditEvents, which runs inside
+// the coordinator's commit and so in commit order. The coordinator's lock,
+// and for Overseer commands the App's coordination-command lock, may still be
+// held, so an implementation must return at once and must not call back into
+// the App or the coordinator.
+type activityObserver interface {
+	observeActivity(events []controlservice.AuditEvent, revision uint64)
+}
+
+// agentAccessCore is the local agent endpoint behind the «ПОМОЩНИК CLAUDE»
+// panel. *agentAccessController implements it.
+type agentAccessCore interface {
+	Restore(context.Context)
+	Snapshot() agentAccessStatus
+	Enable(context.Context, uint64) agentAccessResult
+	Disable(context.Context, uint64) agentAccessResult
+	ReplaceKey(context.Context, uint64) agentAccessResult
+	Shutdown(context.Context) error
+}
+
+// agentConfirmationDecider resolves the Overseer-card confirmations of the
+// local agent. *agent.Service implements it; a confirmed action applies on
+// the caller's goroutine through the App's own methods.
+type agentConfirmationDecider interface {
+	DecideConfirmation(ctx context.Context, id string, decision agent.Decision) (agentv1.ConfirmationOutcome, bool)
+}
+
 // AppDependencies contains constructed services. Construction acquires no
 // external resources; Start owns acquisition in contract order.
 type AppDependencies struct {
@@ -303,6 +379,10 @@ type AppDependencies struct {
 	PublicAccess         PublicAccessCore
 	Updates              ApplicationUpdateService
 	CoordinationObserver coordinationStateObserver
+	AgentStateObserver   agentStateObserver
+	ActivityObserver     activityObserver
+	AgentAccess          agentAccessCore
+	AgentConfirmations   agentConfirmationDecider
 	PasswordEntropy      io.Reader
 	Logger               logger.Logger
 	StartupTimeout       time.Duration
@@ -386,6 +466,36 @@ type SessionStateResult struct {
 type SessionStateEvent struct {
 	Revision uint64          `json:"revision"`
 	Session  *domain.Session `json:"session"`
+	// AuthoringChange attributes an agent authoring save, so the Overseer can
+	// record it as one undo step. It is nil for Overseer saves and live
+	// changes.
+	AuthoringChange *AuthoringChangeAttribution `json:"authoringChange,omitempty"`
+	// DocumentChange announces a session or player configuration that
+	// Claude opened or created. It is nil for saves and live changes.
+	DocumentChange *SessionDocumentChange `json:"documentChange,omitempty"`
+}
+
+// SessionDocumentChange marks a session-state event that carries a session
+// or player configuration Claude opened, created, or linked. The Overseer
+// installs the event's session as the result of its own session or
+// player-configuration command, which no Overseer dialog waited for.
+type SessionDocumentChange struct {
+	// Opened is true when the session replaced the open one; FilePath is
+	// then its file.
+	Opened   bool   `json:"opened"`
+	FilePath string `json:"filePath,omitempty"`
+	// AuthoringRevision is the session's authoring revision after the
+	// change.
+	AuthoringRevision uint64 `json:"authoringRevision"`
+}
+
+// AuthoringChangeAttribution names who made an authoring save and the step
+// label the Overseer's undo history shows as «CLAUDE: <label>».
+type AuthoringChangeAttribution struct {
+	Actor                     domain.FacilityChangeActor `json:"actor"`
+	Label                     string                     `json:"label"`
+	PreviousAuthoringRevision uint64                     `json:"previousAuthoringRevision"`
+	AuthoringRevision         uint64                     `json:"authoringRevision"`
 }
 
 // TerminalGroupReplacementPayload is the private complete-set authoring
@@ -735,6 +845,7 @@ type App struct {
 	sessionsClosed           bool
 	processStateCleared      bool
 	publicAccessClosed       bool
+	agentAccessClosed        bool
 	stopped                  bool
 
 	publicAccessLoaded      bool
@@ -742,6 +853,54 @@ type App struct {
 	providerTokenPresence   tunnelservice.SecretPresence
 	playerPasswordPresence  tunnelservice.SecretPresence
 	publicAccessStatus      tunnelservice.PublicAccessStatus
+
+	// documentCommand, guarded by mu, is the latest session or
+	// player-configuration command; CheckSession, DescribePresentation,
+	// PreviewFacility, and InspectFacilityDependencies read around it (see
+	// documentRead).
+	documentCommand *documentCommand
+}
+
+// documentCommand is a session or player-configuration command. It holds
+// coordinationCommandMu through its file dialog, then changes the session
+// and, in later steps, the coordinator's facility and player configuration.
+// Its session change advances the authoring revision, unless it links the
+// player configuration the session already links.
+type documentCommand struct {
+	// authoringRevision is the session's authoring revision when the
+	// command started.
+	authoringRevision uint64
+	done              chan struct{} // closed when the command ends
+}
+
+// running reports whether the command has not ended.
+func (command *documentCommand) running() bool {
+	select {
+	case <-command.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// startDocumentCommand marks a session or player-configuration command as
+// started; the caller holds coordinationCommandMu and calls the returned
+// function when the command ends.
+func (app *App) startDocumentCommand() (end func()) {
+	command := &documentCommand{done: make(chan struct{})}
+	if sessions, ok := app.deps.Sessions.(sessionSnapshotService); ok {
+		command.authoringRevision = sessions.Snapshot().AuthoringRevision
+	}
+	app.mu.Lock()
+	app.documentCommand = command
+	app.mu.Unlock()
+	return func() { close(command.done) }
+}
+
+func (app *App) latestDocumentCommand() *documentCommand {
+	app.mu.RLock()
+	defer app.mu.RUnlock()
+	return app.documentCommand
 }
 
 // lifecyclePhase returns the host-owned lifecycle observation used by Go
@@ -800,8 +959,16 @@ func (app *App) recordOperation(operation, outcome string, fields logger.Fields)
 	}
 }
 
+// recordAuditEvents writes the coordinator's audit events to the retained
+// log and passes them, in the same order, to the activity observer.
 func (app *App) recordAuditEvents(events []controlservice.AuditEvent, revision uint64) {
-	if app == nil || app.log == nil {
+	if app == nil {
+		return
+	}
+	if app.deps.ActivityObserver != nil && len(events) > 0 {
+		app.deps.ActivityObserver.observeActivity(events, revision)
+	}
+	if app.log == nil {
 		return
 	}
 	for _, event := range events {
@@ -1105,7 +1272,7 @@ func (app *App) GetPublicAccess() PublicAccessSnapshot {
 		return routePublicAccessSnapshot(snapshot)
 	}
 	app.loadPublicAccessLocked(app.contextSnapshot())
-	return app.publicAccessSnapshotLocked()
+	return app.keptPublicAccess()
 }
 
 // CopyPublicAccessCredentials writes the saved player login and password to
@@ -1447,7 +1614,13 @@ func (app *App) applySecretMutationLocked(ctx context.Context, ref tunnelservice
 	return nil
 }
 
-func (app *App) publicAccessSnapshotLocked() PublicAccessSnapshot {
+// keptPublicAccess returns the public-access state App keeps under app.mu. It
+// never waits on publicAccessCommandMu, which a command holds while it reads
+// the secure store or connects the tunnel, so the agent's reads answer
+// meanwhile (plan.md Performance Goals). The core publishes every change to
+// acceptPublicAccessSnapshot, so the kept state follows it. Like
+// GetPublicAccess, it carries presence and status, never a secret (FR-013).
+func (app *App) keptPublicAccess() PublicAccessSnapshot {
 	app.mu.RLock()
 	snapshot := tunnelservice.PublicAccessSnapshot{Preferences: app.publicAccessPreferences, ProviderTokenPresence: app.providerTokenPresence, PlayerPasswordPresence: app.playerPasswordPresence, Status: app.publicAccessStatus}
 	app.mu.RUnlock()
@@ -1455,7 +1628,7 @@ func (app *App) publicAccessSnapshotLocked() PublicAccessSnapshot {
 }
 
 func (app *App) publicAccessSuccessLocked() PublicAccessCommandResult {
-	snapshot := app.publicAccessSnapshotLocked()
+	snapshot := app.keptPublicAccess()
 	app.emitPublicAccessStatusLocked()
 	return routePublicAccessCommandResult(PublicAccessCommandResult{OK: true, Snapshot: snapshot})
 }
@@ -1464,7 +1637,7 @@ func (app *App) publicAccessFailureLocked(category tunnelservice.ErrorCategory, 
 	app.mu.Lock()
 	app.publicAccessStatus = tunnelservice.PublicAccessStatus{State: tunnelservice.LifecycleFailed, Generation: app.publicAccessStatus.Generation, SettingsRevision: app.publicAccessPreferences.Revision, ErrorCategory: category, ErrorMessage: message}
 	app.mu.Unlock()
-	snapshot := app.publicAccessSnapshotLocked()
+	snapshot := app.keptPublicAccess()
 	app.emitPublicAccessStatusLocked()
 	return routePublicAccessCommandResult(PublicAccessCommandResult{Error: message, Snapshot: snapshot})
 }
@@ -1487,7 +1660,7 @@ func publicAccessSecretCategory(err error) tunnelservice.ErrorCategory {
 
 func (app *App) emitPublicAccessStatusLocked() {
 	if app.deps.Events != nil {
-		app.emitEvent(publicAccessStatusEvent, app.publicAccessSnapshotLocked())
+		app.emitEvent(publicAccessStatusEvent, app.keptPublicAccess())
 	}
 }
 
@@ -1545,9 +1718,74 @@ func publicAccessSnapshotOlder(candidate tunnelservice.PublicAccessSnapshot, pre
 		candidate.Status.Generation == status.Generation && candidate.Preferences.Revision < preferences.Revision
 }
 
+// GetAgentAccess returns the redacted agent access status.
+func (app *App) GetAgentAccess() AgentAccessSnapshot {
+	if app.deps.AgentAccess == nil {
+		return routeAgentAccessSnapshot(agentAccessStatus{State: agentAccessOff})
+	}
+	return routeAgentAccessSnapshot(app.deps.AgentAccess.Snapshot())
+}
+
+// EnableAgentAccess turns agent access on. Only its result carries the
+// one-time connection command, on first enable.
+func (app *App) EnableAgentAccess(payload AgentAccessCommandPayload) AgentAccessCommandResult {
+	return app.agentAccessCommand(payload, agentAccessCore.Enable)
+}
+
+// DisableAgentAccess turns agent access off. The key stays stored.
+func (app *App) DisableAgentAccess(payload AgentAccessCommandPayload) AgentAccessCommandResult {
+	return app.agentAccessCommand(payload, agentAccessCore.Disable)
+}
+
+// ReplaceAgentAccessKey replaces the access key; the frontend confirms
+// first. Its result carries the new connection command once.
+func (app *App) ReplaceAgentAccessKey(payload AgentAccessCommandPayload) AgentAccessCommandResult {
+	return app.agentAccessCommand(payload, agentAccessCore.ReplaceKey)
+}
+
+func (app *App) agentAccessCommand(
+	payload AgentAccessCommandPayload,
+	run func(agentAccessCore, context.Context, uint64) agentAccessResult,
+) AgentAccessCommandResult {
+	if app.deps.AgentAccess == nil {
+		return routeAgentAccessCommandResult(agentAccessResult{
+			ErrorCategory: agentAccessInternal, Status: agentAccessStatus{State: agentAccessOff},
+		})
+	}
+	expectedRevision := routeAgentAccessCommandRequest(payload)
+	return routeAgentAccessCommandResult(run(app.deps.AgentAccess, app.contextSnapshot(), expectedRevision))
+}
+
+// publishAgentAccessStatus emits agent-access-status. The status never holds
+// the key or the connection command.
+func (app *App) publishAgentAccessStatus(status agentAccessStatus) {
+	app.emitEvent(agentAccessStatusEvent, routeAgentAccessSnapshot(status))
+}
+
+// DecideAgentConfirmation answers an Overseer-card confirmation with the GM's
+// «Подтвердить» or «Отклонить» (FR-035). A confirmed action applies on this
+// goroutine through the App methods the Overseer uses, so it runs while no
+// App lock is held. An unknown decision, or a confirmation that is unknown or
+// already ended, decides nothing.
+func (app *App) DecideAgentConfirmation(payload AgentConfirmationDecisionPayload) AgentConfirmationDecisionResult {
+	id, decision, valid := routeDecideAgentConfirmationRequest(payload)
+	if !valid || app.deps.AgentConfirmations == nil {
+		return routeDecideAgentConfirmationResult(agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_UNSPECIFIED, false)
+	}
+	outcome, ok := app.deps.AgentConfirmations.DecideConfirmation(app.contextSnapshot(), id, decision)
+	return routeDecideAgentConfirmationResult(outcome, ok)
+}
+
+// publishAgentConfirmations emits agent-confirmations with the waiting
+// Overseer cards.
+func (app *App) publishAgentConfirmations(event AgentConfirmationsEvent) {
+	app.emitEvent(agentConfirmationsEvent, event)
+}
+
 // Start acquires the player listener, publishes local status, allows the
-// desktop to become ready, then starts optional public access. Fatal partial
-// startup is unwound in reverse acquisition order.
+// desktop to become ready, then starts optional public access and begins
+// restoring agent access in the background. Fatal partial startup is unwound
+// in reverse acquisition order.
 func (app *App) Start(ctx context.Context) error {
 	app.lifecycleMu.Lock()
 	defer app.lifecycleMu.Unlock()
@@ -1640,6 +1878,16 @@ func (app *App) Start(ctx context.Context) error {
 		app.publicAccessCommandMu.Lock()
 		app.emitPublicAccessStatusLocked()
 		app.publicAccessCommandMu.Unlock()
+	}
+	if app.deps.AgentAccess != nil {
+		// Restoring agent access never fails startup: a failure leaves it
+		// off with a safe category (FR-009, FR-060). It reads the secure
+		// store, which can wait on an operating-system prompt, so it runs on
+		// its own goroutine without lifecycleMu: neither the Overseer nor
+		// quitting waits for it. Shutdown ends runtimeContext and stops
+		// agent access, which then refuses to start a listener for a
+		// restore that ends later.
+		go app.deps.AgentAccess.Restore(runtimeContext)
 	}
 
 	return nil
@@ -1772,6 +2020,10 @@ func nativeApplicationUpdateCommandResult(result updateservice.CommandResult) Ap
 	}
 }
 
+// sessionOpenOperation is the operation record of every command that opens a
+// session, from the Overseer's dialog or for an explicit path.
+const sessionOpenOperation = "session.open"
+
 // NewSession opens the native destination dialog and creates a validated
 // starter session.
 func (app *App) NewSession() sessionservice.SessionResult {
@@ -1780,12 +2032,107 @@ func (app *App) NewSession() sessionservice.SessionResult {
 
 // OpenSession opens and validates an existing version-1 session.
 func (app *App) OpenSession() sessionservice.SessionResult {
-	return app.runSessionCommand("session.open", sessionCommands.Open)
+	return app.runSessionCommand(sessionOpenOperation, sessionCommands.Open)
 }
 
 // CopyDemo creates an explicit writable copy of the bundled demo.
 func (app *App) CopyDemo() sessionservice.SessionResult {
 	return app.runSessionCommand("session.copy-demo", sessionCommands.CopyDemo)
+}
+
+// The refusals of a session or player-configuration change while a broadcast
+// runs, of a path command whose expected authoring revision is not the
+// current one, and of a session command whose session opened but whose
+// facility the coordinator did not take.
+const (
+	sessionChangeDuringBroadcast      = "session cannot change during a broadcast"
+	playerConfigChangeDuringBroadcast = "player config cannot change during a broadcast"
+	pathCommandStale                  = "the session changed after the command was decided"
+	sessionFacilityNotInstalled       = "the session's facility could not be installed; the open session did not change"
+	// requestEnded refuses a command for a caller whose request ended while
+	// the command waited for coordinationCommandMu: the agent's calls once
+	// access stops or the client cancels them (FR-007).
+	requestEnded = "the request ended before the command ran"
+)
+
+// CreateSessionAt is NewSession for path instead of a dialog choice: the same
+// flow creates, opens, and installs the starter session, and resets the
+// facility and the player configuration. An empty name names the session
+// after its file. It is refused while a broadcast runs, when the Overseer
+// offers no session commands, and when expectedAuthoringRevision is not the
+// current authoring revision (see runSessionPathCommand).
+func (app *App) CreateSessionAt(path, name string, expectedAuthoringRevision uint64) sessionservice.SessionResult {
+	return app.createSessionAt(app.contextSnapshot(), path, name, expectedAuthoringRevision)
+}
+
+// createSessionAt is CreateSessionAt for a caller whose request is ctx: it
+// creates nothing once ctx has ended (see runSessionPathCommand).
+func (app *App) createSessionAt(ctx context.Context, path, name string, expectedAuthoringRevision uint64) sessionservice.SessionResult {
+	return app.runSessionPathCommand(ctx, "session.create", expectedAuthoringRevision, func(commands sessionCommands, ctx context.Context) sessionservice.SessionResult {
+		paths, ok := commands.(sessionPathCommands)
+		if !ok {
+			return sessionservice.SessionResult{Error: sessionServiceUnavailable}
+		}
+		if app.broadcastActive() {
+			return sessionservice.SessionResult{Error: sessionChangeDuringBroadcast}
+		}
+		return paths.CreateAt(ctx, path, name)
+	}, nil)
+}
+
+// OpenSessionAt is OpenSession for path instead of a dialog choice. An
+// invalid file leaves the open session open. It is refused while a broadcast
+// runs, when the Overseer offers no session commands, and when
+// expectedAuthoringRevision is not the current authoring revision (see
+// runSessionPathCommand).
+func (app *App) OpenSessionAt(path string, expectedAuthoringRevision uint64) sessionservice.SessionResult {
+	return app.runSessionPathCommand(app.contextSnapshot(), sessionOpenOperation, expectedAuthoringRevision, openSessionAtPath(app, path), nil)
+}
+
+// openSessionAtLinkingRoster is OpenSessionAt for a caller whose request is
+// ctx: it opens nothing once ctx has ended (see runSessionPathCommand). In
+// the same command it loads the player configuration the opened session
+// links, as the Overseer does right after it opens a session, so no other
+// command runs while the session is open without its roster. A roster that
+// does not load leaves the configuration missing, which the session check
+// reports.
+func (app *App) openSessionAtLinkingRoster(ctx context.Context, path string, expectedAuthoringRevision uint64) sessionservice.SessionResult {
+	return app.runSessionPathCommand(ctx, sessionOpenOperation, expectedAuthoringRevision, openSessionAtPath(app, path),
+		func(opened sessionservice.SessionResult) {
+			if opened.Session == nil || strings.TrimSpace(opened.Session.PlayerConfig) == "" {
+				return
+			}
+			loaded := app.loadReferencedPlayerConfigLocked()
+			app.recordOperation("player-config.load-referenced", operationOutcome(loaded.OK, loaded.Canceled), nil)
+		})
+}
+
+// openSessionAtPath is the session command that opens the session at path.
+func openSessionAtPath(app *App, path string) func(sessionCommands, context.Context) sessionservice.SessionResult {
+	return func(commands sessionCommands, ctx context.Context) sessionservice.SessionResult {
+		paths, ok := commands.(sessionPathCommands)
+		if !ok {
+			return sessionservice.SessionResult{Error: sessionServiceUnavailable}
+		}
+		if app.broadcastActive() {
+			return sessionservice.SessionResult{Error: sessionChangeDuringBroadcast}
+		}
+		return paths.OpenAt(ctx, path)
+	}
+}
+
+// ReadSessionAt decodes and verifies the session file at path with the
+// decoding and verification OpenSessionAt uses, and opens nothing: the
+// result is OK with the session the file would open, or OpenSessionAt's
+// refusal of it. It takes no App lock, so it answers while an Overseer file
+// dialog is open. The agent's open_session calls it before it asks to
+// replace the open session (FR-026).
+func (app *App) ReadSessionAt(path string) sessionservice.SessionResult {
+	reader, ok := app.deps.Sessions.(sessionDocumentReader)
+	if !ok {
+		return sessionservice.SessionResult{Error: sessionServiceUnavailable}
+	}
+	return routeSessionOperationResult(reader.ReadAt(app.contextSnapshot(), path))
 }
 
 func (app *App) runSessionCommand(
@@ -1797,22 +2144,91 @@ func (app *App) runSessionCommand(
 	}()
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
+	return app.runSessionCommandLocked(command)
+}
 
+// runSessionPathCommand runs a session command for an explicit path, which
+// no Overseer dialog waits for, and announces the opened session to the
+// Overseer window (FR-026). It announces under the command's lock, so the
+// announcement precedes every later event of the new session. A non-nil
+// opened then completes the opening under the same lock.
+//
+// expectedAuthoringRevision is the authoring revision the caller decided
+// the command on, 0 with no session open. The command is refused unless it
+// is current when the lock is taken: the Overseer's dialog commands hold the
+// lock while their dialog is open, so a session the GM opens meanwhile is
+// never replaced by a command decided without it (FR-036). It is refused
+// with requestEnded, too, when ctx, the caller's request, ended while the
+// command waited for the lock (FR-007).
+func (app *App) runSessionPathCommand(
+	ctx context.Context,
+	operation string,
+	expectedAuthoringRevision uint64,
+	command func(sessionCommands, context.Context) sessionservice.SessionResult,
+	opened func(sessionservice.SessionResult),
+) (result sessionservice.SessionResult) {
+	defer func() {
+		app.recordOperation(operation, operationOutcome(result.OK, result.Canceled), nil)
+	}()
+	app.coordinationCommandMu.Lock()
+	defer app.coordinationCommandMu.Unlock()
+	switch {
+	case ctx.Err() != nil:
+		return sessionservice.SessionResult{Error: requestEnded}
+	case app.currentAuthoringRevision() != expectedAuthoringRevision:
+		return sessionservice.SessionResult{Error: pathCommandStale}
+	}
+	result = app.runSessionCommandLocked(command)
+	if result.OK {
+		app.announceSessionDocument(SessionDocumentChange{Opened: true})
+		if opened != nil {
+			opened(result)
+		}
+	}
+	return result
+}
+
+// runSessionCommandLocked runs command and, when it opened a session,
+// installs the session's facility and clears the player configuration. When
+// the coordinator does not take the facility, the opening is undone, so the
+// session service, the coordinator's facility and player configuration, and
+// the caller all keep the session that was open, and the command is refused
+// with sessionFacilityNotInstalled. The caller holds coordinationCommandMu.
+func (app *App) runSessionCommandLocked(
+	command func(sessionCommands, context.Context) sessionservice.SessionResult,
+) sessionservice.SessionResult {
 	commands, ok := app.deps.Sessions.(sessionCommands)
 	if !ok {
-		return sessionservice.SessionResult{Error: "session service is unavailable"}
+		return sessionservice.SessionResult{Error: sessionServiceUnavailable}
 	}
+	endDocumentCommand := app.startDocumentCommand()
+	defer endDocumentCommand()
 	commandResult := command(commands, app.contextSnapshot())
 	app.captureSessionStatus(commands)
 	if commandResult.OK {
-		app.resetSessionStateOrdering()
 		if err := app.replaceSessionFacility(commandResult.Session); err != nil {
-			commandResult.OK = false
-			commandResult.Error = "session facility could not be restored"
+			commandResult = app.undoSessionOpening(commands)
+		} else {
+			app.resetSessionStateOrdering()
 		}
 	}
 	app.resetPlayerConfigForSession(commandResult)
 	return routeSessionOperationResult(commandResult)
+}
+
+// undoSessionOpening reinstates the session that the opening of the active
+// session replaced, after the coordinator refused the opened session's
+// facility. The coordinator still holds the facility and the player
+// configuration of the reinstated session: a refused replacement changes
+// neither. The caller holds coordinationCommandMu.
+func (app *App) undoSessionOpening(commands sessionCommands) sessionservice.SessionResult {
+	if !commands.Reinstate(commands.Snapshot().Activation) {
+		// Only a session service that shut down meanwhile keeps the opened
+		// session.
+		return sessionservice.SessionResult{Error: "session facility could not be restored"}
+	}
+	app.captureSessionStatus(commands)
+	return sessionservice.SessionResult{Error: sessionFacilityNotInstalled}
 }
 
 func (app *App) restoreActiveSessionFacility() error {
@@ -1852,9 +2268,37 @@ func (app *App) replaceSessionFacility(session *domain.Session) error {
 // the coordinator, then publishes the durable session before the matching
 // coordination revision.
 func (app *App) ReplaceTerminalGroups(payload TerminalGroupReplacementPayload) TerminalGroupReplacementResult {
+	return app.replaceTerminalGroups(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, "", anyDocument, nil)
+}
+
+// replaceTerminalGroups is the replacement behind ReplaceTerminalGroups for
+// every actor. A replacement advances the authoring revision, and the
+// result reports the revision after it; a refusal reports the current one.
+// An agent replacement attributes its
+// session-state event with label, as an agent authoring save does, so the
+// Overseer installs the new groups and adopts that authoring revision; an
+// Overseer replacement publishes no attribution. A replacement decided on a
+// document other than expectedDocument is refused with pathCommandStale
+// (see documentStillOpen), and one whose request ctx ended while it waited
+// for coordinationCommandMu with requestEnded. One whose holds no longer
+// holds is refused with pathCommandStale too (see holdsForApp).
+func (app *App) replaceTerminalGroups(
+	ctx context.Context,
+	payload TerminalGroupReplacementPayload,
+	actor domain.FacilityChangeActor,
+	label string,
+	expectedDocument uint64,
+	holds func() bool,
+) TerminalGroupReplacementResult {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
 	payload = routeTerminalGroupReplacementRequest(payload)
+	switch {
+	case ctx.Err() != nil:
+		return routeTerminalGroupReplacementResult(app.terminalGroupReplacementFailure(requestEnded, nil))
+	case !app.documentStillOpen(expectedDocument), !holdsForApp(holds):
+		return routeTerminalGroupReplacementResult(app.terminalGroupReplacementFailure(pathCommandStale, nil))
+	}
 
 	coordination, ok := app.deps.Coordination.(coordinationTerminalGroupService)
 	if !ok {
@@ -1865,6 +2309,9 @@ func (app *App) ReplaceTerminalGroups(payload TerminalGroupReplacementPayload) T
 		ExpectedSessionRevision:      payload.ExpectedSessionRevision,
 		ExpectedCoordinationRevision: payload.ExpectedCoordinationRevision,
 	}
+	// coordinationCommandMu serializes every authored change, so the
+	// authoring revision read before and after the replacement brackets it.
+	previousAuthoringRevision := app.currentAuthoringRevision()
 	state, mutation, err := coordination.ReplaceTerminalGroups(app.contextSnapshot(), candidate)
 	if err != nil {
 		result := app.terminalGroupReplacementFailure(err.Error(), state)
@@ -1880,9 +2327,17 @@ func (app *App) ReplaceTerminalGroups(payload TerminalGroupReplacementPayload) T
 		return routeTerminalGroupReplacementResult(app.terminalGroupReplacementFailure("terminal groups were not replaced", state))
 	}
 	canonicalSession := domain.CloneSession(mutation.Session)
+	authoringRevision := app.currentAuthoringRevision()
 	app.acceptSessionStateRevision(mutation.Revision)
 	if mutation.Changed {
-		app.publishSessionState(SessionStateEvent{Revision: mutation.Revision, Session: &canonicalSession})
+		event := SessionStateEvent{Revision: mutation.Revision, Session: &canonicalSession}
+		if actor == domain.FacilityChangeActorAgent {
+			event.AuthoringChange = &AuthoringChangeAttribution{
+				Actor: actor, Label: label,
+				PreviousAuthoringRevision: previousAuthoringRevision, AuthoringRevision: authoringRevision,
+			}
+		}
+		app.publishSessionState(event)
 		app.publishCoordinationState(state)
 	}
 	return routeTerminalGroupReplacementResult(TerminalGroupReplacementResult{
@@ -1890,6 +2345,7 @@ func (app *App) ReplaceTerminalGroups(payload TerminalGroupReplacementPayload) T
 		SessionRevision:   mutation.Revision,
 		Session:           sessionPointerForApp(canonicalSession),
 		CoordinationState: domain.CloneMasterCoordinationState(state),
+		AuthoringRevision: authoringRevision,
 	})
 }
 
@@ -1909,6 +2365,9 @@ func (app *App) terminalGroupReplacementFailure(message string, state *domain.Ma
 		result.SessionRevision = active.SavedRevision
 		if active.Session != nil {
 			result.Session = sessionPointerForApp(*active.Session)
+			// The Overseer compares it with its own to tell whether the
+			// session it is handed carries a step it has not installed.
+			result.AuthoringRevision = active.AuthoringRevision
 		}
 	}
 	return result
@@ -1917,17 +2376,34 @@ func (app *App) terminalGroupReplacementFailure(message string, state *domain.Ma
 // SaveAuthoring saves one terminal or facility edit, or an undo or redo,
 // against the authoring revision the Overseer last saw. Live changes never
 // make it stale. Accepted edits reach players at once.
-func (app *App) SaveAuthoring(payload AuthoringSavePayload) (result domain.FacilityOperationResult) {
+func (app *App) SaveAuthoring(payload AuthoringSavePayload) domain.FacilityOperationResult {
+	return app.saveAuthoring(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, "", nil)
+}
+
+// saveAuthoring is the save behind SaveAuthoring for every actor: the same
+// validation, revisions, publication, persistence, and logging. ctx is the
+// caller's request: the save is refused, and changes nothing, when ctx ended
+// while it waited for coordinationCommandMu, and ctx bounds the
+// coordinator's commit. An agent save adds its actor to the operation record
+// and attributes the session-state event with label, so the Overseer records
+// the step as one undo entry; an Overseer save publishes no attribution.
+func (app *App) saveAuthoring(
+	ctx context.Context,
+	payload AuthoringSavePayload,
+	actor domain.FacilityChangeActor,
+	label string,
+	holds func() bool,
+) (result domain.FacilityOperationResult) {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
-	defer func() {
-		app.recordOperation("authoring.save", operationOutcome(result.OK, false), logger.Fields{
-			"authoring_revision": result.AuthoringRevision, "session_revision": result.SessionRevision,
-			"facility_revision": result.ResultingFacilityRevision, "changed": result.Changed,
-			"failure": string(result.Failure),
-		})
-	}()
+	defer func() { app.recordAuthoringSave(actor, result) }()
 
+	if ctx.Err() != nil {
+		return facilityOperationFailureForApp(payload.CorrelationID, domain.FacilityFailureRuntimeContextEnded, "request", 0, 0)
+	}
+	if !holdsForApp(holds) {
+		return facilityOperationFailureForApp(payload.CorrelationID, domain.FacilityFailureStaleRevision, "session", 0, 0)
+	}
 	if payload.Session == nil {
 		return facilityOperationFailureForApp(payload.CorrelationID, domain.FacilityFailureInvalidConfiguration, "session", 0, 0)
 	}
@@ -1952,18 +2428,8 @@ func (app *App) SaveAuthoring(payload AuthoringSavePayload) (result domain.Facil
 	app.mu.Lock()
 	app.saveState = string(sessionservice.SaveStateSaving)
 	app.mu.Unlock()
-	state, operation, _ := coordination.SaveAuthoring(app.contextSnapshot(), routed)
-	detached := domain.FacilityOperationResult{}
-	valid := operation != nil
-	if valid {
-		var conversionErr error
-		detached, conversionErr = detachedFacilityOperationResultForApp(*operation)
-		valid = conversionErr == nil && detached.CorrelationID == routed.CorrelationID &&
-			(!detached.OK || detached.Session != nil) &&
-			(!detached.OK || !detached.Changed || app.canPublishFacilityMutationState(
-				state, detached.SessionRevision, detached.ResultingFacilityRevision,
-			))
-	}
+	state, operation, _ := coordination.SaveAuthoring(ctx, routed)
+	detached, valid := app.detachFacilityMutation(state, operation, routed.CorrelationID)
 	if !valid {
 		masterEvents.Discard(state)
 		app.markSaveState(sessionservice.SaveStateFailed)
@@ -1977,7 +2443,14 @@ func (app *App) SaveAuthoring(payload AuthoringSavePayload) (result domain.Facil
 	if detached.Changed {
 		canonical := domain.CloneSession(*detached.Session)
 		app.acceptSessionStateRevision(detached.SessionRevision)
-		app.publishSessionState(SessionStateEvent{Revision: detached.SessionRevision, Session: &canonical})
+		event := SessionStateEvent{Revision: detached.SessionRevision, Session: &canonical}
+		if actor == domain.FacilityChangeActorAgent {
+			event.AuthoringChange = &AuthoringChangeAttribution{
+				Actor: actor, Label: label,
+				PreviousAuthoringRevision: routed.ExpectedAuthoringRevision, AuthoringRevision: detached.AuthoringRevision,
+			}
+		}
+		app.publishSessionState(event)
 		masterEvents.Commit()
 		app.publishCoordinationStateIfNewer(state)
 	} else {
@@ -1987,20 +2460,79 @@ func (app *App) SaveAuthoring(payload AuthoringSavePayload) (result domain.Facil
 	return detached
 }
 
+// recordAuthoringSave records the outcome of an authoring save. The record
+// names the actor of an agent save only.
+func (app *App) recordAuthoringSave(actor domain.FacilityChangeActor, result domain.FacilityOperationResult) {
+	fields := logger.Fields{
+		"authoring_revision": result.AuthoringRevision, "session_revision": result.SessionRevision,
+		"facility_revision": result.ResultingFacilityRevision, "changed": result.Changed,
+		"failure": string(result.Failure),
+	}
+	if actor == domain.FacilityChangeActorAgent {
+		fields["actor"] = string(actor)
+	}
+	app.recordOperation("authoring.save", operationOutcome(result.OK, false), fields)
+}
+
+// detachFacilityMutation detaches the coordinator's answer, operation, to the
+// facility mutation correlationID names. It reports false when there is no
+// answer, or when it does not detach, answers another mutation, accepts the
+// mutation without a session, or reports a change that state cannot publish.
+func (app *App) detachFacilityMutation(
+	state *domain.MasterCoordinationState,
+	operation *domain.FacilityOperationResult,
+	correlationID string,
+) (domain.FacilityOperationResult, bool) {
+	if operation == nil {
+		return domain.FacilityOperationResult{}, false
+	}
+	detached, err := detachedFacilityOperationResultForApp(*operation)
+	valid := err == nil && detached.CorrelationID == correlationID &&
+		(!detached.OK || detached.Session != nil) &&
+		(!detached.OK || !detached.Changed || app.canPublishFacilityMutationState(
+			state, detached.SessionRevision, detached.ResultingFacilityRevision,
+		))
+	return detached, valid
+}
+
 // ResetScene returns every device, fault, and executed command of every
 // terminal to its starting value in one step. Players keep their terminal,
 // route, and hacking progress.
 func (app *App) ResetScene(payload SceneResetPayload) domain.FacilityOperationResult {
+	return app.resetScene(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, anyDocument)
+}
+
+// resetScene is the scene reset behind ResetScene for every actor; every
+// feed entry names actor (research R12). A reset decided on a document other
+// than expectedDocument is refused as stale (see documentStillOpen), and one
+// whose request ctx ended while it waited for coordinationCommandMu as a
+// context that ended.
+func (app *App) resetScene(
+	ctx context.Context,
+	payload SceneResetPayload,
+	actor domain.FacilityChangeActor,
+	expectedDocument uint64,
+) domain.FacilityOperationResult {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
 
 	routed := routeSceneResetRequest(payload)
+	if ctx.Err() != nil {
+		return facilityPlayContextEndedForApp(routed.CorrelationID, routed.ExpectedFacilityRevision)
+	}
 	if routed.CorrelationID == "" || strings.TrimSpace(routed.CorrelationID) != routed.CorrelationID {
 		return facilityOperationFailureForApp(
 			routed.CorrelationID, domain.FacilityFailureInvalidConfiguration, "request",
 			routed.ExpectedSessionRevision, routed.ExpectedFacilityRevision,
 		)
 	}
+	if !app.documentStillOpen(expectedDocument) {
+		return facilityOperationFailureForApp(
+			routed.CorrelationID, domain.FacilityFailureStaleRevision, "session",
+			routed.ExpectedSessionRevision, routed.ExpectedFacilityRevision,
+		)
+	}
+	routed.Actor = actor
 	coordination, ok := app.deps.Coordination.(coordinationSceneResetService)
 	if !ok {
 		return facilityOperationFailureForApp(
@@ -2012,17 +2544,7 @@ func (app *App) ResetScene(payload SceneResetPayload) domain.FacilityOperationRe
 	defer masterEvents.Commit()
 
 	state, operation, _ := coordination.ResetScene(app.contextSnapshot(), routed)
-	detached := domain.FacilityOperationResult{}
-	valid := operation != nil
-	if valid {
-		var conversionErr error
-		detached, conversionErr = detachedFacilityOperationResultForApp(*operation)
-		valid = conversionErr == nil && detached.CorrelationID == routed.CorrelationID &&
-			(!detached.OK || detached.Session != nil) &&
-			(!detached.OK || !detached.Changed || app.canPublishFacilityMutationState(
-				state, detached.SessionRevision, detached.ResultingFacilityRevision,
-			))
-	}
+	detached, valid := app.detachFacilityMutation(state, operation, routed.CorrelationID)
 	if !valid {
 		masterEvents.Discard(state)
 		return facilityOperationFailureForApp(
@@ -2043,11 +2565,10 @@ func (app *App) ResetScene(payload SceneResetPayload) domain.FacilityOperationRe
 }
 
 // DescribePresentation explains what players see of every terminal of the
-// active session and which display rule decides it. It never changes state.
+// active session and which display rule decides it. It never changes state,
+// and it answers while an Overseer file dialog is open (see
+// documentSnapshot).
 func (app *App) DescribePresentation(payload PresentationPayload) PresentationResult {
-	app.coordinationCommandMu.Lock()
-	defer app.coordinationCommandMu.Unlock()
-
 	routed := routePresentationRequest(payload)
 	sessions, ok := app.deps.Sessions.(sessionSnapshotService)
 	if !ok {
@@ -2055,7 +2576,7 @@ func (app *App) DescribePresentation(payload PresentationPayload) PresentationRe
 			Failure: domain.FacilityFailureRuntimeContextEnded, Terminals: []live.TerminalExplanation{},
 		}))
 	}
-	active := sessions.Snapshot()
+	active, _ := app.documentSnapshot(sessions)
 	result := PresentationResult{
 		SessionRevision: active.SavedRevision, AuthoringRevision: active.AuthoringRevision,
 		Terminals: []live.TerminalExplanation{},
@@ -2072,6 +2593,132 @@ func (app *App) DescribePresentation(payload PresentationPayload) PresentationRe
 		result.Terminals = live.ExplainSession(*active.Session)
 	}
 	return presentationResultFromPrivate(presentationResultToPrivate(result))
+}
+
+// CheckSession runs the session check on the canonical session and player
+// configuration. The Overseer's «ПРОВЕРИТЬ СЕССИЮ» and the agent's
+// check_session and get_session_overview call it. It never changes state,
+// and it answers while an Overseer file dialog is open (see
+// documentSnapshot).
+func (app *App) CheckSession() SessionCheckResult {
+	sessions, ok := app.deps.Sessions.(sessionSnapshotService)
+	if !ok {
+		return SessionCheckResult{}
+	}
+	active, coordination := app.documentSnapshot(sessions)
+	if active.Session == nil {
+		return SessionCheckResult{}
+	}
+	cfg, cfgResolved := playerConfigForCheck(coordination)
+	if !cfgResolved {
+		cfg = app.unloadedPlayerConfigForCheck(active)
+	}
+
+	result := SessionCheckResult{
+		OK: true, SessionRevision: active.SavedRevision, AuthoringRevision: active.AuthoringRevision,
+	}
+	for _, finding := range domain.CheckSession(*active.Session, cfg, cfgResolved) {
+		if finding.Severity == domain.FindingSeverityProblem {
+			result.Problems = append(result.Problems, finding)
+		} else {
+			result.Notes = append(result.Notes, finding)
+		}
+	}
+	return routeSessionCheckResult(result)
+}
+
+// documentSnapshot reads the active session and the coordinator's state as
+// one consistent pair without waiting for coordinationCommandMu, which the
+// Overseer's session and player-configuration commands hold while their
+// file dialog is open (research R10). See documentRead.
+func (app *App) documentSnapshot(
+	sessions sessionSnapshotService,
+) (sessionservice.ActiveSession, *domain.MasterCoordinationState) {
+	var coordination *domain.MasterCoordinationState
+	active := app.documentRead(sessions, func(sessionservice.ActiveSession) {
+		coordination = nil
+		if app.deps.Coordination != nil {
+			coordination = app.deps.Coordination.Snapshot()
+		}
+	})
+	return active, coordination
+}
+
+// documentRead reads the active session, then runs read with it to read the
+// coordinator, and returns that session once both reads form one consistent
+// pair. It never waits for coordinationCommandMu, which the Overseer's
+// session and player-configuration commands hold while their file dialog is
+// open (research R10). Every other command holding that lock changes the
+// session and the coordinator's player configuration in one step, if at
+// all. A document command changes the session before the coordinator, so
+// reads made while the session keeps the command's starting authoring
+// revision, before and after read, predate both changes. Reads that fall
+// between the two changes wait for the command, which by then waits on no
+// dialog, and run again; only the last run of read stands.
+func (app *App) documentRead(
+	sessions sessionSnapshotService, read func(sessionservice.ActiveSession),
+) sessionservice.ActiveSession {
+	for {
+		command := app.latestDocumentCommand()
+		running := command != nil && command.running()
+		active := sessions.Snapshot()
+		read(active)
+		switch {
+		case app.latestDocumentCommand() != command:
+			// Another command started during the reads: read again.
+			continue
+		case !running:
+			return active
+		case active.AuthoringRevision == command.authoringRevision &&
+			sessions.Snapshot().AuthoringRevision == command.authoringRevision:
+			// The session read before and after the coordinator still has
+			// the starting revision: the command had changed neither yet.
+			return active
+		}
+		<-command.done
+	}
+}
+
+// playerConfigCheckReader reads the session's player configuration without
+// validating its characters; playerconfigservice.Service implements it.
+type playerConfigCheckReader interface {
+	ReadReferencedForCheck(sessionPath, reference string) (domain.PlayerConfig, bool)
+}
+
+// unloadedPlayerConfigForCheck reads the player configuration the session
+// links when the coordinator holds none, so the check names each character
+// that kept it from loading (FR-047). It returns nil when the session links
+// none or the file is not a roster. The check still reports the
+// configuration as not loaded.
+func (app *App) unloadedPlayerConfigForCheck(active sessionservice.ActiveSession) *domain.PlayerConfig {
+	reader, ok := app.deps.PlayerConfigs.(playerConfigCheckReader)
+	if !ok || active.Session == nil || active.Path == "" || strings.TrimSpace(active.Session.PlayerConfig) == "" {
+		return nil
+	}
+	config, ok := reader.ReadReferencedForCheck(active.Path, active.Session.PlayerConfig)
+	if !ok {
+		return nil
+	}
+	return &config
+}
+
+// playerConfigForCheck rebuilds the loaded player configuration from the
+// coordination state and reports whether one is loaded. Opening a session
+// clears the coordinator's configuration; it holds one again only after the
+// session's reference loaded, or after a created or opened file became that
+// reference. So a loaded configuration is the one the reference resolved to.
+func playerConfigForCheck(state *domain.MasterCoordinationState) (*domain.PlayerConfig, bool) {
+	if state == nil || state.PlayerConfig == nil {
+		return nil, false
+	}
+	roster := make([]domain.CharacterRosterEntry, len(state.Roster))
+	for index, entry := range state.Roster {
+		roster[index] = domain.CharacterRosterEntry{
+			ID: entry.ID, Name: entry.Name, Intelligence: entry.Intelligence,
+			HackerPerkAvailable: entry.HackerPerkAvailable,
+		}
+	}
+	return &domain.PlayerConfig{Version: state.PlayerConfig.Version, Name: state.PlayerConfig.Name, Roster: roster}, true
 }
 
 func (app *App) markSaveState(state sessionservice.SaveState) {
@@ -2115,10 +2762,13 @@ func (app *App) deferMasterEvents() coordinationMasterEventDeferral {
 
 // PreviewFacility validates one private preview request through the protobuf
 // boundary and returns a detached projection without publishing runtime state.
+// It answers while an Overseer file dialog is open: it brackets the
+// coordinator's preview with the session reads of documentRead, so it never
+// pairs a session a command has opened, whose terminals the coordinator's
+// catalog already serves, with the facility the command has yet to install,
+// or checks the expected authoring revision against another session than
+// the one it previewed.
 func (app *App) PreviewFacility(payload FacilityPreviewPayload) FacilityPreviewResult {
-	app.coordinationCommandMu.Lock()
-	defer app.coordinationCommandMu.Unlock()
-
 	request := domain.FacilityPreview{
 		ExpectedFacilityRevision: payload.ExpectedFacilityRevision,
 		TerminalID:               payload.TerminalID,
@@ -2152,10 +2802,24 @@ func (app *App) PreviewFacility(payload FacilityPreviewPayload) FacilityPreviewR
 		)
 	}
 
-	if !app.authoringRevisionMatches(routed.ExpectedAuthoringRevision) {
+	// A preview of older edits never reaches the coordinator.
+	var result controlservice.FacilityPreviewResult
+	stale := false
+	preview := func(active sessionservice.ActiveSession) {
+		expected := routed.ExpectedAuthoringRevision
+		stale = expected != 0 && expected != active.AuthoringRevision
+		if !stale {
+			result = coordination.PreviewFacility(app.contextSnapshot(), routed)
+		}
+	}
+	if sessions, ok := app.deps.Sessions.(sessionSnapshotService); ok {
+		app.documentRead(sessions, preview)
+	} else {
+		preview(sessionservice.ActiveSession{})
+	}
+	if stale {
 		return facilityPreviewFailureForApp(domain.FacilityFailureStaleRevision, payload.ExpectedFacilityRevision, "session")
 	}
-	result := coordination.PreviewFacility(app.contextSnapshot(), routed)
 	detached, conversionErr := facilityPreviewResultFromPrivate(facilityPreviewResultToPrivate(result))
 	if conversionErr != nil || !validFacilityPreviewResultForApp(detached, routed) {
 		return facilityPreviewFailureForApp(
@@ -2175,14 +2839,18 @@ func (app *App) PreviewFacility(payload FacilityPreviewPayload) FacilityPreviewR
 	}
 }
 
-// authoringRevisionMatches reports whether a non-zero expected authoring
-// revision names the active session's current one. Zero skips the check.
-func (app *App) authoringRevisionMatches(expected uint64) bool {
-	if expected == 0 {
-		return true
-	}
+// currentAuthoringRevision returns the open session's authoring revision, or
+// 0 when no session is open, as the agent's snapshot reports it.
+func (app *App) currentAuthoringRevision() uint64 {
 	sessions, ok := app.deps.Sessions.(sessionSnapshotService)
-	return ok && sessions.Snapshot().AuthoringRevision == expected
+	if !ok {
+		return 0
+	}
+	active := sessions.Snapshot()
+	if active.Session == nil {
+		return 0
+	}
+	return active.AuthoringRevision
 }
 
 func validFacilityPreviewRequestForApp(preview domain.FacilityPreview) bool {
@@ -2253,8 +2921,29 @@ func cloneFacilityConditionPreview(preview *domain.FacilityConditionPreview) *do
 // ResetFacilityDevice restores one device and its directly scoped conditions
 // through the serialized coordinator operation.
 func (app *App) ResetFacilityDevice(payload FacilityDeviceResetPayload) domain.FacilityOperationResult {
+	return app.resetFacilityDevice(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, anyDocument)
+}
+
+// resetFacilityDevice is the reset behind ResetFacilityDevice for every
+// actor; the feed entry names actor (research R12). A reset decided on a
+// document other than expectedDocument is refused as stale (see
+// documentStillOpen).
+// One whose request ctx ended while it waited for coordinationCommandMu is
+// refused as a context that ended.
+func (app *App) resetFacilityDevice(
+	ctx context.Context,
+	payload FacilityDeviceResetPayload,
+	actor domain.FacilityChangeActor,
+	expectedDocument uint64,
+) domain.FacilityOperationResult {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
+	switch {
+	case ctx.Err() != nil:
+		return facilityPlayContextEndedForApp(payload.CorrelationID, payload.ExpectedFacilityRevision)
+	case !app.documentStillOpen(expectedDocument):
+		return facilityPlayDocumentChangedForApp(payload.CorrelationID, payload.ExpectedFacilityRevision)
+	}
 
 	routed := facilityDeviceResetRequestFromPrivate(facilityDeviceResetRequestToPrivate(
 		controlservice.FacilityDeviceResetRequest{
@@ -2266,6 +2955,7 @@ func (app *App) ResetFacilityDevice(payload FacilityDeviceResetPayload) domain.F
 	if !exactFacilityIDsForApp(routed.DeviceID, routed.CorrelationID) {
 		return facilityPlayInvalidRequestForApp(routed.CorrelationID, routed.ExpectedFacilityRevision)
 	}
+	routed.Actor = actor
 	coordination, ok := app.deps.Coordination.(coordinationFacilityResetService)
 	if !ok {
 		return facilityPlayContextEndedForApp(routed.CorrelationID, routed.ExpectedFacilityRevision)
@@ -2288,8 +2978,30 @@ func (app *App) ResetFacilityDevice(payload FacilityDeviceResetPayload) domain.F
 // ApplyFacilityDeviceTransition runs one authored transition of one device
 // from the Overseer play card through the serialized coordinator operation.
 func (app *App) ApplyFacilityDeviceTransition(payload FacilityDeviceTransitionPayload) domain.FacilityOperationResult {
+	return app.applyFacilityDeviceTransition(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, anyDocument, nil)
+}
+
+// applyFacilityDeviceTransition is the transition behind
+// ApplyFacilityDeviceTransition for every actor; the feed entry names actor
+// (research R12). A transition decided on a document other than
+// expectedDocument is refused as stale (see documentStillOpen).
+// One whose request ctx ended while it waited for coordinationCommandMu is
+// refused as a context that ended.
+func (app *App) applyFacilityDeviceTransition(
+	ctx context.Context,
+	payload FacilityDeviceTransitionPayload,
+	actor domain.FacilityChangeActor,
+	expectedDocument uint64,
+	holds func() bool,
+) domain.FacilityOperationResult {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
+	switch {
+	case ctx.Err() != nil:
+		return facilityPlayContextEndedForApp(payload.CorrelationID, payload.ExpectedFacilityRevision)
+	case !app.documentStillOpen(expectedDocument), !holdsForApp(holds):
+		return facilityPlayDocumentChangedForApp(payload.CorrelationID, payload.ExpectedFacilityRevision)
+	}
 
 	routed := facilityDeviceTransitionRequestFromPrivate(facilityDeviceTransitionRequestToPrivate(
 		controlservice.FacilityDeviceTransitionRequest{
@@ -2302,6 +3014,7 @@ func (app *App) ApplyFacilityDeviceTransition(payload FacilityDeviceTransitionPa
 	if !exactFacilityIDsForApp(routed.DeviceID, routed.TransitionID, routed.CorrelationID) {
 		return facilityPlayInvalidRequestForApp(routed.CorrelationID, routed.ExpectedFacilityRevision)
 	}
+	routed.Actor = actor
 	coordination, ok := app.deps.Coordination.(coordinationFacilityTransitionService)
 	if !ok {
 		return facilityPlayContextEndedForApp(routed.CorrelationID, routed.ExpectedFacilityRevision)
@@ -2329,8 +3042,30 @@ func (app *App) ApplyFacilityDeviceTransition(payload FacilityDeviceTransitionPa
 // transitions, preconditions, or fault effects, through the serialized
 // coordinator operation.
 func (app *App) ForceFacilityDeviceState(payload FacilityDeviceForcePayload) domain.FacilityOperationResult {
+	return app.forceFacilityDeviceState(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, anyDocument, nil)
+}
+
+// forceFacilityDeviceState is the forced change behind
+// ForceFacilityDeviceState for every actor; the feed entry names actor
+// (research R12). A change decided on a document other than
+// expectedDocument is refused as stale (see documentStillOpen).
+// One whose request ctx ended while it waited for coordinationCommandMu is
+// refused as a context that ended.
+func (app *App) forceFacilityDeviceState(
+	ctx context.Context,
+	payload FacilityDeviceForcePayload,
+	actor domain.FacilityChangeActor,
+	expectedDocument uint64,
+	holds func() bool,
+) domain.FacilityOperationResult {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
+	switch {
+	case ctx.Err() != nil:
+		return facilityPlayContextEndedForApp(payload.CorrelationID, payload.ExpectedFacilityRevision)
+	case !app.documentStillOpen(expectedDocument), !holdsForApp(holds):
+		return facilityPlayDocumentChangedForApp(payload.CorrelationID, payload.ExpectedFacilityRevision)
+	}
 
 	routed := facilityDeviceForceRequestFromPrivate(facilityDeviceForceRequestToPrivate(
 		controlservice.FacilityDeviceForceRequest{
@@ -2343,6 +3078,7 @@ func (app *App) ForceFacilityDeviceState(payload FacilityDeviceForcePayload) dom
 	if !exactFacilityIDsForApp(routed.DeviceID, routed.StateID, routed.CorrelationID) {
 		return facilityPlayInvalidRequestForApp(routed.CorrelationID, routed.ExpectedFacilityRevision)
 	}
+	routed.Actor = actor
 	coordination, ok := app.deps.Coordination.(coordinationFacilityForceService)
 	if !ok {
 		return facilityPlayContextEndedForApp(routed.CorrelationID, routed.ExpectedFacilityRevision)
@@ -2367,8 +3103,30 @@ func (app *App) ForceFacilityDeviceState(payload FacilityDeviceForcePayload) dom
 // through the serialized coordinator operation. Its starting position never
 // changes.
 func (app *App) SetFacilityConditionActive(payload FacilityConditionActivePayload) domain.FacilityOperationResult {
+	return app.setFacilityConditionActive(app.contextSnapshot(), payload, domain.FacilityChangeActorOverseer, anyDocument, nil)
+}
+
+// setFacilityConditionActive is the fault switch behind
+// SetFacilityConditionActive for every actor; the feed entry names actor
+// (research R12). A switch decided on a document other than
+// expectedDocument is refused as stale (see documentStillOpen).
+// One whose request ctx ended while it waited for coordinationCommandMu is
+// refused as a context that ended.
+func (app *App) setFacilityConditionActive(
+	ctx context.Context,
+	payload FacilityConditionActivePayload,
+	actor domain.FacilityChangeActor,
+	expectedDocument uint64,
+	holds func() bool,
+) domain.FacilityOperationResult {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
+	switch {
+	case ctx.Err() != nil:
+		return facilityPlayContextEndedForApp(payload.CorrelationID, payload.ExpectedFacilityRevision)
+	case !app.documentStillOpen(expectedDocument), !holdsForApp(holds):
+		return facilityPlayDocumentChangedForApp(payload.CorrelationID, payload.ExpectedFacilityRevision)
+	}
 
 	routed := facilityConditionActiveRequestFromPrivate(facilityConditionActiveRequestToPrivate(
 		controlservice.FacilityConditionActiveRequest{
@@ -2381,6 +3139,7 @@ func (app *App) SetFacilityConditionActive(payload FacilityConditionActivePayloa
 	if !exactFacilityIDsForApp(routed.ConditionID, routed.CorrelationID) {
 		return facilityPlayInvalidRequestForApp(routed.CorrelationID, routed.ExpectedFacilityRevision)
 	}
+	routed.Actor = actor
 	coordination, ok := app.deps.Coordination.(coordinationFacilityConditionActiveService)
 	if !ok {
 		return facilityPlayContextEndedForApp(routed.CorrelationID, routed.ExpectedFacilityRevision)
@@ -2572,6 +3331,43 @@ func strictlyIncreasingIDsForApp(ids []string) bool {
 	return true
 }
 
+// anyDocument is the expected document of a change that does not depend on
+// which document is open: the Overseer's own controls act on the document
+// the window shows.
+const anyDocument = 0
+
+// documentStillOpen reports whether expected, a non-zero activation of a
+// document (sessionservice.ActiveSession.Activation) that a change was
+// decided on, still names the open document; anyDocument skips the check.
+// Two copies of one session share their facility revision, and their
+// session revisions restart alike, so only the activation tells them apart
+// (FR-029). Every document opens under coordinationCommandMu, so for a
+// caller that holds it the answer holds until it unlocks.
+// holdsForApp reports whether a change Claude decided to apply without
+// asking the GM still rests on the state it was decided on (agent.Basis).
+// App calls it once it holds coordinationCommandMu, right before the change
+// applies. A nil holds is a change that rests on nothing more, as every
+// Overseer change does.
+func holdsForApp(holds func() bool) bool {
+	return holds == nil || holds()
+}
+
+func (app *App) documentStillOpen(expected uint64) bool {
+	if expected == anyDocument {
+		return true
+	}
+	sessions, ok := app.deps.Sessions.(sessionSnapshotService)
+	return ok && sessions.Snapshot().Activation == expected
+}
+
+// facilityPlayDocumentChangedForApp refuses as stale a play-card change
+// decided on a document that is no longer open.
+func facilityPlayDocumentChangedForApp(correlationID string, expectedRevision uint64) domain.FacilityOperationResult {
+	return facilityOperationFailureForApp(
+		correlationID, domain.FacilityFailureStaleRevision, "session", 0, expectedRevision,
+	)
+}
+
 func facilityPlayInvalidRequestForApp(correlationID string, expectedRevision uint64) domain.FacilityOperationResult {
 	return facilityOperationFailureForApp(
 		correlationID, domain.FacilityFailureInvalidConfiguration, "request", 0, expectedRevision,
@@ -2622,11 +3418,9 @@ func (app *App) canPublishFacilityMutationState(
 }
 
 // InspectFacilityDependencies reads one exact canonical session snapshot and
-// never publishes or mutates facility, coordination, or player state.
+// never publishes or mutates facility, coordination, or player state. It
+// answers while an Overseer file dialog is open (see documentSnapshot).
 func (app *App) InspectFacilityDependencies(payload FacilityDependencyInspectionPayload) FacilityDependencyInspectionResult {
-	app.coordinationCommandMu.Lock()
-	defer app.coordinationCommandMu.Unlock()
-
 	request := facilityDependencyInspectionRequest(payload)
 	routed := facilityDependencyInspectionRequestFromPrivate(facilityDependencyInspectionRequestToPrivate(request))
 	if routed.Target == nil {
@@ -2642,7 +3436,7 @@ func (app *App) InspectFacilityDependencies(payload FacilityDependencyInspection
 			Issues:  []domain.FacilityIssue{{Code: domain.FacilityFailureRuntimeContextEnded, EntityKind: "session"}},
 		})
 	}
-	active := sessions.Snapshot()
+	active, _ := app.documentSnapshot(sessions)
 	if active.Session == nil {
 		return routeFacilityDependencyInspectionResultForApp(facilityDependencyInspectionResult{
 			Failure:         domain.FacilityFailureRuntimeContextEnded,
@@ -2775,6 +3569,12 @@ func (app *App) LoadReferencedPlayerConfig() (result PlayerConfigCommandResult) 
 	}()
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
+	return app.loadReferencedPlayerConfigLocked()
+}
+
+// loadReferencedPlayerConfigLocked is LoadReferencedPlayerConfig for a
+// caller that holds coordinationCommandMu.
+func (app *App) loadReferencedPlayerConfigLocked() PlayerConfigCommandResult {
 	sessions, ok := app.deps.Sessions.(sessionPlayerConfigCommands)
 	if !ok || app.deps.PlayerConfigs == nil {
 		return app.playerConfigFailure("player config service is unavailable", false)
@@ -2791,35 +3591,116 @@ func (app *App) LoadReferencedPlayerConfig() (result PlayerConfigCommandResult) 
 }
 
 // NewPlayerConfig creates, associates, and installs one empty durable roster.
-func (app *App) NewPlayerConfig() (result PlayerConfigCommandResult) {
-	defer func() {
-		app.recordOperation("player-config.create", operationOutcome(result.OK, result.Canceled), nil)
-	}()
-	app.coordinationCommandMu.Lock()
-	defer app.coordinationCommandMu.Unlock()
-	if app.deps.PlayerConfigs == nil {
-		return app.playerConfigFailure("player config service is unavailable", false)
-	}
-	if failure := app.playerConfigChangePrecondition(); failure != nil {
-		return *failure
-	}
-	return app.installPlayerConfig(app.deps.PlayerConfigs.Create(app.contextSnapshot()), true)
+func (app *App) NewPlayerConfig() PlayerConfigCommandResult {
+	return app.runPlayerConfigCommand("player-config.create", PlayerConfigService.Create)
 }
 
 // OpenPlayerConfig selects, associates, and installs an existing durable roster.
-func (app *App) OpenPlayerConfig() (result PlayerConfigCommandResult) {
+func (app *App) OpenPlayerConfig() PlayerConfigCommandResult {
+	return app.runPlayerConfigCommand("player-config.open", PlayerConfigService.Open)
+}
+
+// CreatePlayerConfigAt is NewPlayerConfig for path instead of a dialog
+// choice. An empty name names the configuration after its file. It is
+// refused when expectedAuthoringRevision is not the current authoring
+// revision (see runPlayerConfigPathCommand).
+func (app *App) CreatePlayerConfigAt(path, name string, expectedAuthoringRevision uint64) PlayerConfigCommandResult {
+	return app.createPlayerConfigAt(app.contextSnapshot(), path, name, expectedAuthoringRevision)
+}
+
+// createPlayerConfigAt is CreatePlayerConfigAt for a caller whose request is
+// ctx: it creates nothing once ctx has ended (see runPlayerConfigPathCommand).
+func (app *App) createPlayerConfigAt(ctx context.Context, path, name string, expectedAuthoringRevision uint64) PlayerConfigCommandResult {
+	return app.runPlayerConfigPathCommand(ctx, "player-config.create", expectedAuthoringRevision, func(configs PlayerConfigService, ctx context.Context) playerconfigservice.Result {
+		paths, ok := configs.(playerConfigPathCommands)
+		if !ok {
+			return playerconfigservice.Result{Error: "player config service is unavailable"}
+		}
+		return paths.CreateAt(ctx, path, name)
+	})
+}
+
+// OpenPlayerConfigAt is OpenPlayerConfig for path instead of a dialog choice:
+// it loads the configuration and links it to the open session. It is refused
+// when expectedAuthoringRevision is not the current authoring revision (see
+// runPlayerConfigPathCommand).
+func (app *App) OpenPlayerConfigAt(path string, expectedAuthoringRevision uint64) PlayerConfigCommandResult {
+	return app.openPlayerConfigAt(app.contextSnapshot(), path, expectedAuthoringRevision)
+}
+
+// openPlayerConfigAt is OpenPlayerConfigAt for a caller whose request is ctx:
+// it loads and links nothing once ctx has ended (see
+// runPlayerConfigPathCommand).
+func (app *App) openPlayerConfigAt(ctx context.Context, path string, expectedAuthoringRevision uint64) PlayerConfigCommandResult {
+	return app.runPlayerConfigPathCommand(ctx, "player-config.open", expectedAuthoringRevision, func(configs PlayerConfigService, ctx context.Context) playerconfigservice.Result {
+		paths, ok := configs.(playerConfigPathCommands)
+		if !ok {
+			return playerconfigservice.Result{Error: "player config service is unavailable"}
+		}
+		return paths.OpenAt(ctx, path)
+	})
+}
+
+// runPlayerConfigCommand loads a configuration with load under the
+// player-configuration precondition, links it to the open session, and
+// installs its roster.
+func (app *App) runPlayerConfigCommand(
+	operation string,
+	load func(PlayerConfigService, context.Context) playerconfigservice.Result,
+) (result PlayerConfigCommandResult) {
 	defer func() {
-		app.recordOperation("player-config.open", operationOutcome(result.OK, result.Canceled), nil)
+		app.recordOperation(operation, operationOutcome(result.OK, result.Canceled), nil)
 	}()
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
+	return app.runPlayerConfigCommandLocked(load)
+}
+
+// runPlayerConfigPathCommand runs a player-configuration command for an
+// explicit path, which no Overseer dialog waits for, and announces the
+// session's new link to the Overseer window (FR-026). It refuses the
+// command, as runSessionPathCommand does, unless expectedAuthoringRevision
+// is current when the lock is taken, so the command never relinks a session
+// the GM opened or changed while it waited (FR-036), and when ctx, the
+// caller's request, ended while it waited (FR-007).
+func (app *App) runPlayerConfigPathCommand(
+	ctx context.Context,
+	operation string,
+	expectedAuthoringRevision uint64,
+	load func(PlayerConfigService, context.Context) playerconfigservice.Result,
+) (result PlayerConfigCommandResult) {
+	defer func() {
+		app.recordOperation(operation, operationOutcome(result.OK, result.Canceled), nil)
+	}()
+	app.coordinationCommandMu.Lock()
+	defer app.coordinationCommandMu.Unlock()
+	switch {
+	case ctx.Err() != nil:
+		return app.playerConfigFailure(requestEnded, false)
+	case app.currentAuthoringRevision() != expectedAuthoringRevision:
+		return app.playerConfigFailure(pathCommandStale, false)
+	}
+	result = app.runPlayerConfigCommandLocked(load)
+	if result.OK {
+		app.announceSessionDocument(SessionDocumentChange{})
+	}
+	return result
+}
+
+// runPlayerConfigCommandLocked is runPlayerConfigCommand for a caller that
+// holds coordinationCommandMu.
+func (app *App) runPlayerConfigCommandLocked(
+	load func(PlayerConfigService, context.Context) playerconfigservice.Result,
+) PlayerConfigCommandResult {
 	if app.deps.PlayerConfigs == nil {
 		return app.playerConfigFailure("player config service is unavailable", false)
 	}
 	if failure := app.playerConfigChangePrecondition(); failure != nil {
 		return *failure
 	}
-	return app.installPlayerConfig(app.deps.PlayerConfigs.Open(app.contextSnapshot()), true)
+	endDocumentCommand := app.startDocumentCommand()
+	defer endDocumentCommand()
+	return app.installPlayerConfig(load(app.deps.PlayerConfigs, app.contextSnapshot()), true)
 }
 
 func (app *App) playerConfigChangePrecondition() *PlayerConfigCommandResult {
@@ -2833,14 +3714,19 @@ func (app *App) playerConfigChangePrecondition() *PlayerConfigCommandResult {
 		result := app.playerConfigFailure("there is no active session", false)
 		return &result
 	}
-	app.mu.RLock()
-	broadcastActive := app.coordinationState != nil && app.coordinationState.Broadcast != nil
-	app.mu.RUnlock()
-	if broadcastActive {
-		result := app.playerConfigFailure("player config cannot change during a broadcast", false)
+	if app.broadcastActive() {
+		result := app.playerConfigFailure(playerConfigChangeDuringBroadcast, false)
 		return &result
 	}
 	return nil
+}
+
+// broadcastActive reports whether the published coordination state has a
+// running broadcast.
+func (app *App) broadcastActive() bool {
+	app.mu.RLock()
+	defer app.mu.RUnlock()
+	return app.coordinationState != nil && app.coordinationState.Broadcast != nil
 }
 
 func (app *App) installPlayerConfig(result playerconfigservice.Result, associate bool) PlayerConfigCommandResult {
@@ -2997,7 +3883,7 @@ func (app *App) RenameLogicalSession(payload LogicalSessionRenamePayload) Coordi
 	if strings.TrimSpace(string(payload.SessionID)) == "" {
 		return app.coordinationFailure("session ID must not be blank")
 	}
-	fallbackName, err := validatedCoordinationDisplayName(payload.FallbackName, "session fallback name")
+	fallbackName, err := controlservice.FallbackName(payload.FallbackName)
 	if err != nil {
 		return app.coordinationFailure(err.Error())
 	}
@@ -3076,12 +3962,18 @@ func (app *App) SetActiveController(sessionID string) CoordinationCommandResult 
 }
 
 // StartBroadcast creates a fresh broadcast epoch through the coordinator.
-func (app *App) StartBroadcast() (result CoordinationCommandResult) {
+func (app *App) StartBroadcast() CoordinationCommandResult {
+	app.coordinationCommandMu.Lock()
+	defer app.coordinationCommandMu.Unlock()
+	return app.startBroadcastLocked()
+}
+
+// startBroadcastLocked is StartBroadcast for a caller that holds
+// coordinationCommandMu.
+func (app *App) startBroadcastLocked() (result CoordinationCommandResult) {
 	defer func() {
 		app.recordOperation("broadcast.start", operationOutcome(result.OK, false), nil)
 	}()
-	app.coordinationCommandMu.Lock()
-	defer app.coordinationCommandMu.Unlock()
 	if app.deps.Coordination == nil {
 		return app.coordinationFailure("coordination service is unavailable")
 	}
@@ -3112,7 +4004,17 @@ func (app *App) EndBroadcast() (result CoordinationCommandResult) {
 
 // RequestTerminalActivation validates and normalizes authored content before
 // asking the coordinator to atomically select the broadcast-wide terminal.
+// It holds coordinationCommandMu, so a change Claude decided on the terminal
+// players saw applies before or after it, never across it.
 func (app *App) RequestTerminalActivation(payload LiveTerminalPayload) TerminalSwitchCommandResult {
+	app.coordinationCommandMu.Lock()
+	defer app.coordinationCommandMu.Unlock()
+	return app.requestTerminalActivationLocked(payload)
+}
+
+// requestTerminalActivationLocked is RequestTerminalActivation for a caller
+// that holds coordinationCommandMu.
+func (app *App) requestTerminalActivationLocked(payload LiveTerminalPayload) TerminalSwitchCommandResult {
 	payload.TerminalID = strings.TrimSpace(payload.TerminalID)
 	payload.TerminalName = strings.TrimSpace(payload.TerminalName)
 	if err := app.validateLiveTerminal(payload.TerminalID, payload.TerminalName, payload.Tree, payload.HackLevel, payload.IntroText); err != nil {
@@ -3137,7 +4039,16 @@ func (app *App) RequestTerminalActivation(payload LiveTerminalPayload) TerminalS
 
 // RequestTerminalClear clears only the active terminal selection. The
 // broadcast, assignments, identities, and controller remain authoritative.
+// It holds coordinationCommandMu, as RequestTerminalActivation does.
 func (app *App) RequestTerminalClear() TerminalSwitchCommandResult {
+	app.coordinationCommandMu.Lock()
+	defer app.coordinationCommandMu.Unlock()
+	return app.requestTerminalClearLocked()
+}
+
+// requestTerminalClearLocked is RequestTerminalClear for a caller that holds
+// coordinationCommandMu.
+func (app *App) requestTerminalClearLocked() TerminalSwitchCommandResult {
 	coordination, ok := app.deps.Coordination.(coordinationTerminalService)
 	if !ok {
 		return app.terminalSwitchFailure("coordination service is unavailable", nil)
@@ -3149,6 +4060,14 @@ func (app *App) RequestTerminalClear() TerminalSwitchCommandResult {
 // ResolveTerminalSwitch validates the opaque decision payload and lets the
 // coordinator re-evaluate the latest private source state before committing.
 func (app *App) ResolveTerminalSwitch(payload TerminalSwitchDecisionPayload) TerminalSwitchCommandResult {
+	app.coordinationCommandMu.Lock()
+	defer app.coordinationCommandMu.Unlock()
+	return app.resolveTerminalSwitchLocked(payload)
+}
+
+// resolveTerminalSwitchLocked is ResolveTerminalSwitch for a caller that
+// holds coordinationCommandMu.
+func (app *App) resolveTerminalSwitchLocked(payload TerminalSwitchDecisionPayload) TerminalSwitchCommandResult {
 	if payload.SwitchID == "" {
 		return app.terminalSwitchFailure("switch ID must not be blank", nil)
 	}
@@ -3182,7 +4101,12 @@ func (app *App) ResolveTerminalSwitch(payload TerminalSwitchDecisionPayload) Ter
 func (app *App) ResolveCommandExecution(payload CommandExecutionDecisionPayload) ResolveCommandExecutionResult {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
+	return app.resolveCommandExecutionLocked(payload)
+}
 
+// resolveCommandExecutionLocked is ResolveCommandExecution for a caller that
+// holds coordinationCommandMu.
+func (app *App) resolveCommandExecutionLocked(payload CommandExecutionDecisionPayload) ResolveCommandExecutionResult {
 	payload.RequestID = strings.TrimSpace(payload.RequestID)
 	if payload.RequestID == "" {
 		return app.commandExecutionFailure("command execution request ID must not be blank", nil)
@@ -3239,7 +4163,12 @@ func (app *App) ResolveCommandExecution(payload CommandExecutionDecisionPayload)
 func (app *App) ResolveTerminalNavigation(payload TerminalNavigationDecisionPayload) ResolveTerminalNavigationResult {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
+	return app.resolveTerminalNavigationLocked(payload)
+}
 
+// resolveTerminalNavigationLocked is ResolveTerminalNavigation for a caller
+// that holds coordinationCommandMu.
+func (app *App) resolveTerminalNavigationLocked(payload TerminalNavigationDecisionPayload) ResolveTerminalNavigationResult {
 	payload.RequestID = strings.TrimSpace(payload.RequestID)
 	if payload.RequestID == "" {
 		return app.terminalNavigationFailure("terminal navigation request ID must not be blank", nil)
@@ -3292,6 +4221,7 @@ func (app *App) publishCoordinationStateIfNewer(state *domain.MasterCoordination
 	if app.deps.Events != nil {
 		app.emitEvent(coordinationStateEvent, routeCoordinationEvent(domain.CloneMasterCoordinationState(clone)))
 	}
+	app.notifyAgentState()
 }
 
 func (app *App) commandExecutionFailure(message string, state *domain.MasterCoordinationState) ResolveCommandExecutionResult {
@@ -3320,6 +4250,14 @@ func commandExecutionMasterError(err error) string {
 // trusted desktop edge, then asks the coordinator to replace only the failed
 // active puzzle. Player transports never receive this command surface.
 func (app *App) ResetFailedHack(payload LiveTerminalPayload) CoordinationCommandResult {
+	return app.resetFailedHack(payload, nil)
+}
+
+// resetFailedHack is the reset behind ResetFailedHack. A non-nil expected is
+// the active terminal and puzzle the reset was decided on; the reset is then
+// refused with controlservice.ErrHackStale when they changed meanwhile, for
+// example when the players locked out a newer puzzle.
+func (app *App) resetFailedHack(payload LiveTerminalPayload, expected *controlservice.PuzzleExpectation) CoordinationCommandResult {
 	payload.TerminalID = strings.TrimSpace(payload.TerminalID)
 	payload.TerminalName = strings.TrimSpace(payload.TerminalName)
 	if err := app.validateLiveTerminal(payload.TerminalID, payload.TerminalName, payload.Tree, payload.HackLevel, payload.IntroText); err != nil {
@@ -3338,15 +4276,35 @@ func (app *App) ResetFailedHack(payload LiveTerminalPayload) CoordinationCommand
 		Tree: payload.Tree, HackLevel: payload.HackLevel, IntroText: payload.IntroText,
 		CommandStates: app.canonicalCommandStates(payload.TerminalID),
 	}
-	state, err := coordination.ResetFailedHack(target)
+	if expected == nil {
+		state, err := coordination.ResetFailedHack(target)
+		return app.completeCoordinationCommand(state, err, "failed hacking puzzle could not be reset")
+	}
+	expectedHack, ok := app.deps.Coordination.(coordinatedExpectedHack)
+	if !ok {
+		return app.coordinationFailure("coordination service is unavailable")
+	}
+	state, err := expectedHack.ResetExpectedFailedHack(target, *expected)
 	return app.completeCoordinationCommand(state, err, "failed hacking puzzle could not be reset")
 }
 
 // ResetCommandState removes one durable execution snapshot. Successful
 // no-ops return the canonical document without publishing a new revision.
 func (app *App) ResetCommandState(payload ResetCommandStatePayload) SessionStateResult {
+	return app.resetCommandState(app.contextSnapshot(), payload, anyDocument)
+}
+
+// resetCommandState is the reset behind ResetCommandState. A copy of the
+// session holds the same command states, so a reset decided on a document
+// other than expectedDocument is refused with pathCommandStale (see
+// documentStillOpen), and one whose request ctx ended while it waited for
+// coordinationCommandMu with requestEnded.
+func (app *App) resetCommandState(ctx context.Context, payload ResetCommandStatePayload, expectedDocument uint64) SessionStateResult {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
+	if ctx.Err() != nil {
+		return routeSessionStateResult(SessionStateResult{Error: requestEnded})
+	}
 
 	payload.TerminalID = strings.TrimSpace(payload.TerminalID)
 	payload.CommandID = strings.TrimSpace(payload.CommandID)
@@ -3355,6 +4313,9 @@ func (app *App) ResetCommandState(payload ResetCommandStatePayload) SessionState
 	}
 	if payload.CommandID == "" {
 		return routeSessionStateResult(SessionStateResult{Error: "command ID must not be blank"})
+	}
+	if !app.documentStillOpen(expectedDocument) {
+		return routeSessionStateResult(SessionStateResult{Error: pathCommandStale})
 	}
 	payload = routeResetCommandStateRequest(payload)
 	if coordination, ok := app.deps.Coordination.(coordinationCommandStateResetService); ok {
@@ -3514,11 +4475,72 @@ func (app *App) publishSessionState(event SessionStateEvent) {
 	if app.deps.Events != nil {
 		app.emitEvent(sessionStateEvent, routeSessionStateEvent(event))
 	}
+	app.notifyAgentState()
+}
+
+// announceSessionDocument tells the Overseer window about the session or
+// player configuration a path command opened, created, or linked. No
+// Overseer dialog waits for that result, so the window learns it from
+// session-state and installs it as the result of its own command (FR-026).
+// change is completed with the session's file, when it was opened, and its
+// authoring revision. The caller holds coordinationCommandMu, so the
+// announcement precedes every later event of the session.
+func (app *App) announceSessionDocument(change SessionDocumentChange) {
+	sessions, ok := app.deps.Sessions.(sessionSnapshotService)
+	if !ok {
+		return
+	}
+	active := sessions.Snapshot()
+	if active.Session == nil {
+		return
+	}
+	change.AuthoringRevision = active.AuthoringRevision
+	if change.Opened {
+		change.FilePath = active.Path
+	}
+	// An opened session's first revision is 0, which publishSessionState
+	// never publishes, so the announcement takes its own path while keeping
+	// the published ordering.
+	app.mu.Lock()
+	app.publishedSessionRevision = max(app.publishedSessionRevision, active.SavedRevision)
+	app.mu.Unlock()
+	app.emitEvent(sessionStateEvent, routeSessionStateEvent(SessionStateEvent{
+		Revision: active.SavedRevision, Session: active.Session, DocumentChange: &change,
+	}))
+	app.notifyAgentState()
+}
+
+// notifyAgentState tells the agent about an accepted session or coordination
+// state. Callers must not hold app.mu.
+func (app *App) notifyAgentState() {
+	if app.deps.AgentStateObserver != nil {
+		app.deps.AgentStateObserver.observeAgentState()
+	}
 }
 
 // ForceHackSuccess completes an eligible puzzle and publishes the sanitized
 // result.
 func (app *App) ForceHackSuccess() CommandResult {
+	return app.forceHackSuccess(nil)
+}
+
+// forceHackSuccess is the completion behind ForceHackSuccess. A non-nil
+// expected is the active terminal and puzzle the completion was decided on;
+// the completion is then refused with controlservice.ErrHackStale when they
+// changed meanwhile, for example when the GM showed another terminal.
+func (app *App) forceHackSuccess(expected *controlservice.PuzzleExpectation) CommandResult {
+	if expected != nil {
+		coordination, ok := app.deps.Coordination.(coordinatedExpectedHack)
+		if !ok {
+			return commandFailure("coordination service is unavailable")
+		}
+		state, err := coordination.ForceExpectedHackSuccess(*expected)
+		if err != nil {
+			return commandFailure(err.Error())
+		}
+		app.updateHackState(state)
+		return routeCommandResult(CommandResult{OK: true})
+	}
 	if coordination, ok := app.deps.Coordination.(coordinatedHackSuccess); ok {
 		state, accepted := coordination.ForceHackSuccess()
 		if !accepted {
@@ -3605,11 +4627,25 @@ func (app *App) shutdownLocked(ctx context.Context, preserveFailure bool) error 
 	desktopReady := app.desktopReady
 	sessionsOpen := app.deps.Sessions != nil && !app.sessionsClosed
 	publicAccessOpen := app.deps.PublicAccess != nil && !app.publicAccessClosed
+	agentAccessOpen := app.deps.AgentAccess != nil && !app.agentAccessClosed
 	clearProcessState := !app.processStateCleared
 	app.processStateCleared = true
 	app.mu.Unlock()
 
 	var cleanupErrors []error
+	if agentAccessOpen {
+		// The agent stops first, within its share of the budget, so no tool
+		// call reaches a service that is already stopping. It never holds an
+		// App lock that the agent's state delivery needs.
+		agentContext, cancelAgent := context.WithTimeout(ctx, agentStopBudget)
+		if err := app.deps.AgentAccess.Shutdown(agentContext); err != nil {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("stop agent access: %w", err))
+		}
+		cancelAgent()
+		app.mu.Lock()
+		app.agentAccessClosed = true
+		app.mu.Unlock()
+	}
 	if publicAccessOpen {
 		if err := app.deps.PublicAccess.Shutdown(ctx); err != nil {
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("stop embedded public access: %w", err))
@@ -3757,13 +4793,42 @@ func (app *App) captureActiveSessionStatus(snapshot sessionservice.ActiveSession
 // updateHackState is the trusted desktop projection boundary for accepted
 // typed guess and pattern actions. Only the detached public projection enters
 // RuntimeStatus or crosses the desktop event bridge.
+//
+// A player's move commits only this projection, which no coordination-state
+// publication follows, so the agent learns here that the players solved or
+// locked out the puzzle, and withdraws a confirmation decided on its earlier
+// stage (FR-037). Moves that leave the stage, such as a guess that only spends
+// an attempt or any menu navigation, change nothing the agent's guards watch
+// and are not delivered. A move never starts a puzzle: the coordinator starts
+// one only in a commit that shows a terminal or replaces a locked-out puzzle,
+// and that commit publishes the coordination state, whose delivery carries
+// the new puzzle's identity to the agent.
 func (app *App) updateHackState(state *domain.PublicHackState) {
 	clone := clonePublicHackState(state)
 	app.mu.Lock()
+	stageChanged := publicHackStage(app.hackState) != publicHackStage(clone)
 	app.hackState = clone
 	app.mu.Unlock()
 	if app.deps.Events != nil {
 		app.emitEvent(hackStateEvent, routeHackStateEvent(clonePublicHackState(clone)))
+	}
+	if stageChanged {
+		app.notifyAgentState()
+	}
+}
+
+// publicHackStage is how far state got: no puzzle, in progress, solved, or
+// locked out.
+func publicHackStage(state *domain.PublicHackState) string {
+	switch {
+	case state == nil:
+		return "none"
+	case state.Solved:
+		return "solved"
+	case state.Failed:
+		return "locked-out"
+	default:
+		return "in-progress"
 	}
 }
 
@@ -3794,6 +4859,7 @@ func (app *App) publishCoordinationState(state *domain.MasterCoordinationState) 
 	if app.deps.CoordinationObserver != nil {
 		app.deps.CoordinationObserver.observeCoordinationState(domain.CloneMasterCoordinationState(clone))
 	}
+	app.notifyAgentState()
 }
 
 func (app *App) coordinationFailure(message string) CoordinationCommandResult {
@@ -3857,17 +4923,6 @@ func (app *App) completeTerminalSwitchRequest(state *domain.MasterCoordinationSt
 		OK: true, Status: status, SwitchID: switchID,
 		State: domain.CloneMasterCoordinationState(state),
 	})
-}
-
-func validatedCoordinationDisplayName(value string, label string) (string, error) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "", fmt.Errorf("%s must not be blank", label)
-	}
-	if len([]rune(value)) > 80 {
-		return "", fmt.Errorf("%s must be at most 80 characters", label)
-	}
-	return value, nil
 }
 
 func (app *App) validateLiveTerminal(id, name string, tree domain.ContentNode, hackLevel int, intro string) error {

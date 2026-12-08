@@ -50,3 +50,18 @@ func applicationResourceRootFor(packaged bool, goos, executable, workingDirector
 		return ""
 	}
 }
+
+// applicationBundleRootFor returns the folder that holds the application
+// whose bundled resources are in resourceRoot: the .app bundle of a packaged
+// macOS build, the executable's folder of another packaged build, and the
+// resource root itself, the checkout, of a development build. The agent's
+// file tools never reach it (research R10).
+func applicationBundleRootFor(packaged bool, goos, resourceRoot string) string {
+	if !packaged || resourceRoot == "" {
+		return resourceRoot
+	}
+	if goos == "darwin" {
+		return filepath.Dir(filepath.Dir(resourceRoot))
+	}
+	return filepath.Dir(resourceRoot)
+}

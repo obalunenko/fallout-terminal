@@ -31,6 +31,18 @@ If private vulnerability reporting is unavailable, contact the repository owner 
 already-established private channel before sharing sensitive details. Non-sensitive hardening
 suggestions may use an ordinary GitHub issue.
 
+## Local Agent Endpoint
+
+When the Overseer enables «ПОМОЩНИК CLAUDE», the application serves an MCP endpoint for Claude Code
+on `127.0.0.1:3691` only. It is off by default. Every request must present the access key, which is
+stored only in the OS secure store and compared by SHA-256 in constant time. Requests with any
+`Origin` header, a foreign `Host`, an oversized body, or beyond the connection limit are refused
+without revealing whether a key exists. Claude Code keeps its own plain-text copy of the key in its
+configuration (`~/.claude.json`); replacing the key in the panel revokes the old one at once.
+Reports about reaching this endpoint from another computer or a web page, bypassing the GM's
+confirmation, or reading secrets through it are in scope. See
+[docs/agent-access.md](docs/agent-access.md).
+
 ## Handling Reports
 
 There is no guaranteed response or disclosure SLA. The maintainer will make a best-effort attempt

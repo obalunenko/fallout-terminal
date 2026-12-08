@@ -49,6 +49,12 @@ const APP_METHODS = Object.freeze({
   generatePlayerPassword: desktopService.GeneratePlayerPassword,
   startPublicAccess: desktopService.StartPublicAccess,
   stopPublicAccess: desktopService.StopPublicAccess,
+  getAgentAccess: desktopService.GetAgentAccess,
+  enableAgentAccess: desktopService.EnableAgentAccess,
+  disableAgentAccess: desktopService.DisableAgentAccess,
+  replaceAgentAccessKey: desktopService.ReplaceAgentAccessKey,
+  decideAgentConfirmation: desktopService.DecideAgentConfirmation,
+  checkSession: desktopService.CheckSession,
 });
 
 const DISPOSE = Symbol.for('fallout-terminal.desktop-api.dispose');
@@ -105,6 +111,20 @@ function normalizePortableSession(session) {
 function normalizeSessionResult(result) {
   const value = result && typeof result === 'object' ? result : {};
   return Object.freeze({ ...value, session: normalizePortableSession(value.session) });
+}
+
+// trackRuntimeListener registers and returns the unsubscribe of a runtime
+// listener whose deliveries check listener.active: the first call clears it
+// and releases the runtime listener.
+function trackRuntimeListener(listener, releaseRuntime) {
+  const unsubscribe = () => {
+    if (!listener.active) return;
+    listener.active = false;
+    subscriptions.delete(unsubscribe);
+    releaseRuntime();
+  };
+  subscriptions.add(unsubscribe);
+  return unsubscribe;
 }
 
 async function writeClipboardText(value) {
@@ -211,6 +231,7 @@ function normalizeTerminalGroupReplacementResult(result) {
     sessionRevision: Number.isSafeInteger(value.sessionRevision) && value.sessionRevision >= 0
       ? value.sessionRevision
       : 0,
+    authoringRevision: nonnegativeSafeInteger(value.authoringRevision),
     session: normalizePortableSession(value.session),
     coordinationState: value.coordinationState && typeof value.coordinationState === 'object'
       ? snapshotPortableSession(value.coordinationState)
@@ -513,7 +534,9 @@ const FACILITY_CHANGE_REFUSAL_REASONS = new Set([
   'unspecified',
 ]);
 
-// Each feed variant key with its normalized kind and author.
+// Each feed variant key with its normalized kind and author. An
+// Overseer-side change made by Claude through the agent endpoint carries
+// actor "agent" and reads as Claude's (043 FR-058).
 const FACILITY_CHANGE_VARIANTS = [
   ['transition', 'transition', 'overseer'],
   ['forced', 'forced', 'overseer'],
@@ -535,7 +558,8 @@ function normalizeFacilityChange(change) {
     || !Number.isSafeInteger(change.occurredAtUnixMs)) {
     return null;
   }
-  const [[key, kind, author]] = present;
+  const [[key, kind, variantAuthor]] = present;
+  const author = variantAuthor === 'overseer' && change.actor === 'agent' ? 'agent' : variantAuthor;
   const variant = change[key];
   let reason = '';
   if (kind === 'player-refusal') {
@@ -832,11 +856,95 @@ function normalizeDeleteCharacterPayload(payload) {
   };
 }
 
+const AUTHORING_CHANGE_ACTORS = new Set(['overseer', 'agent']);
+const MAX_AUTHORING_CHANGE_LABEL = 80;
+
+// normalizeAuthoringChange passes the attribution of an authoring save only
+// with an allowlisted actor, a bounded label, and safe revisions; anything
+// else reads as no attribution, so the event is applied as before.
+function normalizeAuthoringChange(change) {
+  if (!change || typeof change !== 'object') return null;
+  const { actor, label, previousAuthoringRevision, authoringRevision } = change;
+  if (!AUTHORING_CHANGE_ACTORS.has(actor) || typeof label !== 'string') return null;
+  if ([...label].length > MAX_AUTHORING_CHANGE_LABEL) return null;
+  if (!Number.isSafeInteger(previousAuthoringRevision) || previousAuthoringRevision < 0) return null;
+  if (!Number.isSafeInteger(authoringRevision) || authoringRevision <= previousAuthoringRevision) return null;
+  return Object.freeze({ actor, label, previousAuthoringRevision, authoringRevision });
+}
+
+// normalizeDocumentChange passes the announcement of a session or player
+// configuration Claude opened or created only with a safe authoring revision
+// and, for an opened session, its file; anything else reads as no
+// announcement, so the event is applied as before.
+function normalizeDocumentChange(change) {
+  if (!change || typeof change !== 'object') return null;
+  const { opened, filePath, authoringRevision } = change;
+  if (typeof opened !== 'boolean' || !Number.isSafeInteger(authoringRevision) || authoringRevision < 1) return null;
+  if (opened && (typeof filePath !== 'string' || !filePath)) return null;
+  return Object.freeze({ opened, filePath: opened ? filePath : '', authoringRevision });
+}
+
 function normalizeSessionStateEvent(event) {
   const value = event && typeof event === 'object' ? event : {};
   return Object.freeze({
     revision: Number.isSafeInteger(value.revision) ? value.revision : 0,
     session: normalizePortableSession(value.session),
+    authoringChange: normalizeAuthoringChange(value.authoringChange),
+    documentChange: normalizeDocumentChange(value.documentChange),
+  });
+}
+
+// The session check's closed finding kinds with the severity of each, and
+// the severity each list of the report holds
+// (fallout.terminal.agent.v1.FindingKind and FindingSeverity).
+const SESSION_FINDING_KINDS = Object.freeze({
+  validation: 'problem',
+  'unrecoverable-block': 'problem',
+  'group-membership': 'problem',
+  'player-config-missing': 'problem',
+  'character-field': 'problem',
+  'unreached-state': 'note',
+  'unused-transition': 'note',
+  'empty-content': 'note',
+});
+const SESSION_FINDING_SEVERITIES = Object.freeze({ problems: 'problem', notes: 'note' });
+const SESSION_FINDING_ITEMS = Object.freeze([
+  'terminalId', 'nodeId', 'groupId', 'deviceId', 'stateId', 'transitionId', 'conditionId', 'characterId',
+]);
+
+// normalizeSessionFindings keeps the findings of one list of the report
+// whose kind is allowlisted and whose severity is both the kind's and the
+// list's; anything else is dropped.
+function normalizeSessionFindings(findings, severity) {
+  if (!Array.isArray(findings)) return Object.freeze([]);
+  const normalized = [];
+  for (const finding of findings) {
+    if (!finding || typeof finding !== 'object') continue;
+    if (!Object.hasOwn(SESSION_FINDING_KINDS, finding.kind)) continue;
+    if (finding.severity !== severity || SESSION_FINDING_KINDS[finding.kind] !== severity) continue;
+    const value = { kind: finding.kind, severity, message: optionalString(finding.message) };
+    for (const item of SESSION_FINDING_ITEMS) value[item] = optionalString(finding[item]);
+    normalized.push(Object.freeze(value));
+  }
+  return Object.freeze(normalized);
+}
+
+// normalizeSessionCheckResult is the report of «ПРОВЕРИТЬ СЕССИЮ»: the
+// checked revisions, the problems, and the notes. A check of no open session
+// reports nothing.
+function normalizeSessionCheckResult(result) {
+  const value = result && typeof result === 'object' ? result : {};
+  if (value.ok !== true) {
+    return Object.freeze({
+      ok: false, sessionRevision: 0, authoringRevision: 0, problems: Object.freeze([]), notes: Object.freeze([]),
+    });
+  }
+  return Object.freeze({
+    ok: true,
+    sessionRevision: nonnegativeSafeInteger(value.sessionRevision),
+    authoringRevision: nonnegativeSafeInteger(value.authoringRevision),
+    problems: normalizeSessionFindings(value.problems, SESSION_FINDING_SEVERITIES.problems),
+    notes: normalizeSessionFindings(value.notes, SESSION_FINDING_SEVERITIES.notes),
   });
 }
 
@@ -1032,6 +1140,129 @@ function clearSecretMutationFields(value) {
   if (Object.hasOwn(value, 'replacementPlayerPassword')) value.replacementPlayerPassword = '';
 }
 
+// ── Agent access («ПОМОЩНИК CLAUDE») ──
+// Only allowlisted states and categories pass. The one-time connection
+// command is handed to the caller of a command and never retained here.
+const AGENT_ACCESS_STATES = new Set(['off', 'waiting', 'connected', 'failed']);
+const AGENT_ACCESS_ERROR_CATEGORIES = new Set([
+  'address_in_use',
+  'secret_store_locked',
+  'secret_store_denied',
+  'secret_store_unavailable',
+  'key_missing',
+  'conflict',
+  'internal',
+]);
+
+function nonnegativeCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
+function normalizeAgentAccessSnapshot(snapshot) {
+  const value = snapshot && typeof snapshot === 'object' ? snapshot : {};
+  const state = AGENT_ACCESS_STATES.has(value.state) ? value.state : 'off';
+  const lastRequestUnixMs = Number.isSafeInteger(value.lastRequestUnixMs) && value.lastRequestUnixMs > 0
+    ? value.lastRequestUnixMs
+    : null;
+  return Object.freeze({
+    state,
+    errorCategory: state === 'failed' && AGENT_ACCESS_ERROR_CATEGORIES.has(value.errorCategory)
+      ? value.errorCategory
+      : '',
+    address: typeof value.address === 'string' ? value.address : '',
+    keyPresent: value.keyPresent === true,
+    openConnections: nonnegativeCount(value.openConnections),
+    lastRequestUnixMs,
+    lastClient: lastRequestUnixMs !== null && typeof value.lastClient === 'string' ? value.lastClient : '',
+    revision: nonnegativeCount(value.revision),
+    waitingConfirmations: nonnegativeCount(value.waitingConfirmations),
+  });
+}
+
+// A last-request update keeps the revision, so the request time orders
+// snapshots of the same revision.
+function agentAccessVersion(snapshot) {
+  return [snapshot.revision, snapshot.lastRequestUnixMs ?? 0];
+}
+
+let latestAgentAccessSnapshot = null;
+
+function retainLatestAgentAccessSnapshot(snapshot) {
+  if (!latestAgentAccessSnapshot
+    || !versionIsNewer(agentAccessVersion(latestAgentAccessSnapshot), agentAccessVersion(snapshot))) {
+    latestAgentAccessSnapshot = snapshot;
+  }
+  return latestAgentAccessSnapshot;
+}
+
+// agentAccessCommand returns a plain object so the caller can drop the
+// one-time connectionCommand as soon as it has shown it.
+function agentAccessCommand(binding, request) {
+  const payload = {
+    expectedRevision: Number.isSafeInteger(request?.expectedRevision) && request.expectedRevision >= 0
+      ? request.expectedRevision
+      : 0,
+  };
+  return command(binding, payload).then((value) => {
+    const result = value && typeof value === 'object' ? value : {};
+    const ok = result.ok === true;
+    let errorCategory = AGENT_ACCESS_ERROR_CATEGORIES.has(result.errorCategory) ? result.errorCategory : '';
+    if (!ok && !errorCategory) errorCategory = 'internal';
+    return {
+      ok,
+      errorCategory,
+      snapshot: retainLatestAgentAccessSnapshot(normalizeAgentAccessSnapshot(result.snapshot)),
+      connectionCommand: typeof result.connectionCommand === 'string' ? result.connectionCommand : '',
+    };
+  });
+}
+
+// The «Claude просит подтвердить» cards (043 contracts/desktop-bridge.md):
+// each card keeps its ID, title, effect lines, and expiry, and a card
+// without an ID or a valid expiry is dropped.
+function normalizeAgentConfirmationCard(card) {
+  if (!card || typeof card !== 'object' || typeof card.confirmationId !== 'string' || card.confirmationId === '') {
+    return null;
+  }
+  const description = card.description && typeof card.description === 'object' ? card.description : {};
+  const expiresAtMs = typeof description.expiresAt === 'string' ? Date.parse(description.expiresAt) : Number.NaN;
+  if (!Number.isSafeInteger(expiresAtMs)) return null;
+  return Object.freeze({
+    confirmationId: card.confirmationId,
+    title: typeof description.title === 'string' && description.title ? description.title : 'Claude просит подтвердить',
+    effects: Object.freeze(Array.isArray(description.effects)
+      ? description.effects.filter(line => typeof line === 'string')
+      : []),
+    expiresAtMs,
+    createdUnixMs: Number.isSafeInteger(card.createdUnixMs) ? card.createdUnixMs : 0,
+  });
+}
+
+function normalizeAgentConfirmations(payload) {
+  const value = payload && typeof payload === 'object' ? payload : {};
+  const cards = Array.isArray(value.cards) ? value.cards.map(normalizeAgentConfirmationCard).filter(Boolean) : [];
+  return Object.freeze({ revision: nonnegativeCount(value.revision), cards: Object.freeze(cards) });
+}
+
+const AGENT_CONFIRMATION_DECISIONS = new Set(['confirm', 'decline']);
+const AGENT_CONFIRMATION_OUTCOMES = new Set(['confirmed', 'stale', 'declined', 'expired', 'withdrawn', 'not_required']);
+
+function decideAgentConfirmation(request) {
+  const confirmationId = typeof request?.confirmationId === 'string' ? request.confirmationId : '';
+  const decision = AGENT_CONFIRMATION_DECISIONS.has(request?.decision) ? request.decision : '';
+  if (!confirmationId || !decision) {
+    return Promise.resolve(Object.freeze({ ok: false, outcome: '', error: 'invalid agent confirmation decision' }));
+  }
+  return command(APP_METHODS.decideAgentConfirmation, { confirmationId, decision }).then((value) => {
+    const result = value && typeof value === 'object' ? value : {};
+    return Object.freeze({
+      ok: result.ok === true,
+      outcome: AGENT_CONFIRMATION_OUTCOMES.has(result.outcome) ? result.outcome : '',
+      error: typeof result.error === 'string' ? result.error : '',
+    });
+  });
+}
+
 let latestServerInfo = null;
 
 function normalizeServerInfo(payload) {
@@ -1160,6 +1391,41 @@ const desktopAPI = {
     };
     subscriptions.add(unsubscribe);
     return unsubscribe;
+  },
+  onAgentAccessStatus: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('agent-access-status listener must be a function');
+    const listener = { active: true };
+    let delivered = null;
+    const deliver = (snapshot) => {
+      if (!listener.active) return;
+      const candidate = agentAccessVersion(snapshot);
+      if (delivered && !versionIsNewer(candidate, delivered)) return;
+      delivered = candidate;
+      callback(retainLatestAgentAccessSnapshot(snapshot));
+    };
+    const releaseRuntime = Events.On('agent-access-status', (event) => {
+      deliver(normalizeAgentAccessSnapshot(unwrapEvent(event)));
+    });
+    void command(APP_METHODS.getAgentAccess).then((value) => {
+      if (value?.ok === false) return;
+      deliver(normalizeAgentAccessSnapshot(value));
+    });
+    return trackRuntimeListener(listener, releaseRuntime);
+  },
+  // onAgentConfirmations delivers each newer set of Overseer cards. There
+  // is no read method: cards arrive only with agent-confirmations events.
+  onAgentConfirmations: (callback) => {
+    if (typeof callback !== 'function') throw new TypeError('agent-confirmations listener must be a function');
+    const listener = { active: true };
+    let delivered = -1;
+    const releaseRuntime = Events.On('agent-confirmations', (event) => {
+      if (!listener.active) return;
+      const confirmations = normalizeAgentConfirmations(unwrapEvent(event));
+      if (confirmations.revision <= delivered) return;
+      delivered = confirmations.revision;
+      callback(confirmations);
+    });
+    return trackRuntimeListener(listener, releaseRuntime);
   },
   onApplicationUpdateStatus: (callback) => {
     if (typeof callback !== 'function') {
@@ -1300,6 +1566,14 @@ const desktopAPI = {
   stopPublicAccess: (request) => publicAccessCommand(APP_METHODS.stopPublicAccess, {
     expectedRevision: Number.isSafeInteger(request?.expectedRevision) ? request.expectedRevision : 0,
   }),
+  getAgentAccess: () => command(APP_METHODS.getAgentAccess)
+    .then(normalizeAgentAccessSnapshot)
+    .then(retainLatestAgentAccessSnapshot),
+  enableAgentAccess: (request) => agentAccessCommand(APP_METHODS.enableAgentAccess, request),
+  disableAgentAccess: (request) => agentAccessCommand(APP_METHODS.disableAgentAccess, request),
+  replaceAgentAccessKey: (request) => agentAccessCommand(APP_METHODS.replaceAgentAccessKey, request),
+  decideAgentConfirmation,
+  checkSession: () => command(APP_METHODS.checkSession).then(normalizeSessionCheckResult),
   resolveApplicationUpdateOffer: (payload) => applicationUpdateCommand(
     APP_METHODS.resolveApplicationUpdateOffer,
     normalizeApplicationUpdateDecisionPayload(payload, APPLICATION_UPDATE_OFFER_DECISIONS),

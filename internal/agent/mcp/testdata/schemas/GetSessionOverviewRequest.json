@@ -1,0 +1,5 @@
+{
+  "type": "object",
+  "description": "Аргументы get_session_overview: без полей.",
+  "additionalProperties": false
+}

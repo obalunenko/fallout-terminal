@@ -12,7 +12,10 @@ if [[ "$(go env GOOS)" == darwin ]]; then
 fi
 
 generated_revision() {
-  find internal/gen frontend/client/gen -type f -print \
+  {
+    find internal/gen frontend/client/gen -type f -print
+    printf '%s\n' internal/agent/mcp/agent_descriptors.binpb
+  } \
     | LC_ALL=C sort \
     | while IFS= read -r generated; do shasum -a 256 "${generated}"; done \
     | shasum -a 256 \
@@ -63,7 +66,7 @@ if grep -En 'ensure-protoc\.sh|proto/toolchain\.env|libprotoc 35\.0|protoc v7\.3
   exit 1
 fi
 
-if grep -ERn 'fallout/terminal/(private|persistence|config)/' proto/fallout/terminal/player frontend/client/gen; then
+if grep -ERn 'fallout/terminal/(private|persistence|config|agent|agentaccess)/' proto/fallout/terminal/player frontend/client/gen; then
   printf 'the public descriptor or browser graph imports a non-public contract\n' >&2
   exit 1
 fi
@@ -75,9 +78,10 @@ fi
 go test ./internal/player -run '^$'
 go test ./internal/session ./internal/playerconfig
 go test ./internal/platform -run '^TestProtobuf'
+go test ./internal/agent/mcp -run '^TestAgentDescriptorSet|^TestMessageSchema'
 go test . -run '^TestPrivate'
 npm run build:client --prefix frontend
-if grep -ERn 'fallout\.terminal\.(private|persistence|config)|internal/gen/fallout/terminal/(private|persistence|config)' frontend/client/dist; then
+if grep -ERn 'fallout\.terminal\.(private|persistence|config|agent|agentaccess)|internal/gen/fallout/terminal/(private|persistence|config|agent|agentaccess)' frontend/client/dist; then
   printf 'the browser bundle contains a private contract reference\n' >&2
   exit 1
 fi

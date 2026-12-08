@@ -299,6 +299,219 @@ test('storage and stale-revision failures keep the dialog open and restore autho
     .toEqual([INITIAL_REVISION + 1, INITIAL_REVISION + 1]);
 });
 
+// updateAsClaude changes a character as Claude's update_character does, then
+// delivers the coordination state the App publishes for it.
+async function updateAsClaude(request, page, profile) {
+  const { revision } = await playerManagementState(request);
+  const response = await request.post(`${FIXTURE}/update`, { data: { ...profile, expectedRevision: revision } });
+  expect(response.ok()).toBe(true);
+  const result = await response.json();
+  expect(result.ok).toBe(true);
+  await publishCoordination(page, result.state);
+}
+
+// Edge Case (the GM edits the same item while Claude's edit arrives), US8: a
+// roster re-render keeps what the GM typed. When Claude changed the same
+// character meanwhile, the first save is refused with the reason and the
+// next one applies the GM's Intelligence over Claude's name; an update to
+// another character leaves the GM's input valid.
+test('keeps typed character input across roster updates and refuses it once when Claude changed that character', async ({ request, page }) => {
+  const spockProfile = async () => (await playerManagementState(request)).roster
+    .find(character => character.id === 'fixture-player-1');
+  const dialog = await openPlayerManagement(page);
+  await addPlayer(dialog, { name: 'Spock', intelligence: 5, hackerPerkAvailable: false });
+  await addPlayer(dialog, { name: 'Kirk', intelligence: 4, hackerPerkAvailable: false });
+  const spock = dialog.locator('[data-character-id="fixture-player-1"]');
+  const intelligence = spock.locator('.player-intelligence-input');
+  await intelligence.fill('8');
+
+  // Claude renames the same character while the GM's input is unsaved.
+  await updateAsClaude(request, page, {
+    characterId: 'fixture-player-1', name: 'Spock Prime', intelligence: 5, hackerPerkAvailable: false,
+  });
+  await expect(spock.locator('.player-name-input')).toHaveValue('Spock Prime');
+  await expect(intelligence).toHaveValue('8');
+  await expect(intelligence).toBeFocused();
+
+  await spock.locator('.player-save').click();
+  await expect(dialog.locator('#playerManagementError'))
+    .toHaveText('ПРОФИЛЬ ИГРОКА ИЗМЕНИЛСЯ ДРУГИМ ДЕЙСТВИЕМ — ПРАВКА НЕ ПРИМЕНЕНА');
+  await expect(intelligence).toHaveValue('8');
+  await expect(spock.locator('.player-name-input')).toHaveValue('Spock Prime');
+  expect(await updateCalls(page)).toEqual([]);
+
+  await spock.locator('.player-save').click();
+  await expect.poll(spockProfile)
+    .toMatchObject({ name: 'Spock Prime', intelligence: 8, hackerPerkAvailable: false });
+  await expect(dialog.locator('#playerManagementStatus')).toHaveText('ПРОФИЛЬ ИГРОКА СОХРАНЁН');
+
+  // An update to another character keeps the input, and it saves at once.
+  await intelligence.fill('9');
+  await updateAsClaude(request, page, {
+    characterId: 'fixture-player-2', name: 'Kirk', intelligence: 6, hackerPerkAvailable: true,
+  });
+  await expect(dialog.locator('[data-character-id="fixture-player-2"] .player-intelligence-input')).toHaveValue('6');
+  await expect(intelligence).toHaveValue('9');
+  await spock.locator('.player-save').click();
+  await expect.poll(spockProfile)
+    .toMatchObject({ name: 'Spock Prime', intelligence: 9, hackerPerkAvailable: false });
+  expect(await updateCalls(page)).toHaveLength(2);
+  expect((await playerManagementState(request)).roster.find(character => character.id === 'fixture-player-2'))
+    .toMatchObject({ name: 'Kirk', intelligence: 6, hackerPerkAvailable: true });
+});
+
+const FIXTURE_PLAYERS = '/private/tmp/fallout-player-management.json';
+const STALE_CHARACTER_MESSAGE = 'ПРОФИЛЬ ИГРОКА ИЗМЕНИЛСЯ ДРУГИМ ДЕЙСТВИЕМ — ПРАВКА НЕ ПРИМЕНЕНА';
+
+// claudeSession is a session Claude opens, linked to the player
+// configuration playerConfig.
+function claudeSession(name, playerConfig) {
+  return {
+    version: 1,
+    name,
+    playerConfig,
+    terminals: [{
+      id: 't_v12',
+      name: 'Терминал Убежища 12',
+      hackLevel: 0,
+      introText: '',
+      root: { id: 'root', type: 'folder', name: 'ROOT', children: [] },
+    }],
+  };
+}
+
+// announceDocument delivers the session-state event with which the App
+// announces a session or player configuration Claude opened (FR-026).
+async function announceDocument(page, event) {
+  await page.evaluate(value => __desktopFixture.emit('session-state', value), event);
+}
+
+// loadOtherPlayers delivers the coordination state in which Claude's
+// open_player_config loaded the configuration at filePath, with the same
+// characters as the fixture's.
+async function loadOtherPlayers(request, page, filePath) {
+  const { revision, roster } = await playerManagementState(request);
+  await publishCoordination(page, {
+    revision: revision + 1,
+    playerConfig: { status: 'loaded', name: 'Игроки Убежища 12', filePath, version: 1 },
+    roster,
+    sessions: [],
+    broadcast: null,
+  });
+}
+
+// FR-026, Edge Case (the GM edits the same item while Claude's edit
+// arrives): a deletion confirmation belongs to the player configuration and
+// session it was opened on. When Claude opens another player configuration,
+// even one with the same character, or another session, the confirmation
+// closes as on Escape, and no deletion reaches the App.
+test('closes the deletion confirmation without deleting when Claude opens another player configuration or session', async ({ request, page }) => {
+  await announceDocument(page, {
+    revision: 0,
+    session: claudeSession('Убежище 12', FIXTURE_PLAYERS),
+    documentChange: { opened: true, filePath: '/Campaigns/vault-12.json', authoringRevision: 1 },
+  });
+  const dialog = await openPlayerManagement(page);
+  await addPlayer(dialog, { name: 'Скаут', intelligence: 7, hackerPerkAvailable: true });
+  const scout = dialog.locator('[data-character-id="fixture-player-1"]');
+  await expect(scout.locator('.player-name-input')).toHaveValue('Скаут');
+  const confirmation = page.locator('#playerDeleteDialog');
+  await scout.locator('.player-delete').click();
+  await expect(confirmation.locator('#playerDeleteDialogDescription')).toContainText('«Скаут»');
+
+  // Claude's open_player_config loads another configuration that has the
+  // same character, then the App announces the session's new link.
+  const otherPlayers = '/Campaigns/vault-12-players.json';
+  await loadOtherPlayers(request, page, otherPlayers);
+  await announceDocument(page, {
+    revision: 1,
+    session: claudeSession('Убежище 12', otherPlayers),
+    documentChange: { opened: false, authoringRevision: 2 },
+  });
+
+  await expect(confirmation).toBeHidden();
+  await expect(scout.locator('.player-delete')).toBeFocused();
+  await expect(scout.locator('.player-name-input')).toHaveValue('Скаут');
+
+  // Claude's open_session replaces the session the confirmation was opened on.
+  await scout.locator('.player-delete').click();
+  await expect(confirmation).toBeVisible();
+  await announceDocument(page, {
+    revision: 0,
+    session: claudeSession('Убежище 13', otherPlayers),
+    documentChange: { opened: true, filePath: '/Campaigns/vault-13.json', authoringRevision: 3 },
+  });
+
+  await expect(confirmation).toBeHidden();
+  await expect(page.locator('#sessionFileLabel')).toHaveText('/Campaigns/vault-13.json');
+  await expect(scout).toBeVisible();
+  expect(await deleteCalls(page)).toEqual([]);
+});
+
+// A confirm that comes after Claude's player configuration loaded, before
+// the App's announcement of it, deletes nothing either: the confirmation
+// closes with the reason.
+test('refuses a deletion confirmed after another player configuration loaded, before its announcement', async ({ request, page }) => {
+  const dialog = await openPlayerManagement(page);
+  await addPlayer(dialog, { name: 'Скаут', intelligence: 7, hackerPerkAvailable: true });
+  const scout = dialog.locator('[data-character-id="fixture-player-1"]');
+  await expect(scout.locator('.player-name-input')).toHaveValue('Скаут');
+  const confirmation = page.locator('#playerDeleteDialog');
+  await scout.locator('.player-delete').click();
+  await expect(confirmation).toBeVisible();
+
+  await loadOtherPlayers(request, page, '/Campaigns/vault-12-players.json');
+  await confirmation.locator('#btnConfirmPlayerDelete').click();
+
+  await expect(dialog.locator('#playerManagementError')).toHaveText(STALE_CHARACTER_MESSAGE);
+  await expect(confirmation).toBeHidden();
+  await expect(scout.locator('.player-delete')).toBeFocused();
+  expect(await deleteCalls(page)).toEqual([]);
+});
+
+// Edge Case (the GM edits the same item while Claude's edit arrives): a
+// deletion the GM confirms after Claude changed that character is refused
+// once, before any call, with the reason. The confirmation then names the
+// character as it is now, and the GM's next confirm deletes it; a change to
+// another character leaves the confirmation valid.
+test('refuses a deletion once when Claude changed that character after the confirmation opened', async ({ request, page }) => {
+  const dialog = await openPlayerManagement(page);
+  await addPlayer(dialog, { name: 'Скаут', intelligence: 7, hackerPerkAvailable: true });
+  await addPlayer(dialog, { name: 'Механик', intelligence: 6, hackerPerkAvailable: false });
+  await expect(dialog.locator('[data-character-id]')).toHaveCount(2);
+  const confirmation = page.locator('#playerDeleteDialog');
+  const description = confirmation.locator('#playerDeleteDialogDescription');
+  await dialog.locator('[data-character-id="fixture-player-1"] .player-delete').click();
+  await expect(description).toContainText('«Скаут»');
+
+  await updateAsClaude(request, page, {
+    characterId: 'fixture-player-1', name: 'Разведчик', intelligence: 7, hackerPerkAvailable: true,
+  });
+  await expect(dialog.locator('[data-character-id="fixture-player-1"] .player-name-input')).toHaveValue('Разведчик');
+  await confirmation.locator('#btnConfirmPlayerDelete').click();
+
+  await expect(confirmation.locator('#playerDeleteError')).toHaveText(STALE_CHARACTER_MESSAGE);
+  await expect(confirmation).toBeVisible();
+  await expect(description).toContainText('«Разведчик»');
+  expect(await deleteCalls(page)).toEqual([]);
+  expect((await playerManagementState(request)).roster.map(character => character.id))
+    .toEqual(['fixture-player-1', 'fixture-player-2']);
+
+  await updateAsClaude(request, page, {
+    characterId: 'fixture-player-2', name: 'Механик', intelligence: 8, hackerPerkAvailable: false,
+  });
+  await confirmation.locator('#btnConfirmPlayerDelete').click();
+
+  await expect(confirmation).toBeHidden();
+  expect(await deleteCalls(page)).toEqual([{
+    method: 'DeleteCharacter',
+    args: [{ characterId: 'fixture-player-1', expectedRevision: INITIAL_REVISION + 4 }],
+  }]);
+  await expect(dialog.locator('[data-character-id="fixture-player-1"]')).toHaveCount(0);
+  expect((await playerManagementState(request)).roster.map(character => character.id))
+    .toEqual(['fixture-player-2']);
+});
+
 test('a live coordination event makes details read-only and crafted active mutations leave state unchanged', async ({ request, page }) => {
   const dialog = await openPlayerManagement(page);
   await addPlayer(dialog, { name: 'Veronica', intelligence: 10, hackerPerkAvailable: true });
