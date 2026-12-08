@@ -82,11 +82,7 @@ func (b *stepBuilder) describeDescendants(subject string, before, after domain.C
 	}
 	for _, child := range before.Children {
 		walkTopmost(child, func(node domain.ContentNode) bool { _, kept := afterNodes[node.ID]; return !kept }, func(node domain.ContentNode) {
-			line := fmt.Sprintf("%s: удалить %s %s", subject, nodeNoun(node.Type, true), Quote(node.Name))
-			if count := countDescendants(node); count != 0 {
-				line += fmt.Sprintf(" со всем содержимым (пунктов внутри: %d)", count)
-			}
-			b.effect(line)
+			b.effect(nodeRemovalEffect(subject, node))
 		})
 	}
 	for _, child := range after.Children {
@@ -117,6 +113,16 @@ func (b *stepBuilder) describeDescendants(subject string, before, after domain.C
 			b.effect(EffectLine(nodeItem(subject, folder)+": порядок пунктов", strings.Join(was, ", "), strings.Join(now, ", ")))
 		}
 	})
+}
+
+// nodeRemovalEffect describes removing node, with everything inside it,
+// from the terminal subject.
+func nodeRemovalEffect(subject string, node domain.ContentNode) string {
+	line := fmt.Sprintf("%s: удалить %s %s", subject, nodeNoun(node.Type, true), Quote(node.Name))
+	if count := countDescendants(node); count != 0 {
+		line += fmt.Sprintf(" со всем содержимым (пунктов внутри: %d)", count)
+	}
+	return line
 }
 
 // walkTopmost calls visit for each node below and including node that
@@ -417,34 +423,35 @@ func (b *stepBuilder) nodeDetails(node domain.ContentNode) string {
 	return " (" + strings.Join(details, "; ") + ")"
 }
 
+// transitionPhrase describes running a requested device transition, with
+// its endpoints when the device has it.
 func (b *stepBuilder) transitionPhrase(request domain.FacilityTransitionRequest) string {
-	device := deviceByID(b.step.candidate.Facility, request.DeviceID)
-	if device == nil {
-		return "запускает переход " + Quote(request.TransitionID) + " устройства " + Quote(request.DeviceID)
-	}
-	for _, transition := range device.Transitions {
-		if transition.ID == request.TransitionID {
-			return fmt.Sprintf("запускает переход %s устройства %s: %s → %s", Quote(transition.Name), Quote(device.Name),
-				stateName(*device, transition.SourceStateID), stateName(*device, transition.DestinationStateID))
+	if device := deviceByID(b.step.candidate.Facility, request.DeviceID); device != nil {
+		for _, transition := range device.Transitions {
+			if transition.ID == request.TransitionID {
+				return fmt.Sprintf("запускает переход %s устройства %s: %s → %s", Quote(transition.Name), Quote(device.Name),
+					stateName(*device, transition.SourceStateID), stateName(*device, transition.DestinationStateID))
+			}
 		}
 	}
-	return "запускает переход " + Quote(request.TransitionID) + " устройства " + Quote(device.Name)
+	// Without the transition, transitionName names it by its ID.
+	return "запускает " + b.transitionName(request)
 }
 
 // transitionName names a requested device transition, for example
-// "переход «Открыть» устройства «Гермодверь Убежища 76»".
+// "переход «Открыть» устройства «Гермодверь Убежища 76»". A missing device
+// or transition goes by its ID.
 func (b *stepBuilder) transitionName(request domain.FacilityTransitionRequest) string {
-	device := deviceByID(b.step.candidate.Facility, request.DeviceID)
-	if device == nil {
-		return "переход " + Quote(request.TransitionID) + " устройства " + Quote(request.DeviceID)
-	}
-	name := request.TransitionID
-	for _, transition := range device.Transitions {
-		if transition.ID == request.TransitionID {
-			name = transition.Name
+	name, deviceName := request.TransitionID, request.DeviceID
+	if device := deviceByID(b.step.candidate.Facility, request.DeviceID); device != nil {
+		deviceName = device.Name
+		for _, transition := range device.Transitions {
+			if transition.ID == request.TransitionID {
+				name = transition.Name
+			}
 		}
 	}
-	return "переход " + Quote(name) + " устройства " + Quote(device.Name)
+	return "переход " + Quote(name) + " устройства " + Quote(deviceName)
 }
 
 func (b *stepBuilder) programName(id string) string {
@@ -544,6 +551,14 @@ func (b *stepBuilder) describeDeviceChange(before, after domain.FacilityDevice) 
 	if before.InitialStateID != after.InitialStateID {
 		b.effect(EffectLine(subject+": начальное состояние", stateName(before, before.InitialStateID), stateName(after, after.InitialStateID)))
 	}
+	b.describeDeviceStates(subject, before, after)
+	b.describeDeviceTransitions(subject, before, after)
+	b.describeRemainingChange(subject, lines, before, after)
+}
+
+// describeDeviceStates describes the states a device of subject adds,
+// renames, or removes. Removing a state deletes it (rule D).
+func (b *stepBuilder) describeDeviceStates(subject string, before, after domain.FacilityDevice) {
 	for _, state := range after.States {
 		index := slices.IndexFunc(before.States, func(old domain.FacilityDeviceState) bool { return old.ID == state.ID })
 		switch {
@@ -559,6 +574,11 @@ func (b *stepBuilder) describeDeviceChange(before, after domain.FacilityDevice) 
 			b.step.deletes = true
 		}
 	}
+}
+
+// describeDeviceTransitions describes the transitions a device of subject
+// adds, changes, or removes. Removing a transition deletes it (rule D).
+func (b *stepBuilder) describeDeviceTransitions(subject string, before, after domain.FacilityDevice) {
 	for _, transition := range after.Transitions {
 		index := slices.IndexFunc(before.Transitions, func(old domain.FacilityDeviceTransition) bool { return old.ID == transition.ID })
 		if index < 0 {
@@ -573,6 +593,12 @@ func (b *stepBuilder) describeDeviceChange(before, after domain.FacilityDevice) 
 			b.step.deletes = true
 		}
 	}
+}
+
+// describeRemainingChange ends the description of the item subject, which
+// was before and is after, when no effect line since lines describes it:
+// the item is unchanged, or it changes only in fields the agent cannot set.
+func (b *stepBuilder) describeRemainingChange(subject string, lines int, before, after any) {
 	if len(b.step.effects) != lines {
 		return
 	}
@@ -597,23 +623,35 @@ func (b *stepBuilder) describeTransitionChange(subject string, beforeDevice, aft
 	}
 	if !reflect.DeepEqual(before.Preconditions, after.Preconditions) {
 		b.effect(EffectLine(item+": условия", b.equalitiesPhrase(before.Preconditions), b.equalitiesPhrase(after.Preconditions)))
-		for _, precondition := range before.Preconditions {
-			if !slices.ContainsFunc(after.Preconditions, func(kept domain.FacilityStateEquality) bool { return kept.DeviceID == precondition.DeviceID }) {
-				b.step.deletes = true
-			}
+		if dropsPrecondition(before.Preconditions, after.Preconditions) {
+			b.step.deletes = true
 		}
 	}
 	if !reflect.DeepEqual(before.ConditionEffects, after.ConditionEffects) {
 		b.effect(EffectLine(item+": неисправности", b.conditionEffectsPhrase(before.ConditionEffects), b.conditionEffectsPhrase(after.ConditionEffects)))
-		for _, effect := range before.ConditionEffects {
-			if !slices.ContainsFunc(after.ConditionEffects, func(kept domain.FacilityConditionEffect) bool { return kept.ConditionID == effect.ConditionID }) {
-				b.step.deletes = true
-			}
+		if dropsConditionEffect(before.ConditionEffects, after.ConditionEffects) {
+			b.step.deletes = true
 		}
 	}
 	if before.Recovery != after.Recovery {
 		b.effect(EffectLine(item+": восстанавливает после неисправности", yesNo(before.Recovery), yesNo(after.Recovery)))
 	}
+}
+
+// dropsPrecondition reports whether after no longer constrains a device that
+// a precondition of before constrained.
+func dropsPrecondition(before, after []domain.FacilityStateEquality) bool {
+	return slices.ContainsFunc(before, func(precondition domain.FacilityStateEquality) bool {
+		return !slices.ContainsFunc(after, func(kept domain.FacilityStateEquality) bool { return kept.DeviceID == precondition.DeviceID })
+	})
+}
+
+// dropsConditionEffect reports whether after no longer affects a fault that
+// an effect of before affected.
+func dropsConditionEffect(before, after []domain.FacilityConditionEffect) bool {
+	return slices.ContainsFunc(before, func(effect domain.FacilityConditionEffect) bool {
+		return !slices.ContainsFunc(after, func(kept domain.FacilityConditionEffect) bool { return kept.ConditionID == effect.ConditionID })
+	})
 }
 
 func (b *stepBuilder) equalitiesPhrase(equalities []domain.FacilityStateEquality) string {
@@ -786,10 +824,8 @@ func (b *stepBuilder) describeConditionChange(before, after domain.DiagnosticCon
 	}
 	if !reflect.DeepEqual(before.Effects, after.Effects) {
 		b.effect(EffectLine(subject+": последствия", b.effectsPhrase(before.Effects), b.effectsPhrase(after.Effects)))
-		for _, effect := range before.Effects {
-			if !slices.ContainsFunc(after.Effects, func(kept domain.DiagnosticEffect) bool { return reflect.DeepEqual(kept, effect) }) {
-				b.step.deletes = true
-			}
+		if dropsDiagnosticEffect(before.Effects, after.Effects) {
+			b.step.deletes = true
 		}
 	}
 	hasRecovery := func(recoveries []domain.DiagnosticRecoveryReference, recovery domain.DiagnosticRecoveryReference) bool {
@@ -808,14 +844,15 @@ func (b *stepBuilder) describeConditionChange(before, after domain.DiagnosticCon
 			b.step.deletes = true
 		}
 	}
-	if len(b.step.effects) != lines {
-		return
-	}
-	if reflect.DeepEqual(before, after) {
-		b.effect(subject + ": без изменений")
-		return
-	}
-	b.effect(subject + otherFieldsChanged)
+	b.describeRemainingChange(subject, lines, before, after)
+}
+
+// dropsDiagnosticEffect reports whether after lacks an effect of before. An
+// effect whose settings change counts as dropped and replaced.
+func dropsDiagnosticEffect(before, after []domain.DiagnosticEffect) bool {
+	return slices.ContainsFunc(before, func(effect domain.DiagnosticEffect) bool {
+		return !slices.ContainsFunc(after, func(kept domain.DiagnosticEffect) bool { return reflect.DeepEqual(kept, effect) })
+	})
 }
 
 // describeProgramChange describes how a recovery program changes. Dropping
@@ -850,12 +887,5 @@ func (b *stepBuilder) describeProgramChange(before, after domain.RecoveryProgram
 		}
 		b.effect(EffectLine(subject+": порядок шагов", steps(before.Transitions), steps(after.Transitions)))
 	}
-	if len(b.step.effects) != lines {
-		return
-	}
-	if reflect.DeepEqual(before, after) {
-		b.effect(subject + ": без изменений")
-		return
-	}
-	b.effect(subject + otherFieldsChanged)
+	b.describeRemainingChange(subject, lines, before, after)
 }

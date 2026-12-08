@@ -37,22 +37,12 @@ func ApplyAuthoringChanges(overseer Overseer) Handler {
 	return func(ctx context.Context, call *Call) (Reply, error) {
 		request := call.Request.(*agentv1.ApplyAuthoringChangesRequest)
 		call.Action = "apply_authoring_changes"
+		label, err := authoringStepLabel(call, request)
+		if err != nil {
+			return Reply{}, err
+		}
 		snapshot := call.Snapshot
-		if snapshot.Session == nil {
-			return Reply{}, errNoSession()
-		}
-		label := strings.TrimSpace(request.GetLabel())
-		switch {
-		case len(request.GetChanges()) == 0:
-			return Reply{}, Errorf(agentv1.AgentErrorCode_AGENT_ERROR_CODE_INVALID_ARGUMENT, "В шаге нет ни одного изменения.")
-		case label == "":
-			return Reply{}, Errorf(agentv1.AgentErrorCode_AGENT_ERROR_CODE_INVALID_ARGUMENT,
-				"Укажите label: короткую подпись шага для «ОТМЕНИТЬ: CLAUDE: …».")
-		}
 		based := request.GetBasedOnAuthoringRevision()
-		if based != snapshot.AuthoringRevision {
-			return Reply{}, staleStep(call, based, snapshot.AuthoringRevision, snapshot.Session)
-		}
 
 		canonical := *snapshot.Session
 		step, err := buildAuthoringStep(canonical, request.GetChanges())
@@ -61,19 +51,12 @@ func ApplyAuthoringChanges(overseer Overseer) Handler {
 		}
 		call.TargetIDs = step.targets
 		removed := removedTerminals(canonical, step.candidate)
-		live := liveTerminalIssues(snapshot, removed)
-		referenced := referencedRemovalIssues(canonical, step.candidate, removed)
-		rejected, err := checkAuthoringCandidate(canonical, step.candidate)
+		rejection, err := authoringStepRejection(snapshot, canonical, step.candidate, removed)
 		switch {
 		case err != nil:
 			return Reply{}, err
-		case len(referenced) > 0:
-			// The Overseer refuses these before its validation, in its own
-			// words, which replace the validator's (FR-017).
-			return Immediate(rejectedStep(append(live, referenced...), nil)), nil
-		case rejected != nil || len(live) > 0:
-			// Every problem the step has, the live terminals first (FR-017).
-			return Immediate(rejectedStep(append(live, rejected.GetValidation()...), rejected.GetFacilityIssues())), nil
+		case rejection != nil:
+			return Immediate(rejection), nil
 		}
 
 		guard := AuthoringGuard(based)
@@ -90,7 +73,7 @@ func ApplyAuthoringChanges(overseer Overseer) Handler {
 			})
 			return authoringResult(call, based, result, step, canonical)
 		}
-		if step.deletes || (snapshot.Broadcasting() && activeViewChanged(canonical, step.candidate, snapshot.ActiveTerminalID())) {
+		if authoringStepWaitsForGM(snapshot, canonical, step) {
 			return NeedConfirmation(Confirmation{
 				Headline: "Применить шаг " + Quote(label),
 				Effects:  step.effects,
@@ -99,20 +82,7 @@ func ApplyAuthoringChanges(overseer Overseer) Handler {
 					return save(ctx, current, Basis{})
 				},
 				Stale: func(current Snapshot) error {
-					if live := liveTerminalIssues(current, removed); len(live) > 0 {
-						// The GM showed a terminal the step removes; the
-						// step can never apply, so rereading would not help.
-						var messages []string
-						for _, issue := range live {
-							messages = append(messages, issue.GetMessage())
-						}
-						return Refuse(&agentv1.AgentError{
-							Code:    agentv1.AgentErrorCode_AGENT_ERROR_CODE_STALE,
-							Message: strings.Join(messages, " ") + " Ничего не сохранено.",
-							Issues:  live,
-						})
-					}
-					return staleStep(call, based, current.AuthoringRevision, current.Session)
+					return staleAuthoringConfirmation(call, based, removed, current)
 				},
 			}), nil
 		}
@@ -129,6 +99,82 @@ func ApplyAuthoringChanges(overseer Overseer) Handler {
 		}
 		return Immediate(result), nil
 	}
+}
+
+// authoringStepLabel returns the label of a step that may be built: one
+// with a session, at least one change and a label, based on the current
+// authoring revision. It refuses any other step.
+func authoringStepLabel(call *Call, request *agentv1.ApplyAuthoringChangesRequest) (string, error) {
+	snapshot := call.Snapshot
+	if snapshot.Session == nil {
+		return "", errNoSession()
+	}
+	label := strings.TrimSpace(request.GetLabel())
+	switch {
+	case len(request.GetChanges()) == 0:
+		return "", Errorf(agentv1.AgentErrorCode_AGENT_ERROR_CODE_INVALID_ARGUMENT, "В шаге нет ни одного изменения.")
+	case label == "":
+		return "", Errorf(agentv1.AgentErrorCode_AGENT_ERROR_CODE_INVALID_ARGUMENT,
+			"Укажите label: короткую подпись шага для «ОТМЕНИТЬ: CLAUDE: …».")
+	}
+	if based := request.GetBasedOnAuthoringRevision(); based != snapshot.AuthoringRevision {
+		return "", staleStep(call, based, snapshot.AuthoringRevision, snapshot.Session)
+	}
+	return label, nil
+}
+
+// authoringStepRejection returns the REJECTED result of a candidate the
+// step may not save, or nil when nothing stands in its way: removed
+// terminals the broadcast keeps or commands still use, and the Overseer's
+// validation of candidate.
+func authoringStepRejection(
+	snapshot Snapshot, canonical, candidate domain.Session, removed []string,
+) (*agentv1.AuthoringChangeResult, error) {
+	live := liveTerminalIssues(snapshot, removed)
+	referenced := referencedRemovalIssues(canonical, candidate, removed)
+	rejected, err := checkAuthoringCandidate(canonical, candidate)
+	switch {
+	case err != nil:
+		return nil, err
+	case len(referenced) > 0:
+		// The Overseer refuses these before its validation, in its own
+		// words, which replace the validator's (FR-017).
+		return rejectedStep(append(live, referenced...), nil), nil
+	case rejected != nil || len(live) > 0:
+		// Every problem the step has, the live terminals first (FR-017).
+		return rejectedStep(append(live, rejected.GetValidation()...), rejected.GetFacilityIssues()), nil
+	}
+	return nil, nil
+}
+
+// authoringStepWaitsForGM reports whether step waits for the GM: when it
+// deletes anything (rule D) or, during a broadcast, when it changes the
+// active terminal's player view (rule A).
+func authoringStepWaitsForGM(snapshot Snapshot, canonical domain.Session, step authoringStep) bool {
+	if step.deletes {
+		return true
+	}
+	return snapshot.Broadcasting() && activeViewChanged(canonical, step.candidate, snapshot.ActiveTerminalID())
+}
+
+// staleAuthoringConfirmation refuses a waiting step whose guard no longer
+// holds in current.
+func staleAuthoringConfirmation(call *Call, based uint64, removed []string, current Snapshot) error {
+	live := liveTerminalIssues(current, removed)
+	if len(live) == 0 {
+		return staleStep(call, based, current.AuthoringRevision, current.Session)
+	}
+	// The GM showed a terminal the step removes; the step can never apply,
+	// so rereading would not help.
+	var messages []string
+	for _, issue := range live {
+		messages = append(messages, issue.GetMessage())
+	}
+	return Refuse(&agentv1.AgentError{
+		Code:    agentv1.AgentErrorCode_AGENT_ERROR_CODE_STALE,
+		Message: strings.Join(messages, " ") + " Ничего не сохранено.",
+		Issues:  live,
+	})
 }
 
 // authoringStep is a step applied to a candidate session.
@@ -255,11 +301,15 @@ func (b *stepBuilder) putTerminal(settings *agentv1.TerminalSettings) error {
 	return nil
 }
 
+// authoringNoTerminalFormat refuses a change to a terminal the candidate
+// does not have, given its ID.
+const authoringNoTerminalFormat = "терминала с ID %q нет."
+
 func (b *stepBuilder) deleteTerminal(id string) error {
 	candidate := &b.step.candidate
 	terminal := terminalByID(candidate, id)
 	if terminal == nil {
-		return b.notFound("терминала с ID %q нет.", id)
+		return b.notFound(authoringNoTerminalFormat, id)
 	}
 	b.target(id)
 	b.effect("Удалить терминал " + Quote(terminal.Name) + " со всем содержимым")
@@ -295,12 +345,9 @@ func folderLabel(folder *domain.ContentNode) string {
 }
 
 func (b *stepBuilder) putNode(change *agentv1.PutNode) error {
-	terminal := terminalByID(&b.step.candidate, change.GetTerminalId())
-	if terminal == nil {
-		if strings.TrimSpace(change.GetTerminalId()) == "" {
-			return b.invalid("укажите terminal_id.")
-		}
-		return b.notFound("терминала с ID %q нет.", change.GetTerminalId())
+	terminal, err := b.putNodeTerminal(change.GetTerminalId())
+	if err != nil {
+		return err
 	}
 	if change.GetNode() == nil || strings.TrimSpace(change.GetNode().GetId()) == "" {
 		return b.invalid("укажите node.id.")
@@ -317,52 +364,104 @@ func (b *stepBuilder) putNode(change *agentv1.PutNode) error {
 	if err != nil {
 		return b.invalid("узел %q не разобран: %v.", id, err)
 	}
-	subject := "Терминал " + Quote(terminal.Name)
 	if existing != nil {
 		if err := b.keepChildren(existing, &node, change.GetReplaceChildren()); err != nil {
 			return err
 		}
 	}
-	if id == "root" {
+	switch {
+	case id == "root":
 		if change.GetParentId() != "" || change.Index != nil || node.Type != domain.NodeFolder {
 			return b.invalid("корневую папку можно только изменить на месте, она остаётся папкой.")
 		}
-		b.describeNode(subject, *existing, node)
+		b.describeNode(authoringTerminalSubject(terminal), *existing, node)
 		terminal.Root = node
 		return nil
+	case existing == nil:
+		return b.putNewNode(change, terminal, node)
+	default:
+		return b.putExistingNode(change, terminal, existing, parent, position, node)
 	}
+}
 
+// authoringTerminalSubject names terminal at the start of an effect line,
+// for example "Терминал «Пульт»".
+func authoringTerminalSubject(terminal *domain.Terminal) string {
+	return "Терминал " + Quote(terminal.Name)
+}
+
+// putNodeTerminal returns the candidate's terminal id that put_node changes.
+func (b *stepBuilder) putNodeTerminal(id string) (*domain.Terminal, error) {
+	if terminal := terminalByID(&b.step.candidate, id); terminal != nil {
+		return terminal, nil
+	}
+	if strings.TrimSpace(id) == "" {
+		return nil, b.invalid("укажите terminal_id.")
+	}
+	return nil, b.notFound(authoringNoTerminalFormat, id)
+}
+
+// putNodeDestination returns the folder of terminal that put_node puts its
+// node in: the root folder unless parent_id names another. existing is the
+// node put_node replaces, nil for a new one; a folder cannot go inside
+// itself.
+func (b *stepBuilder) putNodeDestination(
+	change *agentv1.PutNode, terminal *domain.Terminal, existing *domain.ContentNode,
+) (*domain.ContentNode, error) {
+	id := change.GetNode().GetId()
 	parentID := change.GetParentId()
 	if parentID == "" {
 		parentID = "root"
 	}
 	if existing != nil && (parentID == id || findNode(existing, parentID) != nil) {
-		return b.invalid("папку %q нельзя перенести в неё саму.", id)
+		return nil, b.invalid("папку %q нельзя перенести в неё саму.", id)
 	}
 	target := findNode(&terminal.Root, parentID)
 	switch {
 	case target == nil:
-		return b.notFound("папки %q нет в терминале %q.", parentID, terminal.ID)
+		return nil, b.notFound("папки %q нет в терминале %q.", parentID, terminal.ID)
 	case target.Type != domain.NodeFolder:
-		return b.invalid("узел %q не папка, в него нельзя положить пункт.", parentID)
+		return nil, b.invalid("узел %q не папка, в него нельзя положить пункт.", parentID)
 	}
+	return target, nil
+}
 
-	if existing == nil {
-		if err := b.insertNode(target, node, change.Index); err != nil {
-			return err
-		}
-		b.effect(fmt.Sprintf("%s: %s %s в %s%s", subject, "новая "+nodeNoun(node.Type, false), Quote(node.Name),
-			folderLabel(target), b.nodeDetails(node)))
-		return nil
+// putNewNode adds node, which terminal does not have yet, to the folder
+// put_node names.
+func (b *stepBuilder) putNewNode(change *agentv1.PutNode, terminal *domain.Terminal, node domain.ContentNode) error {
+	target, err := b.putNodeDestination(change, terminal, nil)
+	if err != nil {
+		return err
 	}
+	if err := b.insertNode(target, node, change.Index); err != nil {
+		return err
+	}
+	b.effect(fmt.Sprintf("%s: %s %s в %s%s", authoringTerminalSubject(terminal), "новая "+nodeNoun(node.Type, false),
+		Quote(node.Name), folderLabel(target), b.nodeDetails(node)))
+	return nil
+}
 
+// putExistingNode replaces existing, at position among the children of
+// parent, with node, and moves it when put_node names another folder or a
+// position.
+func (b *stepBuilder) putExistingNode(
+	change *agentv1.PutNode, terminal *domain.Terminal, existing, parent *domain.ContentNode, position int, node domain.ContentNode,
+) error {
+	target, err := b.putNodeDestination(change, terminal, existing)
+	if err != nil {
+		return err
+	}
+	subject := authoringTerminalSubject(terminal)
 	b.describeNode(subject, *existing, node)
+	parentID := target.ID
 	if parent.ID == parentID && change.Index == nil {
 		parent.Children[position] = node
 		return nil
 	}
 	from := folderLabel(parent)
 	parent.Children = slices.Delete(parent.Children, position, position+1)
+	// Taking the node out shifts the nodes after it, so the folder is found
+	// again.
 	target = findNode(&terminal.Root, parentID)
 	if err := b.insertNode(target, node, change.Index); err != nil {
 		return err
@@ -426,7 +525,7 @@ func (b *stepBuilder) insertNode(folder *domain.ContentNode, node domain.Content
 func (b *stepBuilder) deleteNode(terminalID, nodeID string) error {
 	terminal := terminalByID(&b.step.candidate, terminalID)
 	if terminal == nil {
-		return b.notFound("терминала с ID %q нет.", terminalID)
+		return b.notFound(authoringNoTerminalFormat, terminalID)
 	}
 	if nodeID == "root" {
 		return b.invalid("главное меню терминала удалить нельзя.")
@@ -437,11 +536,7 @@ func (b *stepBuilder) deleteNode(terminalID, nodeID string) error {
 	}
 	b.target(terminalID)
 	b.target(nodeID)
-	line := fmt.Sprintf("Терминал %s: удалить %s %s", Quote(terminal.Name), nodeNoun(node.Type, true), Quote(node.Name))
-	if count := countDescendants(*node); count != 0 {
-		line += fmt.Sprintf(" со всем содержимым (пунктов внутри: %d)", count)
-	}
-	b.effect(line)
+	b.effect(nodeRemovalEffect(authoringTerminalSubject(terminal), *node))
 	b.step.deletes = true
 	parent.Children = slices.Delete(parent.Children, position, position+1)
 	return nil
@@ -649,50 +744,69 @@ type recoveryStanding struct{ resolves, clears bool }
 // recoveryStandings mirrors facilityRecoveryStanding in overseer.js for
 // every recovery path of condition.
 func recoveryStandings(facility *domain.Facility, condition domain.DiagnosticCondition) []recoveryStanding {
-	transition := func(request domain.FacilityTransitionRequest) *domain.FacilityDeviceTransition {
-		for _, device := range facility.Devices {
-			if device.ID != request.DeviceID {
-				continue
-			}
-			for index := range device.Transitions {
-				if device.Transitions[index].ID == request.TransitionID {
-					return &device.Transitions[index]
-				}
-			}
-		}
-		return nil
-	}
-	clears := func(request domain.FacilityTransitionRequest) bool {
-		found := transition(request)
-		return found != nil && slices.ContainsFunc(found.ConditionEffects, func(effect domain.FacilityConditionEffect) bool {
-			return effect.ConditionID == condition.ID && !effect.Active
-		})
-	}
 	standings := make([]recoveryStanding, len(condition.Recovery))
 	for index, recovery := range condition.Recovery {
 		switch {
 		case recovery.Transition != nil:
-			standings[index] = recoveryStanding{resolves: transition(*recovery.Transition) != nil, clears: clears(*recovery.Transition)}
+			standings[index] = recoveryStanding{
+				resolves: requestedTransition(facility, *recovery.Transition) != nil,
+				clears:   transitionClears(facility, *recovery.Transition, condition.ID),
+			}
 		case recovery.RecoveryProgramID == nil:
 			standings[index] = recoveryStanding{resolves: true, clears: true}
 		default:
-			program := slices.IndexFunc(facility.RecoveryPrograms, func(program domain.RecoveryProgram) bool {
-				return program.ID == *recovery.RecoveryProgramID
-			})
-			if program < 0 {
-				continue
-			}
-			requests := facility.RecoveryPrograms[program].Transitions
-			standings[index] = recoveryStanding{
-				resolves: !slices.ContainsFunc(requests, func(request domain.FacilityTransitionRequest) bool {
-					found := transition(request)
-					return found == nil || !found.Recovery
-				}),
-				clears: slices.ContainsFunc(requests, clears),
-			}
+			standings[index] = programRecoveryStanding(facility, *recovery.RecoveryProgramID, condition.ID)
 		}
 	}
 	return standings
+}
+
+// programRecoveryStanding is the standing of the recovery path that runs
+// the program programID to clear the fault conditionID: it resolves when
+// every step requests an existing recovery transition, and clears when a
+// step clears the fault. A missing program does neither.
+func programRecoveryStanding(facility *domain.Facility, programID, conditionID string) recoveryStanding {
+	program := slices.IndexFunc(facility.RecoveryPrograms, func(program domain.RecoveryProgram) bool {
+		return program.ID == programID
+	})
+	if program < 0 {
+		return recoveryStanding{}
+	}
+	requests := facility.RecoveryPrograms[program].Transitions
+	return recoveryStanding{
+		resolves: !slices.ContainsFunc(requests, func(request domain.FacilityTransitionRequest) bool {
+			found := requestedTransition(facility, request)
+			return found == nil || !found.Recovery
+		}),
+		clears: slices.ContainsFunc(requests, func(request domain.FacilityTransitionRequest) bool {
+			return transitionClears(facility, request, conditionID)
+		}),
+	}
+}
+
+// requestedTransition returns the device transition of facility that
+// request names, or nil.
+func requestedTransition(facility *domain.Facility, request domain.FacilityTransitionRequest) *domain.FacilityDeviceTransition {
+	for _, device := range facility.Devices {
+		if device.ID != request.DeviceID {
+			continue
+		}
+		for index := range device.Transitions {
+			if device.Transitions[index].ID == request.TransitionID {
+				return &device.Transitions[index]
+			}
+		}
+	}
+	return nil
+}
+
+// transitionClears reports whether the transition request names exists and
+// switches the fault conditionID off.
+func transitionClears(facility *domain.Facility, request domain.FacilityTransitionRequest, conditionID string) bool {
+	found := requestedTransition(facility, request)
+	return found != nil && slices.ContainsFunc(found.ConditionEffects, func(effect domain.FacilityConditionEffect) bool {
+		return effect.ConditionID == conditionID && !effect.Active
+	})
 }
 
 // finishCandidate merges the candidate's terminal groups and command states
@@ -886,33 +1000,16 @@ func programRemovalIssues(canonical, candidate domain.Session) []*agentv1.Valida
 			kept[program.ID] = true
 		}
 	}
-	runs := func(node domain.ContentNode) string {
-		if node.StateChange == nil || node.StateChange.FacilityAction == nil || node.StateChange.FacilityAction.RecoveryProgramID == nil {
-			return ""
-		}
-		return *node.StateChange.FacilityAction.RecoveryProgramID
-	}
 	present := make(map[string]string)
 	for _, terminal := range candidate.Terminals {
-		visitNodes(terminal.Root, func(node domain.ContentNode) { present[terminal.ID+"/"+node.ID] = runs(node) })
+		visitNodes(terminal.Root, func(node domain.ContentNode) { present[terminal.ID+"/"+node.ID] = commandRecoveryProgramID(node) })
 	}
 	var issues []*agentv1.ValidationIssue
 	for _, program := range canonical.Facility.RecoveryPrograms {
 		if kept[program.ID] {
 			continue
 		}
-		var commands []string
-		for _, terminal := range canonical.Terminals {
-			visitNodes(terminal.Root, func(node domain.ContentNode) {
-				if runs(node) != program.ID {
-					return
-				}
-				if now, ok := present[terminal.ID+"/"+node.ID]; !ok || now != program.ID {
-					return
-				}
-				commands = append(commands, node.Name)
-			})
-		}
+		commands := recoveryProgramCommandNames(canonical, present, program.ID)
 		if len(commands) == 0 {
 			continue
 		}
@@ -926,6 +1023,34 @@ func programRemovalIssues(canonical, candidate domain.Session) []*agentv1.Valida
 	return issues
 }
 
+// commandRecoveryProgramID returns the ID of the recovery program node runs
+// on the facility, or "" when it runs none.
+func commandRecoveryProgramID(node domain.ContentNode) string {
+	if action := facilityAction(node); action != nil && action.RecoveryProgramID != nil {
+		return *action.RecoveryProgramID
+	}
+	return ""
+}
+
+// recoveryProgramCommandNames names the commands of canonical that run the
+// recovery program programID and still do in the candidate, whose commands
+// present maps by terminal and node ID to the program they run.
+func recoveryProgramCommandNames(canonical domain.Session, present map[string]string, programID string) []string {
+	var commands []string
+	for _, terminal := range canonical.Terminals {
+		visitNodes(terminal.Root, func(node domain.ContentNode) {
+			if commandRecoveryProgramID(node) != programID {
+				return
+			}
+			if now, ok := present[terminal.ID+"/"+node.ID]; !ok || now != programID {
+				return
+			}
+			commands = append(commands, node.Name)
+		})
+	}
+	return commands
+}
+
 // blockRemovalIssues refuses removing an entry block a command changes, as
 // the Overseer's targetingCommandsWithinNode and entryBlockDeletionError do:
 // one issue for each removed node, or for each entry that loses blocks,
@@ -935,80 +1060,103 @@ func programRemovalIssues(canonical, candidate domain.Session) []*agentv1.Valida
 // command first; one removed inside the deleted node still does, as the
 // Overseer looks it up before that deletion.
 func blockRemovalIssues(before, after domain.Terminal) []*agentv1.ValidationIssue {
-	present := make(map[string]bool)
-	kept := make(map[string]bool)
+	check := newBlockRemovalCheck(before, after)
+	check.walk(before.Root)
+	return check.issues
+}
+
+// blockRemovalCheck collects the blockRemovalIssues of one terminal.
+type blockRemovalCheck struct {
+	// before is the terminal as it was.
+	before domain.Terminal
+	// present and kept hold the IDs of the nodes and blocks the terminal
+	// still has.
+	present, kept map[string]bool
+	// owners lists, by block ID, the commands of before that change the
+	// block and still count.
+	owners map[string][]domain.ContentNode
+	issues []*agentv1.ValidationIssue
+}
+
+// newBlockRemovalCheck prepares the check of the terminal before against
+// after, the same terminal once the step applies.
+func newBlockRemovalCheck(before, after domain.Terminal) *blockRemovalCheck {
+	check := &blockRemovalCheck{
+		before:  before,
+		present: make(map[string]bool),
+		kept:    make(map[string]bool),
+		owners:  make(map[string][]domain.ContentNode),
+	}
 	targets := make(map[string]string)
 	visitNodes(after.Root, func(node domain.ContentNode) {
-		present[node.ID] = true
+		check.present[node.ID] = true
 		for _, block := range node.Blocks {
-			kept[block.ID] = true
+			check.kept[block.ID] = true
 		}
-		if node.StateChange != nil && node.StateChange.EntryContentChange != nil {
-			targets[node.ID] = node.StateChange.EntryContentChange.BlockID
+		if change := entryContentChange(node); change != nil {
+			targets[node.ID] = change.BlockID
 		}
 	})
-	owners := make(map[string][]domain.ContentNode)
 	visitNodes(before.Root, func(node domain.ContentNode) {
-		if node.StateChange == nil || node.StateChange.EntryContentChange == nil {
+		change := entryContentChange(node)
+		if change == nil {
 			return
 		}
-		block := node.StateChange.EntryContentChange.BlockID
-		if target, ok := targets[node.ID]; present[node.ID] && (!ok || target != block) {
+		if target, ok := targets[node.ID]; check.present[node.ID] && (!ok || target != change.BlockID) {
 			return
 		}
-		owners[block] = append(owners[block], node)
+		check.owners[change.BlockID] = append(check.owners[change.BlockID], node)
 	})
-	var issues []*agentv1.ValidationIssue
-	// refuse reports the commands that change the removed blocks of holders,
-	// which are removed with node when within names them.
-	refuse := func(nodeID string, holders []domain.ContentNode, within map[string]bool) {
-		var names []string
-		seen := make(map[string]bool)
-		for _, holder := range holders {
-			for _, block := range holder.Blocks {
-				if kept[block.ID] {
-					continue
-				}
-				for _, command := range owners[block.ID] {
-					if !present[command.ID] && !within[command.ID] {
-						continue
-					}
-					if !seen[command.ID] {
-						seen[command.ID] = true
-						names = append(names, effectiveNodeName(before, command))
-					}
-				}
+	return check
+}
+
+// walk checks node and, while the step keeps it, its children. A removed
+// node is checked with every node inside it, which go with it.
+func (c *blockRemovalCheck) walk(node domain.ContentNode) {
+	if !c.present[node.ID] {
+		var removed []domain.ContentNode
+		within := make(map[string]bool)
+		visitNodes(node, func(inner domain.ContentNode) {
+			removed = append(removed, inner)
+			within[inner.ID] = true
+		})
+		c.refuse(node.ID, removed, within)
+		return
+	}
+	c.refuse(node.ID, []domain.ContentNode{node}, nil)
+	for _, child := range node.Children {
+		c.walk(child)
+	}
+}
+
+// refuse reports the commands that change the removed blocks of holders,
+// which are removed with the node nodeID when within names them.
+func (c *blockRemovalCheck) refuse(nodeID string, holders []domain.ContentNode, within map[string]bool) {
+	var commands []domain.ContentNode
+	for _, holder := range holders {
+		for _, block := range holder.Blocks {
+			if !c.kept[block.ID] {
+				commands = append(commands, c.owners[block.ID]...)
 			}
 		}
-		if len(names) == 0 {
-			return
-		}
-		issues = append(issues, &agentv1.ValidationIssue{
-			Code: string(domain.FacilityFailureInvalidConfiguration),
-			Message: "НЕЛЬЗЯ УДАЛИТЬ: БЛОК ИЗМЕНЯЕТСЯ КОМАНДОЙ: " + strings.Join(names, ", ") +
-				". СНАЧАЛА СБРОСЬТЕ, ПЕРЕНАЗНАЧЬТЕ ИЛИ УДАЛИТЕ КОМАНДУ.",
-			TerminalId: before.ID, NodeId: nodeID,
-		})
 	}
-	var walk func(node domain.ContentNode)
-	walk = func(node domain.ContentNode) {
-		if !present[node.ID] {
-			var removed []domain.ContentNode
-			within := make(map[string]bool)
-			visitNodes(node, func(inner domain.ContentNode) {
-				removed = append(removed, inner)
-				within[inner.ID] = true
-			})
-			refuse(node.ID, removed, within)
-			return
-		}
-		refuse(node.ID, []domain.ContentNode{node}, nil)
-		for _, child := range node.Children {
-			walk(child)
+	var names []string
+	seen := make(map[string]bool)
+	for _, command := range commands {
+		if (c.present[command.ID] || within[command.ID]) && !seen[command.ID] {
+			seen[command.ID] = true
+			names = append(names, effectiveNodeName(c.before, command))
 		}
 	}
-	walk(before.Root)
-	return issues
+	if len(names) == 0 {
+		return
+	}
+	c.issues = append(c.issues, &agentv1.ValidationIssue{
+		Code: string(domain.FacilityFailureInvalidConfiguration),
+		Message: "НЕЛЬЗЯ УДАЛИТЬ: БЛОК ИЗМЕНЯЕТСЯ КОМАНДОЙ: " + strings.Join(names, ", ") +
+			". СНАЧАЛА СБРОСЬТЕ, ПЕРЕНАЗНАЧЬТЕ ИЛИ УДАЛИТЕ КОМАНДУ.",
+		TerminalId: c.before.ID, NodeId: nodeID,
+	})
 }
 
 // effectiveNodeName mirrors effectiveNodeName in overseer.js: an executed
@@ -1157,26 +1305,32 @@ func playerViewOf(session domain.Session, terminalID string) (view playerView, o
 		if !found || !explanation.Visible {
 			return
 		}
-		reached := viewNode{
-			id: node.ID, parentID: parentID, nodeType: node.Type, name: explanation.PlayerName,
-			description: node.Description, available: explanation.Available == nil || *explanation.Available,
-		}
-		if node.Type == domain.NodeCommand {
-			reached.text = node.Text
-			if state, executed := terminal.CommandStates[node.ID]; executed {
-				reached.text = state.ResultText
-			}
-		}
-		for _, block := range explanation.Blocks {
-			reached.blocks = append(reached.blocks, block.PlayerText)
-		}
-		view.nodes = append(view.nodes, reached)
+		view.nodes = append(view.nodes, viewNodeOf(terminal, node, parentID, explanation))
 		for _, child := range node.Children {
 			visit(child, node.ID)
 		}
 	}
 	visit(terminal.Root, "")
 	return view, true
+}
+
+// viewNodeOf is node of terminal, in the folder parentID, as players reach
+// it given its explanation.
+func viewNodeOf(terminal *domain.Terminal, node domain.ContentNode, parentID string, explanation live.NodeExplanation) viewNode {
+	reached := viewNode{
+		id: node.ID, parentID: parentID, nodeType: node.Type, name: explanation.PlayerName,
+		description: node.Description, available: explanation.Available == nil || *explanation.Available,
+	}
+	if node.Type == domain.NodeCommand {
+		reached.text = node.Text
+		if state, executed := terminal.CommandStates[node.ID]; executed {
+			reached.text = state.ResultText
+		}
+	}
+	for _, block := range explanation.Blocks {
+		reached.blocks = append(reached.blocks, block.PlayerText)
+	}
+	return reached
 }
 
 // locateNode finds the node id below node and returns it with its parent and
@@ -1235,26 +1389,13 @@ func ReplaceTerminalGroups(overseer Overseer) Handler {
 	return func(ctx context.Context, call *Call) (Reply, error) {
 		request := call.Request.(*agentv1.ReplaceTerminalGroupsRequest)
 		call.Action = "replace_terminal_groups"
-		snapshot := call.Snapshot
-		if snapshot.Session == nil {
-			return Reply{}, errNoSession()
-		}
-		if err := checkBasedOnDocument(request.BasedOnDocument, snapshot); err != nil {
+		groups, err := requestedTerminalGroups(call, request)
+		if err != nil {
 			return Reply{}, err
 		}
+		snapshot := call.Snapshot
 		based := request.GetBasedOnSessionRevision()
-		if based != snapshot.SessionRevision {
-			return Reply{}, staleGroups(call, based, snapshot)
-		}
-		groups := terminalGroupsFromProto(request.GetTerminalGroups())
 		session := *snapshot.Session
-		if _, err := domain.ValidateTerminalGroupReplacement(session, groups); err != nil {
-			return Reply{}, Refuse(&agentv1.AgentError{
-				Code:    agentv1.AgentErrorCode_AGENT_ERROR_CODE_REJECTED,
-				Message: terminalGroupsFailure + " Причина: " + err.Error(),
-				Issues:  []*agentv1.ValidationIssue{{Code: "terminal-groups", Message: err.Error()}},
-			})
-		}
 		current := domain.EnsureTerminalGroups(session).TerminalGroups
 		for _, group := range groups {
 			call.TargetIDs = append(call.TargetIDs, group.ID)
@@ -1263,57 +1404,32 @@ func ReplaceTerminalGroups(overseer Overseer) Handler {
 		if len(effects) == 0 {
 			effects = []string{"Группы терминалов без изменений"}
 		}
-		guard := GroupsGuard(snapshot.Document, based)
-		stale := func(current Snapshot) error { return staleGroups(call, based, current) }
-		// basis is what a replacement applied without asking rests on (rule
-		// B): no broadcast. A confirmed one rests on its guard alone.
-		var basis Basis
-		replace := func(ctx context.Context, current Snapshot) (proto.Message, error) {
-			revisions := guard.AppRevisions(current)
-			replacement, err := RetryCoordination(guard, overseer.Snapshot, func(coordinationRevision uint64) (TerminalGroupsReplacement, error) {
-				return overseer.ReplaceTerminalGroups(ctx, groups, revisions.Document, revisions.Session, coordinationRevision, basis)
-			})
-			if err != nil {
-				if latest := overseer.Snapshot(); !guard.Holds(latest) {
-					return nil, stale(latest)
-				}
-				return nil, err
-			}
-			if !replacement.OK {
-				return nil, Refuse(&agentv1.AgentError{
-					Code:    agentv1.AgentErrorCode_AGENT_ERROR_CODE_REJECTED,
-					Message: terminalGroupsFailure + " Причина: " + replacement.Error,
-				})
-			}
-			result := &agentv1.TerminalGroupsResult{
-				Outcome:        &agentv1.ActionOutcome{Effects: effects},
-				TerminalGroups: terminalGroupsToProto(groups),
-			}
-			if replacement.Session != nil {
-				result.TerminalGroups = terminalGroupsToProto(domain.EnsureTerminalGroups(*replacement.Session).TerminalGroups)
-			}
-			return result, nil
+		replacer := terminalGroupsReplacer{
+			overseer: overseer,
+			call:     call,
+			based:    based,
+			guard:    GroupsGuard(snapshot.Document, based),
+			groups:   groups,
+			effects:  effects,
 		}
 		if removesGroup(current, groups) || snapshot.Broadcasting() {
+			// A confirmed replacement rests on its guard alone.
 			return NeedConfirmation(Confirmation{
 				Headline: "Заменить группы терминалов",
 				Effects:  effects,
-				Guard:    guard,
-				Apply:    replace,
-				Stale:    stale,
+				Guard:    replacer.guard,
+				Apply: func(ctx context.Context, current Snapshot) (proto.Message, error) {
+					return replacer.replace(ctx, current, Basis{})
+				},
+				Stale: replacer.stale,
 				// A withdrawn or stale replacement returns the groups as they
 				// are now (US4/AC4).
-				Unapplied: func(current Snapshot) proto.Message {
-					if current.Session == nil {
-						return nil
-					}
-					groups := domain.EnsureTerminalGroups(*current.Session).TerminalGroups
-					return &agentv1.TerminalGroupsResult{TerminalGroups: terminalGroupsToProto(groups)}
-				},
+				Unapplied: unappliedTerminalGroups,
 			}), nil
 		}
-		basis = NoBroadcastBasis(snapshot)
-		result, err := replace(ctx, snapshot)
+		// A replacement applied without asking rests on no broadcast (rule B).
+		basis := NoBroadcastBasis(snapshot)
+		result, err := replacer.replace(ctx, snapshot, basis)
 		switch {
 		case basis.Moved():
 			// A broadcast started before App applied it: nothing applied.
@@ -1323,6 +1439,90 @@ func ReplaceTerminalGroups(overseer Overseer) Handler {
 		}
 		return Immediate(result), nil
 	}
+}
+
+// requestedTerminalGroups returns the groups of a replacement that may be
+// applied: one with a session, based on the current document and session
+// revision, whose groups pass the Overseer's validation. It refuses any
+// other replacement.
+func requestedTerminalGroups(call *Call, request *agentv1.ReplaceTerminalGroupsRequest) ([]domain.TerminalGroup, error) {
+	snapshot := call.Snapshot
+	if snapshot.Session == nil {
+		return nil, errNoSession()
+	}
+	if err := checkBasedOnDocument(request.BasedOnDocument, snapshot); err != nil {
+		return nil, err
+	}
+	if based := request.GetBasedOnSessionRevision(); based != snapshot.SessionRevision {
+		return nil, staleGroups(call, based, snapshot)
+	}
+	groups := terminalGroupsFromProto(request.GetTerminalGroups())
+	if _, err := domain.ValidateTerminalGroupReplacement(*snapshot.Session, groups); err != nil {
+		return nil, Refuse(&agentv1.AgentError{
+			Code:    agentv1.AgentErrorCode_AGENT_ERROR_CODE_REJECTED,
+			Message: terminalGroupsFailure + " Причина: " + err.Error(),
+			Issues:  []*agentv1.ValidationIssue{{Code: "terminal-groups", Message: err.Error()}},
+		})
+	}
+	return groups, nil
+}
+
+// terminalGroupsReplacer applies one replace_terminal_groups call through
+// App.
+type terminalGroupsReplacer struct {
+	overseer Overseer
+	call     *Call
+	// based is the session revision the replacement rests on.
+	based uint64
+	guard DependencyGuard
+	// groups replace the session's groups, as effects describe.
+	groups  []domain.TerminalGroup
+	effects []string
+}
+
+// stale refuses the replacement when current no longer holds its guard.
+func (r terminalGroupsReplacer) stale(current Snapshot) error {
+	return staleGroups(r.call, r.based, current)
+}
+
+// replace calls App.ReplaceTerminalGroups with the revisions the guard
+// holds in current and with basis, retrying when only the coordination
+// revision moved on (research R7).
+func (r terminalGroupsReplacer) replace(ctx context.Context, current Snapshot, basis Basis) (proto.Message, error) {
+	revisions := r.guard.AppRevisions(current)
+	replacement, err := RetryCoordination(r.guard, r.overseer.Snapshot, func(coordinationRevision uint64) (TerminalGroupsReplacement, error) {
+		return r.overseer.ReplaceTerminalGroups(ctx, r.groups, revisions.Document, revisions.Session, coordinationRevision, basis)
+	})
+	if err != nil {
+		if latest := r.overseer.Snapshot(); !r.guard.Holds(latest) {
+			return nil, r.stale(latest)
+		}
+		return nil, err
+	}
+	if !replacement.OK {
+		return nil, Refuse(&agentv1.AgentError{
+			Code:    agentv1.AgentErrorCode_AGENT_ERROR_CODE_REJECTED,
+			Message: terminalGroupsFailure + " Причина: " + replacement.Error,
+		})
+	}
+	result := &agentv1.TerminalGroupsResult{
+		Outcome:        &agentv1.ActionOutcome{Effects: r.effects},
+		TerminalGroups: terminalGroupsToProto(r.groups),
+	}
+	if replacement.Session != nil {
+		result.TerminalGroups = terminalGroupsToProto(domain.EnsureTerminalGroups(*replacement.Session).TerminalGroups)
+	}
+	return result, nil
+}
+
+// unappliedTerminalGroups returns the groups as they are in current, or nil
+// without a session.
+func unappliedTerminalGroups(current Snapshot) proto.Message {
+	if current.Session == nil {
+		return nil
+	}
+	groups := domain.EnsureTerminalGroups(*current.Session).TerminalGroups
+	return &agentv1.TerminalGroupsResult{TerminalGroups: terminalGroupsToProto(groups)}
 }
 
 // staleGroups refuses a replacement based on an older session revision with
@@ -1361,22 +1561,11 @@ func removesGroup(current, next []domain.TerminalGroup) bool {
 // a terminal as the session of its side does, so a removed terminal keeps
 // its name. It is empty when the groups are the same.
 func describeGroupChanges(before, after domain.Session, current, next []domain.TerminalGroup) []string {
-	names := func(session domain.Session, group domain.TerminalGroup) string {
-		quoted := make([]string, len(group.TerminalIDs))
-		for index, id := range group.TerminalIDs {
-			name := id
-			if terminal := terminalByID(&session, id); terminal != nil {
-				name = terminal.Name
-			}
-			quoted[index] = Quote(name)
-		}
-		return strings.Join(quoted, ", ")
-	}
 	var effects []string
 	for _, group := range next {
 		index := slices.IndexFunc(current, func(old domain.TerminalGroup) bool { return old.ID == group.ID })
 		if index < 0 {
-			effects = append(effects, "Новая группа "+Quote(group.Name)+": "+names(after, group))
+			effects = append(effects, "Новая группа "+Quote(group.Name)+": "+groupTerminalNames(after, group))
 			continue
 		}
 		old := current[index]
@@ -1384,7 +1573,8 @@ func describeGroupChanges(before, after domain.Session, current, next []domain.T
 			effects = append(effects, EffectLine("Группа", Quote(old.Name), Quote(group.Name)))
 		}
 		if !slices.Equal(old.TerminalIDs, group.TerminalIDs) {
-			effects = append(effects, EffectLine("Группа "+Quote(group.Name)+", терминалы", names(before, old), names(after, group)))
+			effects = append(effects, EffectLine("Группа "+Quote(group.Name)+", терминалы",
+				groupTerminalNames(before, old), groupTerminalNames(after, group)))
 		}
 	}
 	for _, group := range current {
@@ -1396,6 +1586,20 @@ func describeGroupChanges(before, after domain.Session, current, next []domain.T
 		effects = append(effects, EffectLine("Порядок групп", groupNames(current), groupNames(next)))
 	}
 	return effects
+}
+
+// groupTerminalNames lists the quoted names of the terminals of group, in
+// its order, as session names them; a terminal session lacks goes by its ID.
+func groupTerminalNames(session domain.Session, group domain.TerminalGroup) string {
+	quoted := make([]string, len(group.TerminalIDs))
+	for index, id := range group.TerminalIDs {
+		name := id
+		if terminal := terminalByID(&session, id); terminal != nil {
+			name = terminal.Name
+		}
+		quoted[index] = Quote(name)
+	}
+	return strings.Join(quoted, ", ")
 }
 
 // groupOrder returns the IDs of the groups that are in both groups and
