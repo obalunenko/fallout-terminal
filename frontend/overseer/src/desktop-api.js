@@ -113,6 +113,20 @@ function normalizeSessionResult(result) {
   return Object.freeze({ ...value, session: normalizePortableSession(value.session) });
 }
 
+// trackRuntimeListener registers and returns the unsubscribe of a runtime
+// listener whose deliveries check listener.active: the first call clears it
+// and releases the runtime listener.
+function trackRuntimeListener(listener, releaseRuntime) {
+  const unsubscribe = () => {
+    if (!listener.active) return;
+    listener.active = false;
+    subscriptions.delete(unsubscribe);
+    releaseRuntime();
+  };
+  subscriptions.add(unsubscribe);
+  return unsubscribe;
+}
+
 async function writeClipboardText(value) {
   if (typeof value !== 'string' || value === '') return false;
   try {
@@ -1380,10 +1394,10 @@ const desktopAPI = {
   },
   onAgentAccessStatus: (callback) => {
     if (typeof callback !== 'function') throw new TypeError('agent-access-status listener must be a function');
-    let active = true;
+    const listener = { active: true };
     let delivered = null;
     const deliver = (snapshot) => {
-      if (!active) return;
+      if (!listener.active) return;
       const candidate = agentAccessVersion(snapshot);
       if (delivered && !versionIsNewer(candidate, delivered)) return;
       delivered = candidate;
@@ -1396,36 +1410,22 @@ const desktopAPI = {
       if (value?.ok === false) return;
       deliver(normalizeAgentAccessSnapshot(value));
     });
-    const unsubscribe = () => {
-      if (!active) return;
-      active = false;
-      subscriptions.delete(unsubscribe);
-      releaseRuntime();
-    };
-    subscriptions.add(unsubscribe);
-    return unsubscribe;
+    return trackRuntimeListener(listener, releaseRuntime);
   },
   // onAgentConfirmations delivers each newer set of Overseer cards. There
   // is no read method: cards arrive only with agent-confirmations events.
   onAgentConfirmations: (callback) => {
     if (typeof callback !== 'function') throw new TypeError('agent-confirmations listener must be a function');
-    let active = true;
+    const listener = { active: true };
     let delivered = -1;
     const releaseRuntime = Events.On('agent-confirmations', (event) => {
-      if (!active) return;
+      if (!listener.active) return;
       const confirmations = normalizeAgentConfirmations(unwrapEvent(event));
       if (confirmations.revision <= delivered) return;
       delivered = confirmations.revision;
       callback(confirmations);
     });
-    const unsubscribe = () => {
-      if (!active) return;
-      active = false;
-      subscriptions.delete(unsubscribe);
-      releaseRuntime();
-    };
-    subscriptions.add(unsubscribe);
-    return unsubscribe;
+    return trackRuntimeListener(listener, releaseRuntime);
   },
   onApplicationUpdateStatus: (callback) => {
     if (typeof callback !== 'function') {
