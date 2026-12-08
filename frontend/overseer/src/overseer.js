@@ -2882,48 +2882,72 @@ function sessionFindingItem(finding) {
 // the open session, and opens the item's editor: a fault, a device with its
 // transition, a menu item, a terminal, or the roster.
 function sessionFindingTarget(finding) {
+  const items = sessionFindingItems(finding);
+  return { label: sessionFindingLabel(finding, items), open: sessionFindingOpener(items) };
+}
+
+// sessionFindingItems finds the items a finding names in the open session;
+// an item the session no longer has is left empty.
+function sessionFindingItems(finding) {
   const session = state.session;
   const facility = session?.facility;
   const terminal = session?.terminals?.find(value => value.id === finding.terminalId);
-  const node = terminal && finding.nodeId ? locateNode(terminal.root, finding.nodeId)?.node : null;
   const device = facility?.devices?.find(value => value.id === finding.deviceId);
-  const transition = device?.transitions?.find(value => value.id === finding.transitionId);
-  const condition = facility?.conditions?.find(value => value.id === finding.conditionId);
-  const group = session?.terminalGroups?.find(value => value.id === finding.groupId);
-  const character = state.coordination?.roster?.find(value => value.id === finding.characterId);
+  return {
+    terminal,
+    node: terminal && finding.nodeId ? locateNode(terminal.root, finding.nodeId)?.node : null,
+    device,
+    transition: device?.transitions?.find(value => value.id === finding.transitionId),
+    condition: facility?.conditions?.find(value => value.id === finding.conditionId),
+    group: session?.terminalGroups?.find(value => value.id === finding.groupId),
+    character: state.coordination?.roster?.find(value => value.id === finding.characterId),
+  };
+}
+
+// sessionFindingItemName quotes the name of item after its kind, or the ID
+// the finding gives when the session no longer has the item.
+function sessionFindingItemName(kind, item, id) {
+  return `${kind} «${item?.name || id}»`;
+}
+
+// sessionFindingLabel lists the items of finding in one capitalized line,
+// with the state and transition beside their device.
+function sessionFindingLabel(finding, items) {
   const parts = [];
-  if (finding.conditionId) parts.push(`неисправность «${condition?.name || finding.conditionId}»`);
+  if (finding.conditionId) parts.push(sessionFindingItemName('неисправность', items.condition, finding.conditionId));
   if (finding.deviceId) {
-    const facets = [`устройство «${device?.name || finding.deviceId}»`];
-    if (finding.stateId) facets.push(`состояние «${facilityStateName(device, finding.stateId)}»`);
-    if (finding.transitionId) facets.push(`переход «${transition?.name || finding.transitionId}»`);
+    const facets = [sessionFindingItemName('устройство', items.device, finding.deviceId)];
+    if (finding.stateId) facets.push(`состояние «${facilityStateName(items.device, finding.stateId)}»`);
+    if (finding.transitionId) facets.push(sessionFindingItemName('переход', items.transition, finding.transitionId));
     parts.push(facets.join(', '));
   }
-  if (finding.terminalId) parts.push(`терминал «${terminal?.name || finding.terminalId}»`);
-  if (finding.nodeId) parts.push(`пункт «${node?.name || finding.nodeId}»`);
-  if (finding.groupId) parts.push(`группа «${group?.name || finding.groupId}»`);
-  if (finding.characterId) parts.push(`персонаж «${character?.name || finding.characterId}»`);
+  if (finding.terminalId) parts.push(sessionFindingItemName('терминал', items.terminal, finding.terminalId));
+  if (finding.nodeId) parts.push(sessionFindingItemName('пункт', items.node, finding.nodeId));
+  if (finding.groupId) parts.push(sessionFindingItemName('группа', items.group, finding.groupId));
+  if (finding.characterId) parts.push(sessionFindingItemName('персонаж', items.character, finding.characterId));
   const text = parts.join(' · ');
-  const label = text && text[0].toUpperCase() + text.slice(1);
+  return text && text[0].toUpperCase() + text.slice(1);
+}
 
-  let open = null;
-  if (condition) {
-    open = () => { selectWorkspace('facility'); openFacilityConditionDialog(condition.id); };
-  } else if (device && transition) {
-    open = () => { selectWorkspace('facility'); openFacilityDeviceTransition(device.id, transition.id); };
-  } else if (device) {
-    open = () => {
+// sessionFindingOpener returns what opens the editor of the first item the
+// session has among a fault, a device's transition, a device, a terminal and
+// a character, or null when it has none of them.
+function sessionFindingOpener({ terminal, node, device, transition, condition, character }) {
+  if (condition) return () => { selectWorkspace('facility'); openFacilityConditionDialog(condition.id); };
+  if (device && transition) {
+    return () => { selectWorkspace('facility'); openFacilityDeviceTransition(device.id, transition.id); };
+  }
+  if (device) {
+    return () => {
       selectWorkspace('facility');
       selectedFacilityDeviceID = device.id;
       renderFacilityWorkspace();
       openFacilityDeviceDialog(device.id);
     };
-  } else if (terminal) {
-    open = () => showSessionFindingTerminal(terminal, node);
-  } else if (character) {
-    open = showPlayerManagement;
   }
-  return { label, open };
+  if (terminal) return () => showSessionFindingTerminal(terminal, node);
+  if (character) return showPlayerManagement;
+  return null;
 }
 
 // showSessionFindingTerminal opens the «ТЕРМИНАЛЫ» workspace on terminal,
@@ -3571,92 +3595,121 @@ function commitEntryBlockCommandEdit(label, draft, mutate) {
   closeEntryBlockCommandDialog();
 }
 
-function applyEntryBlockCommandDialog() {
-  const draft = entryBlockCommandDraft;
-  if (!draft || !state.session || refuseStaleEntryBlockCommand()) return;
-  const term = state.session.terminals.find(candidate => candidate.id === draft.terminalID);
-  const location = entryBlockLocation(term, draft.blockID);
-  if (!location) {
+// refuseEntryBlockCommandChange shows why the command of the block of draft
+// cannot change now: the block is gone, or the command that completes it has
+// run.
+function refuseEntryBlockCommandChange(term, draft) {
+  if (!entryBlockLocation(term, draft.blockID)) {
     setEntryBlockCommandError('БЛОК БОЛЬШЕ НЕ СУЩЕСТВУЕТ');
-    return;
+    return true;
   }
   const owner = entryBlockOwners(term).get(draft.blockID) || null;
   if (owner && commandExecutionState(term, owner.id)) {
     setEntryBlockCommandError('СНАЧАЛА СБРОСЬТЕ СОСТОЯНИЕ КОМАНДЫ');
+    return true;
+  }
+  return false;
+}
+
+// chosenEntryBlockExistingCommand returns the ID of the existing command
+// chosen to complete the block of draft, or null after showing that it is not
+// an available stateChange command.
+function chosenEntryBlockExistingCommand(term, draft) {
+  const commandID = entryBlockExistingCommand.value;
+  const selected = commandID ? locateNode(term.root, commandID)?.node : null;
+  const targetBlockID = selected?.stateChange?.entryContentChange?.blockId || '';
+  if (!selected || selected.type !== 'command' || !selected.stateChange
+    || commandExecutionState(term, selected.id)
+    || (targetBlockID && targetBlockID !== draft.blockID)) {
+    setEntryBlockCommandError('ВЫБЕРИТЕ ДОСТУПНУЮ КОМАНДУ', entryBlockExistingCommand);
+    return null;
+  }
+  return commandID;
+}
+
+// chosenEntryBlockNewCommandFolder returns the ID of the folder chosen for a
+// new command, or null after showing the first missing text or the folder
+// error.
+function chosenEntryBlockNewCommandFolder(term) {
+  const required = [
+    [entryBlockNewCommandName, 'УКАЖИТЕ НАЗВАНИЕ ДО ВЫПОЛНЕНИЯ'],
+    [entryBlockNewCompletedName, 'УКАЖИТЕ НАЗВАНИЕ ПОСЛЕ ВЫПОЛНЕНИЯ'],
+    [entryBlockNewConfirmationText, 'УКАЖИТЕ ТЕКСТ ПОДТВЕРЖДЕНИЯ'],
+    [entryBlockNewResultText, 'УКАЖИТЕ РЕЗУЛЬТАТ КОМАНДЫ'],
+  ];
+  for (const [field, message] of required) {
+    if (!field.value.trim()) {
+      setEntryBlockCommandError(message, field);
+      return null;
+    }
+  }
+  const folderID = entryBlockNewDestinationFolder.value;
+  const destination = folderID ? locateNode(term.root, folderID)?.node : null;
+  if (!destination || destination.type !== 'folder') {
+    setEntryBlockCommandError('ВЫБЕРИТЕ ПАПКУ ЭТОГО ТЕРМИНАЛА', entryBlockNewDestinationFolder);
+    return null;
+  }
+  return folderID;
+}
+
+// newEntryBlockCommand returns the command the dialog describes, under an ID
+// term does not use, completing a block with entryContentChange.
+function newEntryBlockCommand(term, entryContentChange) {
+  let commandID;
+  do commandID = uid('n'); while (locateNode(term.root, commandID));
+  return {
+    id: commandID,
+    type: 'command',
+    name: entryBlockNewCommandName.value.trim(),
+    text: entryBlockNewResultText.value,
+    stateChange: {
+      completedName: entryBlockNewCompletedName.value,
+      confirmationText: entryBlockNewConfirmationText.value,
+      entryContentChange,
+    },
+  };
+}
+
+// linkEntryBlockCommand makes link.commandID the only command of term that
+// completes the block link.blockID, adding link.newCommand to the folder
+// link.folderID when the dialog creates the command.
+function linkEntryBlockCommand(term, link) {
+  const owner = entryBlockOwners(term).get(link.blockID) || null;
+  if (owner && owner.id !== link.commandID) {
+    delete owner.stateChange.entryContentChange;
+  }
+  if (link.newCommand) {
+    const destination = locateNode(term.root, link.folderID)?.node;
+    if (!destination) throw new Error('folder removed');
+    destination.children ??= [];
+    if (!destination.children.some(child => child.id === link.newCommand.id)) {
+      destination.children.push(structuredClone(link.newCommand));
+    }
     return;
   }
+  const selected = locateNode(term.root, link.commandID)?.node;
+  if (!selected?.stateChange) throw new Error('command removed');
+  selected.stateChange.entryContentChange = { ...link.entryContentChange };
+}
 
-  const mode = selectedEntryBlockCommandMode();
-  let selectedCommandID = '';
-  let destinationFolderID = '';
-  if (mode === 'existing') {
-    selectedCommandID = entryBlockExistingCommand.value;
-    const selected = selectedCommandID ? locateNode(term.root, selectedCommandID)?.node : null;
-    const targetBlockID = selected?.stateChange?.entryContentChange?.blockId || '';
-    if (!selected || selected.type !== 'command' || !selected.stateChange
-      || commandExecutionState(term, selected.id)
-      || (targetBlockID && targetBlockID !== draft.blockID)) {
-      setEntryBlockCommandError('ВЫБЕРИТЕ ДОСТУПНУЮ КОМАНДУ', entryBlockExistingCommand);
-      return;
-    }
-  } else {
-    const required = [
-      [entryBlockNewCommandName, 'УКАЖИТЕ НАЗВАНИЕ ДО ВЫПОЛНЕНИЯ'],
-      [entryBlockNewCompletedName, 'УКАЖИТЕ НАЗВАНИЕ ПОСЛЕ ВЫПОЛНЕНИЯ'],
-      [entryBlockNewConfirmationText, 'УКАЖИТЕ ТЕКСТ ПОДТВЕРЖДЕНИЯ'],
-      [entryBlockNewResultText, 'УКАЖИТЕ РЕЗУЛЬТАТ КОМАНДЫ'],
-    ];
-    for (const [field, message] of required) {
-      if (!field.value.trim()) {
-        setEntryBlockCommandError(message, field);
-        return;
-      }
-    }
-    destinationFolderID = entryBlockNewDestinationFolder.value;
-    const destination = destinationFolderID ? locateNode(term.root, destinationFolderID)?.node : null;
-    if (!destination || destination.type !== 'folder') {
-      setEntryBlockCommandError('ВЫБЕРИТЕ ПАПКУ ЭТОГО ТЕРМИНАЛА', entryBlockNewDestinationFolder);
-      return;
-    }
-  }
+function applyEntryBlockCommandDialog() {
+  const draft = entryBlockCommandDraft;
+  if (!draft || !state.session || refuseStaleEntryBlockCommand()) return;
+  const term = state.session.terminals.find(candidate => candidate.id === draft.terminalID);
+  if (refuseEntryBlockCommandChange(term, draft)) return;
 
   const entryContentChange = { blockId: draft.blockID, completedText: entryBlockCompletedText.value };
-  let newCommand = null;
-  if (mode !== 'existing') {
-    let commandID;
-    do commandID = uid('n'); while (locateNode(term.root, commandID));
-    selectedCommandID = commandID;
-    newCommand = {
-      id: commandID,
-      type: 'command',
-      name: entryBlockNewCommandName.value.trim(),
-      text: entryBlockNewResultText.value,
-      stateChange: {
-        completedName: entryBlockNewCompletedName.value,
-        confirmationText: entryBlockNewConfirmationText.value,
-        entryContentChange,
-      },
-    };
+  const link = { blockID: draft.blockID, entryContentChange, commandID: '', folderID: '', newCommand: null };
+  if (selectedEntryBlockCommandMode() === 'existing') {
+    link.commandID = chosenEntryBlockExistingCommand(term, draft);
+    if (!link.commandID) return;
+  } else {
+    link.folderID = chosenEntryBlockNewCommandFolder(term);
+    if (!link.folderID) return;
+    link.newCommand = newEntryBlockCommand(term, entryContentChange);
+    link.commandID = link.newCommand.id;
   }
-
-  commitEntryBlockCommandEdit('СВЯЗЬ БЛОКА С КОМАНДОЙ', draft, candidateTerm => {
-    const candidateOwner = entryBlockOwners(candidateTerm).get(draft.blockID) || null;
-    if (candidateOwner && candidateOwner.id !== selectedCommandID) {
-      delete candidateOwner.stateChange.entryContentChange;
-    }
-    if (newCommand) {
-      const destination = locateNode(candidateTerm.root, destinationFolderID)?.node;
-      if (!destination) throw new Error('folder removed');
-      destination.children ??= [];
-      if (!destination.children.some(child => child.id === newCommand.id)) {
-        destination.children.push(structuredClone(newCommand));
-      }
-      return;
-    }
-    const selected = locateNode(candidateTerm.root, selectedCommandID)?.node;
-    if (!selected?.stateChange) throw new Error('command removed');
-    selected.stateChange.entryContentChange = { ...entryContentChange };
-  });
+  commitEntryBlockCommandEdit('СВЯЗЬ БЛОКА С КОМАНДОЙ', draft, candidateTerm => linkEntryBlockCommand(candidateTerm, link));
 }
 
 function removeEntryBlockCommand() {
@@ -7809,24 +7862,10 @@ btnAddFaultRecoveryProgram.addEventListener('click', () => {
     request: first && { deviceId: first.device.id, transitionId: first.transition.id },
   });
 });
-// One «ГОТОВО» saves the fault, the effects of every transition its lists
-// touched, and the recovery entries those effects stop backing (R2, R3).
-facilityConditionForm.addEventListener('submit', event => {
-  event.preventDefault();
-  if (refuseStaleFacilityDialog(facilityConditionDialog, facilityConditionError,
-    `Неисправность «${facilityConditionName.value.trim()}»`)) return;
-  const id = facilityConditionID.value.trim();
-  const name = facilityConditionName.value.trim();
-  const original = authoredFacility().conditions.find(condition => condition.id === editingFacilityConditionID);
-  if (!name) return setFacilityFeedback(facilityConditionError, 'УКАЖИТЕ НАЗВАНИЕ НЕИСПРАВНОСТИ', facilityConditionName);
-  if (!facilityConditionCategory.value) {
-    return setFacilityFeedback(facilityConditionError, 'ВЫБЕРИТЕ КАТЕГОРИЮ НЕИСПРАВНОСТИ', facilityConditionCategory);
-  }
-  const terminalScope = facilityConditionScope.value === 'terminal';
-  if ((!terminalScope && !facilityConditionDevice.value) || (terminalScope && !facilityConditionTerminal.value)) {
-    return setFacilityFeedback(facilityConditionError, terminalScope ? 'ВЫБЕРИТЕ ТЕРМИНАЛ' : 'ВЫБЕРИТЕ УСТРОЙСТВО',
-      terminalScope ? facilityConditionTerminal : facilityConditionDevice);
-  }
+// facilityConditionDraftEffects returns the effects of the fault original
+// with its capability block set to the dialog's choice, or removed when the
+// dialog chooses none.
+function facilityConditionDraftEffects(original) {
   const effects = structuredClone(original?.effects || []);
   const capabilityIndex = effects.findIndex(effect => effect.capabilityBlock);
   if (facilityConditionCapability.value) {
@@ -7843,17 +7882,36 @@ facilityConditionForm.addEventListener('submit', event => {
   } else if (capabilityIndex >= 0) {
     effects.splice(capabilityIndex, 1);
   }
-  if (!effects.length) {
-    return setFacilityFeedback(facilityConditionError, 'ВЫБЕРИТЕ, ЧТО БЛОКИРУЕТ НЕИСПРАВНОСТЬ', facilityConditionCapability);
-  }
+  return effects;
+}
+
+// validateFacilityConditionDraft returns the message and field of the first
+// problem that keeps the fault dialog from saving a fault with effects, or
+// null.
+function validateFacilityConditionDraft(effects, terminalScope) {
+  if (!facilityConditionName.value.trim()) return ['УКАЖИТЕ НАЗВАНИЕ НЕИСПРАВНОСТИ', facilityConditionName];
+  if (!facilityConditionCategory.value) return ['ВЫБЕРИТЕ КАТЕГОРИЮ НЕИСПРАВНОСТИ', facilityConditionCategory];
+  const scopeField = terminalScope ? facilityConditionTerminal : facilityConditionDevice;
+  if (!scopeField.value) return [terminalScope ? 'ВЫБЕРИТЕ ТЕРМИНАЛ' : 'ВЫБЕРИТЕ УСТРОЙСТВО', scopeField];
+  if (!effects.length) return ['ВЫБЕРИТЕ, ЧТО БЛОКИРУЕТ НЕИСПРАВНОСТЬ', facilityConditionCapability];
   const conflict = terminalScope ? facilityConditionScopeConflict(effects, facilityConditionTerminal.value) : '';
-  if (conflict) return setFacilityFeedback(facilityConditionError, conflict, facilityConditionTerminal);
+  if (conflict) return [conflict, facilityConditionTerminal];
+  const id = facilityConditionID.value.trim();
   if (!id || authoredFacility().conditions.some(condition => condition.id === id && condition.id !== editingFacilityConditionID)) {
-    return setFacilityFeedback(facilityConditionError, 'УКАЖИТЕ УНИКАЛЬНЫЙ ИДЕНТИФИКАТОР НЕИСПРАВНОСТИ', facilityConditionID);
+    return ['УКАЖИТЕ УНИКАЛЬНЫЙ ИДЕНТИФИКАТОР НЕИСПРАВНОСТИ', facilityConditionID];
   }
+  return null;
+}
+
+// facilityConditionFromDraft returns the fault the dialog describes: original,
+// or a new fault, with the dialog's fields, effects and scope.
+function facilityConditionFromDraft(original, effects, terminalScope) {
   const condition = {
     ...structuredClone(original || {}),
-    id, name, category: facilityConditionCategory.value, effects,
+    id: facilityConditionID.value.trim(),
+    name: facilityConditionName.value.trim(),
+    category: facilityConditionCategory.value,
+    effects,
     initialActive: facilityConditionInitialActive.checked,
   };
   // Only a new fault starts in its starting activity; an existing one keeps its live value.
@@ -7864,6 +7922,21 @@ facilityConditionForm.addEventListener('submit', event => {
   else condition.device = { ...original?.device, deviceId: facilityConditionDevice.value };
   if (terminalScope) delete condition.device;
   else delete condition.terminal;
+  return condition;
+}
+
+// One «ГОТОВО» saves the fault, the effects of every transition its lists
+// touched, and the recovery entries those effects stop backing (R2, R3).
+facilityConditionForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (refuseStaleFacilityDialog(facilityConditionDialog, facilityConditionError,
+    `Неисправность «${facilityConditionName.value.trim()}»`)) return;
+  const original = authoredFacility().conditions.find(condition => condition.id === editingFacilityConditionID);
+  const terminalScope = facilityConditionScope.value === 'terminal';
+  const effects = facilityConditionDraftEffects(original);
+  const problem = validateFacilityConditionDraft(effects, terminalScope);
+  if (problem) return setFacilityFeedback(facilityConditionError, ...problem);
+  const condition = facilityConditionFromDraft(original, effects, terminalScope);
   const edits = new Map(facilityFaultEdits);
   const originalID = original?.id || '';
   const editingID = editingFacilityConditionID;
@@ -8036,38 +8109,52 @@ facilityCommandActionDialog.addEventListener('cancel', event => {
   event.preventDefault();
   closeFacilityCommandActionDialog();
 });
+// validateFacilityCommandActionEffect returns the message and field of a
+// problem with what the command does, the recovery program it runs or the
+// transitions it requests, or null.
+function validateFacilityCommandActionEffect() {
+  if (facilityCommandActionModeProgram.checked) {
+    const programID = facilityCommandActionProgram.value;
+    if (authoredFacility().recoveryPrograms.some(value => value.id === programID)) return null;
+    return ['ВЫБЕРИТЕ ПРОГРАММУ', facilityCommandActionProgram];
+  }
+  if (!facilityCommandActionTransitions.children.length) {
+    return ['ДОБАВЬТЕ ХОТЯ БЫ ОДИН ПЕРЕХОД', btnAddFacilityCommandActionTransition];
+  }
+  return validateFacilityActionRows(facilityCommandActionTransitions);
+}
+
+// validateFacilityCommandAction returns the message and field of the first
+// problem that keeps the command action dialog from saving the action of
+// choice, or null. A command without stateChange needs both player texts.
+function validateFacilityCommandAction(choice, completedName, confirmationText) {
+  const commandField = facilityCommandActionFixed ? null : facilityCommandActionCommand;
+  if (!choice) {
+    return [facilityCommandActionFixed ? 'Команда больше не существует. Закройте окно.' : 'ВЫБЕРИТЕ КОМАНДУ', commandField];
+  }
+  if (choice.node.terminalTransition) {
+    return ['Команда переходит в другой терминал. Сначала примените режим «ИЗМЕНЯЕТ СОСТОЯНИЕ».', commandField];
+  }
+  const invalid = validateFacilityCommandActionEffect();
+  if (invalid) return invalid;
+  if (!choice.node.stateChange && (!completedName || !confirmationText)) {
+    return ['ЗАПОЛНИТЕ НАЗВАНИЕ ПОСЛЕ ВЫПОЛНЕНИЯ И ЗАПРОС ПОДТВЕРЖДЕНИЯ',
+      completedName ? facilityCommandActionConfirmationText : facilityCommandActionCompletedName];
+  }
+  return null;
+}
+
 // One «ГОТОВО» writes the command's action, and the player texts of a
 // command without stateChange. The other stateChange fields stay.
 facilityCommandActionForm.addEventListener('submit', event => {
   event.preventDefault();
   if (refuseStaleFacilityDialog(facilityCommandActionDialog, facilityCommandActionError, 'Действие команды')) return;
   const choice = facilityCommandActionChoice();
-  const commandField = facilityCommandActionFixed ? null : facilityCommandActionCommand;
-  if (!choice) {
-    return setFacilityFeedback(facilityCommandActionError,
-      facilityCommandActionFixed ? 'Команда больше не существует. Закройте окно.' : 'ВЫБЕРИТЕ КОМАНДУ', commandField);
-  }
-  if (choice.node.terminalTransition) {
-    return setFacilityFeedback(facilityCommandActionError,
-      'Команда переходит в другой терминал. Сначала примените режим «ИЗМЕНЯЕТ СОСТОЯНИЕ».', commandField);
-  }
-  const program = facilityCommandActionModeProgram.checked;
-  const programID = facilityCommandActionProgram.value;
-  if (program && !authoredFacility().recoveryPrograms.some(value => value.id === programID)) {
-    return setFacilityFeedback(facilityCommandActionError, 'ВЫБЕРИТЕ ПРОГРАММУ', facilityCommandActionProgram);
-  }
-  if (!program && !facilityCommandActionTransitions.children.length) {
-    return setFacilityFeedback(facilityCommandActionError, 'ДОБАВЬТЕ ХОТЯ БЫ ОДИН ПЕРЕХОД', btnAddFacilityCommandActionTransition);
-  }
-  const invalid = program ? null : validateFacilityActionRows(facilityCommandActionTransitions);
-  if (invalid) return setFacilityFeedback(facilityCommandActionError, ...invalid);
   const completedName = facilityCommandActionCompletedName.value.trim();
   const confirmationText = facilityCommandActionConfirmationText.value.trim();
-  if (!choice.node.stateChange && (!completedName || !confirmationText)) {
-    return setFacilityFeedback(facilityCommandActionError, 'ЗАПОЛНИТЕ НАЗВАНИЕ ПОСЛЕ ВЫПОЛНЕНИЯ И ЗАПРОС ПОДТВЕРЖДЕНИЯ',
-      completedName ? facilityCommandActionConfirmationText : facilityCommandActionCompletedName);
-  }
-  const action = program ? { recoveryProgramId: programID }
+  const problem = validateFacilityCommandAction(choice, completedName, confirmationText);
+  if (problem) return setFacilityFeedback(facilityCommandActionError, ...problem);
+  const action = facilityCommandActionModeProgram.checked ? { recoveryProgramId: facilityCommandActionProgram.value }
     : { transitions: { transitions: readFacilityActionRows(facilityCommandActionTransitions) } };
   const terminalID = choice.terminal.id;
   const nodeID = choice.node.id;
@@ -9928,85 +10015,92 @@ function newLocalSingletonGroup(terminalID, groups) {
 function reviewTerminalGroupDraft() {
   if (!terminalGroupDraft || !state.session) return;
   const before = structuredClone(state.session.terminalGroups);
-  if (terminalGroupDraft.kind === 'create') {
-    const name = terminalGroupNameInput.value.trim();
-    const terminalIDs = [...terminalGroupDraftDialog.querySelectorAll('input[name="terminalIds"]:checked')]
-      .map(input => input.value);
-    if (!name || terminalIDs.length < 2) {
-      setTerminalGroupError('УКАЖИТЕ УНИКАЛЬНОЕ НАЗВАНИЕ И ВЫБЕРИТЕ НЕ МЕНЕЕ ДВУХ ТЕРМИНАЛОВ');
-      return;
-    }
-    const selected = new Set(terminalIDs);
-    const sourceNames = before.filter(group => group.terminalIds.some(id => selected.has(id))).map(group => group.name);
-    const candidate = before
-      .map(group => ({ ...group, terminalIds: group.terminalIds.filter(id => !selected.has(id)) }))
-      .filter(group => group.terminalIds.length);
-    if (candidate.some(group => group.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())) {
-      setTerminalGroupError('ГРУППА С ТАКИМ НАЗВАНИЕМ УЖЕ СУЩЕСТВУЕТ');
-      return;
-    }
-    const reusableGroup = before.find(group =>
-      group.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
-      && group.terminalIds.every(id => selected.has(id)));
-    candidate.push({ id: reusableGroup?.id || uid('group'), name, terminalIds: terminalIDs });
+  if (terminalGroupDraft.kind === 'create') reviewTerminalGroupCreation(before);
+  else if (terminalGroupDraft.kind === 'move') reviewTerminalMove(before);
+}
+
+// reviewTerminalGroupCreation shows the impact of the group the draft dialog
+// creates from the checked terminals, which leave the groups before holds.
+function reviewTerminalGroupCreation(before) {
+  const name = terminalGroupNameInput.value.trim();
+  const terminalIDs = [...terminalGroupDraftDialog.querySelectorAll('input[name="terminalIds"]:checked')]
+    .map(input => input.value);
+  if (!name || terminalIDs.length < 2) {
+    setTerminalGroupError('УКАЖИТЕ УНИКАЛЬНОЕ НАЗВАНИЕ И ВЫБЕРИТЕ НЕ МЕНЕЕ ДВУХ ТЕРМИНАЛОВ');
+    return;
+  }
+  const selected = new Set(terminalIDs);
+  const sourceNames = before.filter(group => group.terminalIds.some(id => selected.has(id))).map(group => group.name);
+  const candidate = before
+    .map(group => ({ ...group, terminalIds: group.terminalIds.filter(id => !selected.has(id)) }))
+    .filter(group => group.terminalIds.length);
+  if (candidate.some(group => group.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())) {
+    setTerminalGroupError('ГРУППА С ТАКИМ НАЗВАНИЕМ УЖЕ СУЩЕСТВУЕТ');
+    return;
+  }
+  const reusableGroup = before.find(group =>
+    group.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
+    && group.terminalIds.every(id => selected.has(id)));
+  candidate.push({ id: reusableGroup?.id || uid('group'), name, terminalIds: terminalIDs });
+  showTerminalGroupImpact({
+    kind: 'СОЗДАНИЕ ГРУППЫ', candidate, affectedGroupNames: [...new Set([...sourceNames, name])],
+    affectedTerminalIDs: terminalIDs, membership: `${name}: ${terminalIDs.map(terminalName).join(' → ')}`,
+    orderBefore: before.flatMap(group => group.terminalIds).map(terminalName),
+    orderAfter: candidate.flatMap(group => group.terminalIds).map(terminalName),
+  });
+}
+
+// reviewTerminalMove shows the impact of moving the draft's terminal out of
+// its group in before: into the chosen group, or into a new group of its own.
+function reviewTerminalMove(before) {
+  const destinationGroupID = terminalGroupDestinationSelect.value;
+  const sourceGroupID = terminalGroupDraft.sourceGroupID;
+  const terminalID = terminalGroupDraft.terminalID;
+  // Another action withdrew the chosen destination (refreshTerminalMoveDraft).
+  const withdrawn = terminalGroupDraft.withdrawnReason;
+  if (withdrawn) {
+    terminalGroupDraft.withdrawnReason = '';
+    setTerminalGroupError(withdrawn);
+    return;
+  }
+  if (!destinationGroupID) {
+    setTerminalGroupError('ВЫБЕРИТЕ ГРУППУ НАЗНАЧЕНИЯ');
+    return;
+  }
+  const splitToSingleton = terminalGroupDestinationSelect.selectedOptions[0]?.dataset.newSingleton === 'true';
+  if (refuseStaleTerminalMove(splitToSingleton)) return;
+  const candidate = before
+    .map(group => ({ ...group, terminalIds: group.terminalIds.filter(id => id !== terminalID) }))
+    .filter(group => group.terminalIds.length);
+  if (splitToSingleton) {
+    const singleton = newLocalSingletonGroup(terminalID, candidate);
+    candidate.push(singleton);
+    const source = candidate.find(group => group.id === sourceGroupID);
     showTerminalGroupImpact({
-      kind: 'СОЗДАНИЕ ГРУППЫ', candidate, affectedGroupNames: [...new Set([...sourceNames, name])],
-      affectedTerminalIDs: terminalIDs, membership: `${name}: ${terminalIDs.map(terminalName).join(' → ')}`,
-      orderBefore: before.flatMap(group => group.terminalIds).map(terminalName),
-      orderAfter: candidate.flatMap(group => group.terminalIds).map(terminalName),
+      kind: 'ОТДЕЛЕНИЕ ТЕРМИНАЛА', candidate,
+      affectedGroupNames: [groupName(before, sourceGroupID), singleton.name],
+      affectedTerminalIDs: [terminalID], sourceGroupID, destinationGroupID: singleton.id,
+      destinationGroupName: singleton.name,
+      membership: `${source.name}: ${source.terminalIds.map(terminalName).join(' → ')} · ${singleton.name}: ${terminalName(terminalID)}`,
+      orderBefore: before.find(group => group.id === sourceGroupID)?.terminalIds.map(terminalName) || [],
+      orderAfter: [...source.terminalIds, terminalID].map(terminalName),
     });
     return;
   }
-  if (terminalGroupDraft.kind === 'move') {
-    const destinationGroupID = terminalGroupDestinationSelect.value;
-    const sourceGroupID = terminalGroupDraft.sourceGroupID;
-    const terminalID = terminalGroupDraft.terminalID;
-    // Another action withdrew the chosen destination (refreshTerminalMoveDraft).
-    const withdrawn = terminalGroupDraft.withdrawnReason;
-    if (withdrawn) {
-      terminalGroupDraft.withdrawnReason = '';
-      setTerminalGroupError(withdrawn);
-      return;
-    }
-    if (!destinationGroupID) {
-      setTerminalGroupError('ВЫБЕРИТЕ ГРУППУ НАЗНАЧЕНИЯ');
-      return;
-    }
-    const splitToSingleton = terminalGroupDestinationSelect.selectedOptions[0]?.dataset.newSingleton === 'true';
-    if (refuseStaleTerminalMove(splitToSingleton)) return;
-    const candidate = before
-      .map(group => ({ ...group, terminalIds: group.terminalIds.filter(id => id !== terminalID) }))
-      .filter(group => group.terminalIds.length);
-    if (splitToSingleton) {
-      const singleton = newLocalSingletonGroup(terminalID, candidate);
-      candidate.push(singleton);
-      const source = candidate.find(group => group.id === sourceGroupID);
-      showTerminalGroupImpact({
-        kind: 'ОТДЕЛЕНИЕ ТЕРМИНАЛА', candidate,
-        affectedGroupNames: [groupName(before, sourceGroupID), singleton.name],
-        affectedTerminalIDs: [terminalID], sourceGroupID, destinationGroupID: singleton.id,
-        destinationGroupName: singleton.name,
-        membership: `${source.name}: ${source.terminalIds.map(terminalName).join(' → ')} · ${singleton.name}: ${terminalName(terminalID)}`,
-        orderBefore: before.find(group => group.id === sourceGroupID)?.terminalIds.map(terminalName) || [],
-        orderAfter: [...source.terminalIds, terminalID].map(terminalName),
-      });
-      return;
-    }
-    const destination = candidate.find(group => group.id === destinationGroupID);
-    if (!destination) {
-      setTerminalGroupError('ВЫБЕРИТЕ ГРУППУ НАЗНАЧЕНИЯ');
-      return;
-    }
-    destination.terminalIds.push(terminalID);
-    showTerminalGroupImpact({
-      kind: 'ПЕРЕМЕЩЕНИЕ ТЕРМИНАЛА', candidate,
-      affectedGroupNames: [groupName(before, sourceGroupID), groupName(before, destinationGroupID)],
-      affectedTerminalIDs: [terminalID], sourceGroupID, destinationGroupID,
-      membership: `${groupName(before, destinationGroupID)}: ${destination.terminalIds.map(terminalName).join(' → ')}`,
-      orderBefore: before.find(group => group.id === sourceGroupID)?.terminalIds.map(terminalName) || [],
-      orderAfter: destination.terminalIds.map(terminalName),
-    });
+  const destination = candidate.find(group => group.id === destinationGroupID);
+  if (!destination) {
+    setTerminalGroupError('ВЫБЕРИТЕ ГРУППУ НАЗНАЧЕНИЯ');
+    return;
   }
+  destination.terminalIds.push(terminalID);
+  showTerminalGroupImpact({
+    kind: 'ПЕРЕМЕЩЕНИЕ ТЕРМИНАЛА', candidate,
+    affectedGroupNames: [groupName(before, sourceGroupID), groupName(before, destinationGroupID)],
+    affectedTerminalIDs: [terminalID], sourceGroupID, destinationGroupID,
+    membership: `${groupName(before, destinationGroupID)}: ${destination.terminalIds.map(terminalName).join(' → ')}`,
+    orderBefore: before.find(group => group.id === sourceGroupID)?.terminalIds.map(terminalName) || [],
+    orderAfter: destination.terminalIds.map(terminalName),
+  });
 }
 
 function prepareTerminalMemberOrder(groupID, terminalID, delta) {
@@ -10576,6 +10670,20 @@ function renderNode(node, isRoot) {
 }
 
 // ── Render: node property form ────────────────────────────────
+// applyNodeCommandEdit writes the command fields of the node form to the
+// command target, keeping the facility action only its dialog edits.
+function applyNodeCommandEdit(target, commandEdit) {
+  const stateChange = commandEdit.stateChange && structuredClone(commandEdit.stateChange);
+  if (stateChange && target.stateChange?.facilityAction) {
+    stateChange.facilityAction = structuredClone(target.stateChange.facilityAction);
+  }
+  if (stateChange) target.stateChange = stateChange;
+  else delete target.stateChange;
+  if (commandEdit.terminalTransition) target.terminalTransition = { ...commandEdit.terminalTransition };
+  else delete target.terminalTransition;
+  target.text = commandEdit.text;
+}
+
 function renderNodeForm() {
   const term = getEditTerminal();
   const loc = term && state.selectedNodeId ? locateNode(term.root, state.selectedNodeId) : null;
@@ -10957,17 +11065,7 @@ function renderNodeForm() {
     commitTerminalEdit(label, term.id, candidateTerm => {
       const target = locateNode(candidateTerm.root, nodeID)?.node;
       if (!target) throw new Error('node removed');
-      if (commandEdit) {
-        const stateChange = commandEdit.stateChange && structuredClone(commandEdit.stateChange);
-        if (stateChange && target.stateChange?.facilityAction) {
-          stateChange.facilityAction = structuredClone(target.stateChange.facilityAction);
-        }
-        if (stateChange) target.stateChange = stateChange;
-        else delete target.stateChange;
-        if (commandEdit.terminalTransition) target.terminalTransition = { ...commandEdit.terminalTransition };
-        else delete target.terminalTransition;
-        target.text = commandEdit.text;
-      }
+      if (commandEdit) applyNodeCommandEdit(target, commandEdit);
       target.name = name;
       if (blocks) {
         if (blocks.length > 0) target.blocks = structuredClone(blocks);

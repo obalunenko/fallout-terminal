@@ -1291,7 +1291,7 @@ button.session-check-item {
   border-color: #ff9a7a;
   background: #8a3a2a;
 }
-#agentAccessStatus { color: #9fe89a; font-size: 11px; letter-spacing: .6px; }
+#agentAccessStatus { display: block; color: #9fe89a; font-size: 11px; letter-spacing: .6px; }
 .agent-access-detail {
   margin-top: 5px;
   color: #6f9a5f;
@@ -1319,7 +1319,10 @@ button.session-check-item {
   display: grid;
   grid-template-columns: 1fr;
   gap: 7px;
-  margin-top: 9px;
+  min-inline-size: 0;
+  margin: 9px 0 0;
+  padding: 0;
+  border: 0;
 }
 .agent-access-actions .btn { width: 100%; min-height: 34px; }
 .agent-access-actions .btn[hidden] { display: none; }
@@ -1339,7 +1342,7 @@ button.session-check-item {
   overflow-wrap: anywhere;
   user-select: all;
 }
-.agent-access-copy-status { min-height: 15px; margin-top: 5px; color: #6f9a5f; font-size: 9px; }
+.agent-access-copy-status { display: block; min-height: 15px; margin-top: 5px; color: #6f9a5f; font-size: 9px; }
 .agent-access-dialog-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

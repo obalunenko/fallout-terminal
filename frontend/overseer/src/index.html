@@ -27,18 +27,18 @@
       <div class="agent-access-compact">
         <div class="agent-access-state-row" data-state="off">
           <span class="agent-access-state-marker" aria-hidden="true"></span>
-          <div id="agentAccessStatus" role="status" aria-live="polite" aria-atomic="true">Выключен</div>
+          <output id="agentAccessStatus" aria-live="polite" aria-atomic="true">Выключен</output>
         </div>
         <div class="agent-access-detail" id="agentAccessLastRequest" hidden></div>
         <div class="agent-access-detail" id="agentAccessAddress"></div>
         <div class="agent-access-detail" id="agentAccessKeyState">Ключ не создан</div>
         <p id="agentAccessError" role="alert" aria-live="assertive" aria-atomic="true" hidden></p>
         <p class="agent-access-disclosure" id="agentAccessDisclosure">Claude получит содержимое открытой сессии, player-config и ход игры. Секреты Смотрителя, записанные там, тоже попадут в сервис Claude. Команда подключения содержит ключ: Claude Code сохранит его в своих настройках.</p>
-        <div class="agent-access-actions" role="group" aria-label="Управление доступом для Claude">
+        <fieldset class="agent-access-actions" aria-label="Управление доступом для Claude">
           <button class="btn btn-accent" id="btnEnableAgentAccess" type="button">Включить</button>
           <button class="btn btn-danger" id="btnDisableAgentAccess" type="button" hidden>Выключить</button>
           <button class="btn btn-secondary" id="btnReplaceAgentAccessKey" type="button" aria-haspopup="dialog" aria-controls="agentAccessReplaceDialog" hidden>Новый ключ</button>
-        </div>
+        </fieldset>
       </div>
     </section>
   </div>
@@ -88,7 +88,7 @@
     <div class="session-check-header">
       <h2 class="session-check-heading" id="sessionCheckHeading">ПРОВЕРКА СЕССИИ</h2>
       <span class="session-check-revision" id="sessionCheckRevision"></span>
-      <span class="session-check-summary" id="sessionCheckSummary" role="status" aria-live="polite" aria-atomic="true"></span>
+      <output class="session-check-summary" id="sessionCheckSummary" aria-live="polite" aria-atomic="true"></output>
       <button class="btn btn-mini btn-secondary" id="btnCloseSessionCheck" type="button">СКРЫТЬ</button>
     </div>
     <div class="session-check-error" id="sessionCheckError" role="alert" aria-live="assertive" aria-atomic="true" hidden></div>
@@ -1318,7 +1318,7 @@
     <h2 class="terminal-switch-dialog-title" id="agentAccessCommandDialogTitle">КОМАНДА ПОДКЛЮЧЕНИЯ</h2>
     <p class="terminal-switch-dialog-description" id="agentAccessCommandDialogDescription">Вставьте команду в терминал и запустите Claude Code. После закрытия команда больше не будет показана.</p>
     <output class="agent-access-command" id="agentAccessCommandValue" aria-label="Одноразовая команда подключения"></output>
-    <div class="agent-access-copy-status" id="agentAccessCopyStatus" role="status" aria-live="polite" aria-atomic="true"></div>
+    <output class="agent-access-copy-status" id="agentAccessCopyStatus" aria-live="polite" aria-atomic="true"></output>
     <div class="agent-access-dialog-actions">
       <button class="btn btn-primary" id="btnCopyAgentAccessCommand" type="button">Скопировать команду</button>
       <button class="btn btn-secondary" id="btnCloseAgentAccessCommand" type="button">Закрыть</button>
