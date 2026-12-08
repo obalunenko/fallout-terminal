@@ -75,6 +75,10 @@ const (
 	fixtureContentTypeHeader = "Content-Type"
 	// fixtureJSONContentType is the content type of every JSON response.
 	fixtureJSONContentType = "application/json"
+	// fixtureHTMLContentType is the content type of every served page.
+	fixtureHTMLContentType = "text/html; charset=utf-8"
+	// fixtureJavaScriptContentType is the content type of every served script.
+	fixtureJavaScriptContentType = "text/javascript; charset=utf-8"
 	// fixtureAgentSaveCorrelationID correlates every Claude authoring step.
 	fixtureAgentSaveCorrelationID = "agent-save"
 	// fixtureInvalidAgentSave refuses an agent-save request whose body is
@@ -4766,7 +4770,7 @@ func run(ctx context.Context) error {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /__fixture/desktop-api", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = fmt.Fprint(response, `<!doctype html><meta charset="utf-8">
 <script type="importmap">{"imports":{"@wailsio/runtime":"/__fixture/desktop-bindings.js","/bindings/github.com/obalunenko/Fallout-Terminal/v2/desktopservice.js":"/__fixture/desktop-bindings.js"}}</script>
 <script type="module" src="/__fixture/desktop-api.js"></script>`)
@@ -4784,7 +4788,7 @@ func run(ctx context.Context) error {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/facility-diagnostics/overseer.js", func(response http.ResponseWriter, _ *http.Request) {
@@ -4794,7 +4798,7 @@ func run(ctx context.Context) error {
 			return
 		}
 		script := strings.Replace(string(raw), `>ОДОБРИТЬ</button>`, `>ПОДТВЕРДИТЬ</button>`, 1)
-		response.Header().Set(fixtureContentTypeHeader, "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJavaScriptContentType)
 		_, _ = response.Write([]byte(script))
 	})
 	mux.HandleFunc("POST /__fixture/player-management/reset", func(response http.ResponseWriter, _ *http.Request) {
@@ -4874,7 +4878,7 @@ func run(ctx context.Context) error {
 <script type="importmap">{"imports":{"@wailsio/runtime":"/__fixture/desktop-bindings.js","/bindings/github.com/obalunenko/Fallout-Terminal/v2/desktopservice.js":"/__fixture/desktop-bindings.js"}}</script>`, 1)
 		page = strings.Replace(page, `class="start-screen" id="startScreen"`, `class="start-screen" id="startScreen" style="display:none"`, 1)
 		page = strings.Replace(page, `id="mainLayout" style="display:none"`, `id="mainLayout" style="display:flex"`, 1)
-		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	// agent-access serves the Overseer as it launches: the start screen, with
@@ -4887,7 +4891,7 @@ func run(ctx context.Context) error {
 		}
 		page := strings.Replace(string(raw), `<head>`, `<head>
 <script type="importmap">{"imports":{"@wailsio/runtime":"/__fixture/desktop-bindings.js","/bindings/github.com/obalunenko/Fallout-Terminal/v2/desktopservice.js":"/__fixture/desktop-bindings.js"}}</script>`, 1)
-		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("POST /__fixture/runtime-logs/seed", func(response http.ResponseWriter, request *http.Request) {
@@ -4945,7 +4949,7 @@ func run(ctx context.Context) error {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("POST /__fixture/state-changing-command-authoring/reset", func(response http.ResponseWriter, _ *http.Request) {
@@ -4985,11 +4989,11 @@ func run(ctx context.Context) error {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/terminal-grouping/desktop-bindings.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set(fixtureContentTypeHeader, "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJavaScriptContentType)
 		_, _ = fmt.Fprint(response, `import { authoringOperations } from "/__fixture/authoring-operations.js";
 export * from "/__fixture/desktop-bindings.js";
 
@@ -5231,7 +5235,7 @@ export async function RequestTerminalActivation(payload) {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/terminal-navigation/session", func(response http.ResponseWriter, _ *http.Request) {
@@ -5441,7 +5445,7 @@ export async function RequestTerminalActivation(payload) {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-approval/state", func(response http.ResponseWriter, _ *http.Request) {
@@ -5521,7 +5525,7 @@ export async function RequestTerminalActivation(payload) {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-sync/state", func(response http.ResponseWriter, _ *http.Request) {
@@ -5636,11 +5640,11 @@ export async function RequestTerminalActivation(payload) {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/facility-diagnostics/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/facility-diagnostics/desktop-bindings.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set(fixtureContentTypeHeader, "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJavaScriptContentType)
 		_, _ = fmt.Fprint(response, `import * as base from "/__fixture/desktop-bindings.js";
 export * from "/__fixture/desktop-bindings.js";
 
@@ -5866,11 +5870,11 @@ export async function ResolveCommandExecution(payload) {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/desktop-bindings.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set(fixtureContentTypeHeader, "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJavaScriptContentType)
 		_, _ = fmt.Fprint(response, `import * as base from "/__fixture/desktop-bindings.js";
 import { authoringOperations } from "/__fixture/authoring-operations.js";
 export * from "/__fixture/desktop-bindings.js";
@@ -6250,11 +6254,11 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/facility-diagnostics/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/facility-player-state/desktop-bindings.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set(fixtureContentTypeHeader, "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJavaScriptContentType)
 		_, _ = fmt.Fprint(response, `import * as base from "/__fixture/desktop-bindings.js";
 import { authoringOperations } from "/__fixture/authoring-operations.js";
 export * from "/__fixture/desktop-bindings.js";
@@ -6678,11 +6682,11 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureHTMLContentType)
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/facility-lifecycle/desktop-bindings.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set(fixtureContentTypeHeader, "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJavaScriptContentType)
 		_, _ = fmt.Fprint(response, `import * as base from "/__fixture/desktop-bindings.js";
 export * from "/__fixture/desktop-bindings.js";
 
@@ -6816,7 +6820,7 @@ export async function OpenSession() {
 		http.ServeFile(response, request, "fixtures/desktop-bindings.js")
 	})
 	mux.HandleFunc("GET /__fixture/authoring-operations.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set(fixtureContentTypeHeader, "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, fixtureJavaScriptContentType)
 		_, _ = fmt.Fprint(response, fixtureAuthoringOperationsScript)
 	})
 	mux.HandleFunc("POST /__fixture/reset", func(response http.ResponseWriter, _ *http.Request) {
