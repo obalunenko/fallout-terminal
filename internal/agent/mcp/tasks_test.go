@@ -16,7 +16,7 @@ import (
 
 // startTask calls tool as a client with capabilities caps and returns the
 // created task's ID.
-func startTask(t *testing.T, h *harness, tool string, args string, caps map[string]any) string {
+func startTask(t *testing.T, h *harness, tool, args string, caps map[string]any) string {
 	t.Helper()
 	res := h.call(t, "tools/call", map[string]any{"name": tool, "arguments": arguments(t, args)}, caps).result(t)
 	if res["resultType"] != "task" {

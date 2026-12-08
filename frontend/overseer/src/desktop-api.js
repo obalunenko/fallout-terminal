@@ -1381,7 +1381,6 @@ const desktopAPI = {
   onAgentAccessStatus: (callback) => {
     if (typeof callback !== 'function') throw new TypeError('agent-access-status listener must be a function');
     let active = true;
-    let released = false;
     let delivered = null;
     const deliver = (snapshot) => {
       if (!active) return;
@@ -1401,10 +1400,7 @@ const desktopAPI = {
       if (!active) return;
       active = false;
       subscriptions.delete(unsubscribe);
-      if (!released) {
-        released = true;
-        releaseRuntime();
-      }
+      releaseRuntime();
     };
     subscriptions.add(unsubscribe);
     return unsubscribe;

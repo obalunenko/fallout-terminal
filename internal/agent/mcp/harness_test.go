@@ -426,7 +426,7 @@ func (h *harness) rawRequest(t *testing.T, body string) *http.Request {
 }
 
 // rpcBody returns a JSON-RPC request body with the per-request _meta.
-func (h *harness) rpcBody(t *testing.T, id any, method string, params map[string]any, caps map[string]any) string {
+func (h *harness) rpcBody(t *testing.T, id any, method string, params, caps map[string]any) string {
 	t.Helper()
 	full := map[string]any{"_meta": map[string]any{
 		metaProtocolVersion:    ProtocolVersion,
@@ -442,7 +442,7 @@ func (h *harness) rpcBody(t *testing.T, id any, method string, params map[string
 }
 
 // request builds a correct request for method with a fresh ID.
-func (h *harness) request(t *testing.T, method string, params map[string]any, caps map[string]any) *http.Request {
+func (h *harness) request(t *testing.T, method string, params, caps map[string]any) *http.Request {
 	t.Helper()
 	return h.rawRequest(t, h.rpcBody(t, h.nextID.Add(1), method, params, caps))
 }
@@ -469,7 +469,7 @@ func (h *harness) do(t *testing.T, req *http.Request) reply {
 }
 
 // call sends a correct request and returns its reply.
-func (h *harness) call(t *testing.T, method string, params map[string]any, caps map[string]any) reply {
+func (h *harness) call(t *testing.T, method string, params, caps map[string]any) reply {
 	t.Helper()
 	return h.do(t, h.request(t, method, params, caps))
 }
@@ -543,7 +543,7 @@ type sseStream struct {
 }
 
 // openStream starts subscriptions/listen and checks that it streams.
-func (h *harness) openStream(t *testing.T, id int64, params map[string]any, caps map[string]any) *sseStream {
+func (h *harness) openStream(t *testing.T, id int64, params, caps map[string]any) *sseStream {
 	t.Helper()
 	req := h.rawRequest(t, h.rpcBody(t, id, methodListen, params, caps))
 	resp, err := h.client.Do(req)

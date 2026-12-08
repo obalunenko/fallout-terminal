@@ -224,7 +224,7 @@ func authoredFacility(facility *domain.Facility) domain.Facility {
 // diffEntities reports the entities of after that before lacks or holds
 // differently, and those of before that after lacks.
 func diffEntities[T any](
-	before, after []T, id func(T) string, subject func(T) string, kind string,
+	before, after []T, id, subject func(T) string, kind string,
 	add func(code, message string, issue *agentv1.ValidationIssue),
 ) {
 	previous := make(map[string]T, len(before))

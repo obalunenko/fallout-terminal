@@ -1701,7 +1701,7 @@ async function decideAgentConfirmation(card, decision, item) {
 desktopAPI.onAgentConfirmations((confirmations) => {
   agentConfirmationCards = [...confirmations.cards];
   const waiting = new Set(agentConfirmationCards.map(card => card.confirmationId));
-  for (const id of [...agentConfirmationsDeciding]) {
+  for (const id of agentConfirmationsDeciding) {
     if (!waiting.has(id)) agentConfirmationsDeciding.delete(id);
   }
   renderAgentConfirmations();

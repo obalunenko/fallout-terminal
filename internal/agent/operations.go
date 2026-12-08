@@ -486,7 +486,9 @@ func runSync(ctx context.Context, clock Clock, op LongOperation) (proto.Message,
 // stops it. A non-positive d gives a nil channel, which never closes.
 func afterChan(clock Clock, d time.Duration) (<-chan struct{}, func()) {
 	if d <= 0 {
-		return nil, func() {}
+		return nil, func() {
+			// A nil channel has no timer to stop.
+		}
 	}
 	ch := make(chan struct{})
 	stop := clock.AfterFunc(d, func() { close(ch) })

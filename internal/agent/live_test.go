@@ -1246,9 +1246,9 @@ func switchPending(target *string) func(Snapshot) Snapshot {
 // waiting when the GM confirms is cancelled, whether or not one waits now.
 func TestTerminalChangesNameWhatTheyDropForThePlayers(t *testing.T) {
 	const (
-		activate = `{"activateTerminal":{"terminalId":"t-archive","onExistingProgress":"PROGRESS_CHOICE_PRESERVE"}}`
-		clear    = `{"clearTerminal":{"onExistingProgress":"PROGRESS_CHOICE_PRESERVE"}}`
-		stop     = `{"stopBroadcast":{}}`
+		activate    = `{"activateTerminal":{"terminalId":"t-archive","onExistingProgress":"PROGRESS_CHOICE_PRESERVE"}}`
+		clearScreen = `{"clearTerminal":{"onExistingProgress":"PROGRESS_CHOICE_PRESERVE"}}`
+		stop        = `{"stopBroadcast":{}}`
 	)
 	const (
 		command     = "Запрос игрока «Открыть гермодверь»: ждёт решения → отменён"
@@ -1280,7 +1280,7 @@ func TestTerminalChangesNameWhatTheyDropForThePlayers(t *testing.T) {
 			snapshot: func() Snapshot { return returnRequested("")(liveActionSnapshot()) }, absent: []string{namedByNone},
 		},
 		{
-			name: "clear with a return along an authored transition", args: clear, want: []string{goingBack, route, later},
+			name: "clear with a return along an authored transition", args: clearScreen, want: []string{goingBack, route, later},
 			snapshot: func() Snapshot { return returnRequested("К шлюзу")(liveActionSnapshot()) }, absent: []string{"«К шлюзу»"},
 		},
 		{
@@ -1288,7 +1288,7 @@ func TestTerminalChangesNameWhatTheyDropForThePlayers(t *testing.T) {
 			snapshot: func() Snapshot { return switchPending(&archive)(liveActionSnapshot()) },
 		},
 		{
-			name: "clear with the GM's screen clear waiting", args: clear, want: []string{clearing, later},
+			name: "clear with the GM's screen clear waiting", args: clearScreen, want: []string{clearing, later},
 			snapshot: func() Snapshot { return switchPending(nil)(nothingWaits()) },
 		},
 		{
@@ -1296,7 +1296,7 @@ func TestTerminalChangesNameWhatTheyDropForThePlayers(t *testing.T) {
 			snapshot: func() Snapshot { return returnRoute("t-archive")(nothingWaits()) },
 		},
 		{
-			name: "clear with a request and a longer route", args: clear, want: []string{command, longRoute, later},
+			name: "clear with a request and a longer route", args: clearScreen, want: []string{command, longRoute, later},
 			snapshot: func() Snapshot { return returnRoute("t-archive", "t-gate")(liveActionSnapshot()) },
 		},
 		{
