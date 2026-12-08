@@ -2370,10 +2370,13 @@ function authoredKey(session) {
 }
 
 // replaceAuthoredContent swaps the authored configuration of session for that
-// of source while keeping session's live values and terminal groups.
+// of source while keeping session's live values and terminal groups. The
+// groups drop terminals source lacks and gain one for each terminal they miss,
+// so undoing or redoing a step that added a terminal saves a valid session.
 function replaceAuthoredContent(session, source) {
   const replacement = mergeLiveValues(structuredClone(source), session);
   replacement.terminalGroups = session.terminalGroups;
+  ensureSessionTerminalGroups(replacement);
   for (const key of Object.keys(session)) delete session[key];
   Object.assign(session, replacement);
 }
