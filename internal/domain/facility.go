@@ -210,6 +210,25 @@ type RecoveryProgram struct {
 // device-scoped diagnostic condition applies to the terminals whose content
 // refers to its device.
 func ContentReferencesDevice(node ContentNode, facility *Facility, deviceID string) bool {
+	if nodeConditionsReferenceDevice(node, deviceID) {
+		return true
+	}
+	if node.StateChange != nil && facilityActionReferencesDevice(node.StateChange.FacilityAction, facility, deviceID) {
+		return true
+	}
+	for _, child := range node.Children {
+		if ContentReferencesDevice(child, facility, deviceID) {
+			return true
+		}
+	}
+	return false
+}
+
+// nodeConditionsReferenceDevice reports whether the visibility or
+// availability condition, a facility name variant, or a block's facility
+// text variant of node itself, not of its descendants, refers to device
+// deviceID.
+func nodeConditionsReferenceDevice(node ContentNode, deviceID string) bool {
 	if equalityReferencesDevice(node.VisibleWhen, deviceID) || equalityReferencesDevice(node.AvailableWhen, deviceID) {
 		return true
 	}
@@ -225,32 +244,32 @@ func ContentReferencesDevice(node ContentNode, facility *Facility, deviceID stri
 			}
 		}
 	}
-	if node.StateChange != nil && node.StateChange.FacilityAction != nil {
-		action := node.StateChange.FacilityAction
-		if action.Transitions != nil {
-			for _, request := range action.Transitions.Transitions {
-				if request.DeviceID == deviceID {
-					return true
-				}
-			}
-		}
-		if action.RecoveryProgramID != nil {
-			requests, issues := ExpandRecoveryProgram(facility, *action.RecoveryProgramID)
-			if len(issues) == 0 {
-				for _, request := range requests {
-					if request.DeviceID == deviceID {
-						return true
-					}
-				}
-			}
-		}
-	}
-	for _, child := range node.Children {
-		if ContentReferencesDevice(child, facility, deviceID) {
-			return true
-		}
-	}
 	return false
+}
+
+// facilityActionReferencesDevice reports whether action, which may be nil,
+// changes device deviceID through its transitions or through a recovery
+// program of facility that expands without issues.
+func facilityActionReferencesDevice(action *FacilityActionConfig, facility *Facility, deviceID string) bool {
+	if action == nil {
+		return false
+	}
+	if action.Transitions != nil && transitionRequestsChangeDevice(action.Transitions.Transitions, deviceID) {
+		return true
+	}
+	if action.RecoveryProgramID == nil {
+		return false
+	}
+	requests, issues := ExpandRecoveryProgram(facility, *action.RecoveryProgramID)
+	return len(issues) == 0 && transitionRequestsChangeDevice(requests, deviceID)
+}
+
+// transitionRequestsChangeDevice reports whether one of requests changes
+// device deviceID.
+func transitionRequestsChangeDevice(requests []FacilityTransitionRequest, deviceID string) bool {
+	return slices.ContainsFunc(requests, func(request FacilityTransitionRequest) bool {
+		return request.DeviceID == deviceID
+	})
 }
 
 func equalityReferencesDevice(equality *FacilityStateEquality, deviceID string) bool {

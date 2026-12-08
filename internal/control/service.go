@@ -2002,50 +2002,12 @@ func (service *Service) resetFailedHack(target domain.TerminalTarget, expected *
 	var state *domain.MasterCoordinationState
 	var resetErr error
 	result := service.commit(func(runtime *domain.ProcessRuntime) transition {
-		broadcast := runtime.Broadcast
-		active := activeTerminalRuntime(broadcast)
-		if !expected.holds(broadcast) {
-			state = masterSnapshot(runtime)
-			resetErr = ErrHackStale
-			return transition{}
-		}
-		if broadcast == nil || broadcast.ActiveTerminalID == nil || active == nil {
-			state = masterSnapshot(runtime)
-			resetErr = fmt.Errorf("no terminal is active")
-			return transition{}
-		}
-		if *broadcast.ActiveTerminalID != target.TerminalID || active.TerminalID != target.TerminalID {
-			state = masterSnapshot(runtime)
-			resetErr = fmt.Errorf("failed hacking puzzle reset is stale")
-			return transition{}
-		}
-		if active.Lifecycle != domain.TerminalLifecycleActive || active.Hack == nil || !active.Hack.Failed || active.Hack.Solved {
-			state = masterSnapshot(runtime)
-			resetErr = fmt.Errorf("active hacking puzzle is not failed")
-			return transition{}
-		}
-		lifecycle, ok := service.terminals.(failedHackLifecycle)
-		if !ok {
-			state = masterSnapshot(runtime)
-			resetErr = fmt.Errorf("failed hacking puzzle lifecycle is unavailable")
-			return transition{}
-		}
-
-		replacement, projection := lifecycle.ResetFailedHack(active, target)
-		if replacement == nil || projection == nil || replacement.TerminalID != target.TerminalID || replacement.Hack == nil || replacement.Hack.Failed || replacement.Hack.Solved {
-			state = masterSnapshot(runtime)
-			resetErr = fmt.Errorf("failed hacking puzzle could not be reset")
-			return transition{}
-		}
-		replacement.Lifecycle = domain.TerminalLifecycleActive
-		broadcast.TerminalRuntimes[target.TerminalID] = replacement
-		projection = service.terminals.ProjectFacility(replacement, runtime.Facility)
-		if projection == nil {
-			state = masterSnapshot(runtime)
-			resetErr = fmt.Errorf("failed hacking puzzle could not be projected")
-			return transition{}
-		}
+		projection, err := service.replaceFailedHack(runtime, target, expected)
 		state = masterSnapshot(runtime)
+		if err != nil {
+			resetErr = err
+			return transition{}
+		}
 		effects := stateEffects(runtime)
 		effects = append(effects, Effect{Live: projection})
 		return transition{accepted: true, effects: effects}
@@ -2055,6 +2017,48 @@ func (service *Service) resetFailedHack(target domain.TerminalTarget, expected *
 	}
 	state.Revision = result.revision
 	return domain.CloneMasterCoordinationState(state), resetErr
+}
+
+// replaceFailedHack replaces, in runtime, the failed hacking puzzle of the
+// active terminal that target names with a fresh one and returns the
+// terminal's facility projection. It refuses with ErrHackStale when expected
+// does not hold, and with another error when the terminal is not active, its
+// puzzle is not failed, or the puzzle cannot be reset or projected.
+func (service *Service) replaceFailedHack(
+	runtime *domain.ProcessRuntime,
+	target domain.TerminalTarget,
+	expected *PuzzleExpectation,
+) (*domain.PublicLiveState, error) {
+	broadcast := runtime.Broadcast
+	active := activeTerminalRuntime(broadcast)
+	if !expected.holds(broadcast) {
+		return nil, ErrHackStale
+	}
+	if broadcast == nil || broadcast.ActiveTerminalID == nil || active == nil {
+		return nil, fmt.Errorf("no terminal is active")
+	}
+	if *broadcast.ActiveTerminalID != target.TerminalID || active.TerminalID != target.TerminalID {
+		return nil, fmt.Errorf("failed hacking puzzle reset is stale")
+	}
+	if active.Lifecycle != domain.TerminalLifecycleActive || active.Hack == nil || !active.Hack.Failed || active.Hack.Solved {
+		return nil, fmt.Errorf("active hacking puzzle is not failed")
+	}
+	lifecycle, ok := service.terminals.(failedHackLifecycle)
+	if !ok {
+		return nil, fmt.Errorf("failed hacking puzzle lifecycle is unavailable")
+	}
+
+	replacement, projection := lifecycle.ResetFailedHack(active, target)
+	if replacement == nil || projection == nil || replacement.TerminalID != target.TerminalID || replacement.Hack == nil || replacement.Hack.Failed || replacement.Hack.Solved {
+		return nil, fmt.Errorf("failed hacking puzzle could not be reset")
+	}
+	replacement.Lifecycle = domain.TerminalLifecycleActive
+	broadcast.TerminalRuntimes[target.TerminalID] = replacement
+	projection = service.terminals.ProjectFacility(replacement, runtime.Facility)
+	if projection == nil {
+		return nil, fmt.Errorf("failed hacking puzzle could not be projected")
+	}
+	return projection, nil
 }
 
 // ReplaceFacility installs the validated facility aggregate for a newly

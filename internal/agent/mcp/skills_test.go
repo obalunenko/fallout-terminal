@@ -140,9 +140,9 @@ func TestListsWithoutPlaybooksAreEmptyArrays(t *testing.T) {
 		list  func() (result, error)
 		field string
 	}{
-		"resources/list": {list: func() (result, error) { return h.listResources(nil) }, field: "resources"},
+		"resources/list": {list: func() (result, error) { return h.listResources(t.Context(), nil) }, field: "resources"},
 		"skills/list": {
-			list:  func() (result, error) { return h.listSkills(&request{meta: requestMeta{skills: true}}) },
+			list:  func() (result, error) { return h.listSkills(t.Context(), &request{meta: requestMeta{skills: true}}) },
 			field: "skills",
 		},
 	}

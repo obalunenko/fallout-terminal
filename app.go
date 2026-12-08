@@ -2020,6 +2020,10 @@ func nativeApplicationUpdateCommandResult(result updateservice.CommandResult) Ap
 	}
 }
 
+// sessionOpenOperation is the operation record of every command that opens a
+// session, from the Overseer's dialog or for an explicit path.
+const sessionOpenOperation = "session.open"
+
 // NewSession opens the native destination dialog and creates a validated
 // starter session.
 func (app *App) NewSession() sessionservice.SessionResult {
@@ -2028,7 +2032,7 @@ func (app *App) NewSession() sessionservice.SessionResult {
 
 // OpenSession opens and validates an existing version-1 session.
 func (app *App) OpenSession() sessionservice.SessionResult {
-	return app.runSessionCommand("session.open", sessionCommands.Open)
+	return app.runSessionCommand(sessionOpenOperation, sessionCommands.Open)
 }
 
 // CopyDemo creates an explicit writable copy of the bundled demo.
@@ -2067,7 +2071,7 @@ func (app *App) createSessionAt(ctx context.Context, path, name string, expected
 	return app.runSessionPathCommand(ctx, "session.create", expectedAuthoringRevision, func(commands sessionCommands, ctx context.Context) sessionservice.SessionResult {
 		paths, ok := commands.(sessionPathCommands)
 		if !ok {
-			return sessionservice.SessionResult{Error: "session service is unavailable"}
+			return sessionservice.SessionResult{Error: sessionServiceUnavailable}
 		}
 		if app.broadcastActive() {
 			return sessionservice.SessionResult{Error: sessionChangeDuringBroadcast}
@@ -2082,7 +2086,7 @@ func (app *App) createSessionAt(ctx context.Context, path, name string, expected
 // expectedAuthoringRevision is not the current authoring revision (see
 // runSessionPathCommand).
 func (app *App) OpenSessionAt(path string, expectedAuthoringRevision uint64) sessionservice.SessionResult {
-	return app.runSessionPathCommand(app.contextSnapshot(), "session.open", expectedAuthoringRevision, openSessionAtPath(app, path), nil)
+	return app.runSessionPathCommand(app.contextSnapshot(), sessionOpenOperation, expectedAuthoringRevision, openSessionAtPath(app, path), nil)
 }
 
 // openSessionAtLinkingRoster is OpenSessionAt for a caller whose request is
@@ -2093,7 +2097,7 @@ func (app *App) OpenSessionAt(path string, expectedAuthoringRevision uint64) ses
 // does not load leaves the configuration missing, which the session check
 // reports.
 func (app *App) openSessionAtLinkingRoster(ctx context.Context, path string, expectedAuthoringRevision uint64) sessionservice.SessionResult {
-	return app.runSessionPathCommand(ctx, "session.open", expectedAuthoringRevision, openSessionAtPath(app, path),
+	return app.runSessionPathCommand(ctx, sessionOpenOperation, expectedAuthoringRevision, openSessionAtPath(app, path),
 		func(opened sessionservice.SessionResult) {
 			if opened.Session == nil || strings.TrimSpace(opened.Session.PlayerConfig) == "" {
 				return
@@ -2108,7 +2112,7 @@ func openSessionAtPath(app *App, path string) func(sessionCommands, context.Cont
 	return func(commands sessionCommands, ctx context.Context) sessionservice.SessionResult {
 		paths, ok := commands.(sessionPathCommands)
 		if !ok {
-			return sessionservice.SessionResult{Error: "session service is unavailable"}
+			return sessionservice.SessionResult{Error: sessionServiceUnavailable}
 		}
 		if app.broadcastActive() {
 			return sessionservice.SessionResult{Error: sessionChangeDuringBroadcast}
@@ -2126,7 +2130,7 @@ func openSessionAtPath(app *App, path string) func(sessionCommands, context.Cont
 func (app *App) ReadSessionAt(path string) sessionservice.SessionResult {
 	reader, ok := app.deps.Sessions.(sessionDocumentReader)
 	if !ok {
-		return sessionservice.SessionResult{Error: "session service is unavailable"}
+		return sessionservice.SessionResult{Error: sessionServiceUnavailable}
 	}
 	return routeSessionOperationResult(reader.ReadAt(app.contextSnapshot(), path))
 }
@@ -2195,7 +2199,7 @@ func (app *App) runSessionCommandLocked(
 ) sessionservice.SessionResult {
 	commands, ok := app.deps.Sessions.(sessionCommands)
 	if !ok {
-		return sessionservice.SessionResult{Error: "session service is unavailable"}
+		return sessionservice.SessionResult{Error: sessionServiceUnavailable}
 	}
 	endDocumentCommand := app.startDocumentCommand()
 	defer endDocumentCommand()
@@ -2392,17 +2396,7 @@ func (app *App) saveAuthoring(
 ) (result domain.FacilityOperationResult) {
 	app.coordinationCommandMu.Lock()
 	defer app.coordinationCommandMu.Unlock()
-	defer func() {
-		fields := logger.Fields{
-			"authoring_revision": result.AuthoringRevision, "session_revision": result.SessionRevision,
-			"facility_revision": result.ResultingFacilityRevision, "changed": result.Changed,
-			"failure": string(result.Failure),
-		}
-		if actor == domain.FacilityChangeActorAgent {
-			fields["actor"] = string(actor)
-		}
-		app.recordOperation("authoring.save", operationOutcome(result.OK, false), fields)
-	}()
+	defer func() { app.recordAuthoringSave(actor, result) }()
 
 	if ctx.Err() != nil {
 		return facilityOperationFailureForApp(payload.CorrelationID, domain.FacilityFailureRuntimeContextEnded, "request", 0, 0)
@@ -2435,17 +2429,7 @@ func (app *App) saveAuthoring(
 	app.saveState = string(sessionservice.SaveStateSaving)
 	app.mu.Unlock()
 	state, operation, _ := coordination.SaveAuthoring(ctx, routed)
-	detached := domain.FacilityOperationResult{}
-	valid := operation != nil
-	if valid {
-		var conversionErr error
-		detached, conversionErr = detachedFacilityOperationResultForApp(*operation)
-		valid = conversionErr == nil && detached.CorrelationID == routed.CorrelationID &&
-			(!detached.OK || detached.Session != nil) &&
-			(!detached.OK || !detached.Changed || app.canPublishFacilityMutationState(
-				state, detached.SessionRevision, detached.ResultingFacilityRevision,
-			))
-	}
+	detached, valid := app.detachFacilityMutation(state, operation, routed.CorrelationID)
 	if !valid {
 		masterEvents.Discard(state)
 		app.markSaveState(sessionservice.SaveStateFailed)
@@ -2474,6 +2458,41 @@ func (app *App) saveAuthoring(
 		app.markSaveState(sessionservice.SaveStateSaved)
 	}
 	return detached
+}
+
+// recordAuthoringSave records the outcome of an authoring save. The record
+// names the actor of an agent save only.
+func (app *App) recordAuthoringSave(actor domain.FacilityChangeActor, result domain.FacilityOperationResult) {
+	fields := logger.Fields{
+		"authoring_revision": result.AuthoringRevision, "session_revision": result.SessionRevision,
+		"facility_revision": result.ResultingFacilityRevision, "changed": result.Changed,
+		"failure": string(result.Failure),
+	}
+	if actor == domain.FacilityChangeActorAgent {
+		fields["actor"] = string(actor)
+	}
+	app.recordOperation("authoring.save", operationOutcome(result.OK, false), fields)
+}
+
+// detachFacilityMutation detaches the coordinator's answer, operation, to the
+// facility mutation correlationID names. It reports false when there is no
+// answer, or when it does not detach, answers another mutation, accepts the
+// mutation without a session, or reports a change that state cannot publish.
+func (app *App) detachFacilityMutation(
+	state *domain.MasterCoordinationState,
+	operation *domain.FacilityOperationResult,
+	correlationID string,
+) (domain.FacilityOperationResult, bool) {
+	if operation == nil {
+		return domain.FacilityOperationResult{}, false
+	}
+	detached, err := detachedFacilityOperationResultForApp(*operation)
+	valid := err == nil && detached.CorrelationID == correlationID &&
+		(!detached.OK || detached.Session != nil) &&
+		(!detached.OK || !detached.Changed || app.canPublishFacilityMutationState(
+			state, detached.SessionRevision, detached.ResultingFacilityRevision,
+		))
+	return detached, valid
 }
 
 // ResetScene returns every device, fault, and executed command of every
@@ -2525,17 +2544,7 @@ func (app *App) resetScene(
 	defer masterEvents.Commit()
 
 	state, operation, _ := coordination.ResetScene(app.contextSnapshot(), routed)
-	detached := domain.FacilityOperationResult{}
-	valid := operation != nil
-	if valid {
-		var conversionErr error
-		detached, conversionErr = detachedFacilityOperationResultForApp(*operation)
-		valid = conversionErr == nil && detached.CorrelationID == routed.CorrelationID &&
-			(!detached.OK || detached.Session != nil) &&
-			(!detached.OK || !detached.Changed || app.canPublishFacilityMutationState(
-				state, detached.SessionRevision, detached.ResultingFacilityRevision,
-			))
-	}
+	detached, valid := app.detachFacilityMutation(state, operation, routed.CorrelationID)
 	if !valid {
 		masterEvents.Discard(state)
 		return facilityOperationFailureForApp(

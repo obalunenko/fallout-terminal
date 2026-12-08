@@ -69,6 +69,12 @@ const (
 	headerName            = "Mcp-Name"
 )
 
+// contentTypeJSON is the media type of request and response bodies.
+const contentTypeJSON = "application/json"
+
+// methodToolsCall is the method that calls a tool.
+const methodToolsCall = "tools/call"
+
 // recordSource is the source of every adapter record
 // (contracts/mcp-endpoint.md § Logging).
 const recordSource = "claude"
@@ -228,6 +234,12 @@ func headerMismatch(message string) *rpcError {
 	return newRPCError(http.StatusBadRequest, codeHeaderMismatch, "Header mismatch: "+message)
 }
 
+// headerBodyMismatch refuses a request because the value of the header name
+// differs from the body's.
+func headerBodyMismatch(name string) *rpcError {
+	return headerMismatch(name + " does not match the body")
+}
+
 func missingTasksCapability() *rpcError {
 	return missingExtension(extensionTasks)
 }
@@ -294,9 +306,9 @@ func publicCache() cacheable {
 	return cacheable{TTLMs: cacheTTL.Milliseconds(), CacheScope: cacheScopePublic}
 }
 
-// request is one admitted JSON-RPC request.
+// request is one admitted JSON-RPC request. Its context travels beside it,
+// as the ctx parameter of the functions that serve it.
 type request struct {
-	ctx        context.Context
 	id         json.RawMessage
 	method     string
 	params     json.RawMessage
@@ -334,15 +346,15 @@ func present(raw json.RawMessage) bool {
 	return len(raw) > 0 && !bytes.Equal(raw, []byte("null"))
 }
 
-// method serves one dispatched request.
-type method func(h *Handler, req *request) (result, error)
+// method serves one dispatched request; ctx ends when the request does.
+type method func(h *Handler, ctx context.Context, req *request) (result, error)
 
 // methods are the dispatched methods besides subscriptions/listen, which
 // streams its response.
 var methods = map[string]method{
 	"server/discover": (*Handler).discover,
 	"tools/list":      (*Handler).listTools,
-	"tools/call":      (*Handler).callTool,
+	methodToolsCall:   (*Handler).callTool,
 	"resources/list":  (*Handler).listResources,
 	"resources/read":  (*Handler).readResource,
 	"skills/list":     (*Handler).listSkills,
@@ -354,7 +366,7 @@ var methods = map[string]method{
 
 // nameParams names the params field that Mcp-Name mirrors, per method.
 var nameParams = map[string]string{
-	"tools/call":     "name",
+	methodToolsCall:  "name",
 	"resources/read": "uri",
 	"tasks/get":      "taskId",
 	"tasks/update":   "taskId",
@@ -402,16 +414,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	body, rpcErr := h.readBody(w, r)
 	if rpcErr != nil {
-		switch rpcErr.status {
-		case http.StatusRequestEntityTooLarge:
-			h.refuseCall(r.Context(), r.Header, message{}, agent.CallRequestTooLarge)
-		case http.StatusUnsupportedMediaType:
-			h.refuseCall(r.Context(), r.Header, message{}, agent.CallInvalidRequest)
-		default:
-			// The body could not be read, as when the client drops the
-			// connection while sending it: the endpoint refused nothing.
-		}
-		writeResponse(w, rpcErr.status, response{JSONRPC: "2.0", Error: rpcErr})
+		h.refuseBody(w, r, rpcErr)
 		return
 	}
 	msg := parseMessage(body)
@@ -443,7 +446,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	req, err := h.admit(r.Context(), msg, generation)
+	req, err := h.admit(msg, generation)
 	if err != nil {
 		h.refuseCall(r.Context(), r.Header, msg, agent.CallInvalidParams)
 		writeResponse(w, err.status, response{JSONRPC: "2.0", ID: msg.id, Error: err})
@@ -457,15 +460,30 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// A listen stream is never registered for notifications/cancelled:
 		// its ID may be another client's too (see cancelRegistry), and a
 		// client ends its own stream by closing the connection.
-		h.listen(w, req, release)
+		h.listen(r.Context(), w, req, release)
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	unregister := h.cancels.add(msg.idKey, cancel)
 	defer unregister()
-	req.ctx = ctx
-	h.dispatch(w, req)
+	h.dispatch(ctx, w, req)
+}
+
+// refuseBody answers a body that check 5 refused. It records the refused
+// tools/call when the content type or the size was refused, and nothing when
+// the body could not be read.
+func (h *Handler) refuseBody(w http.ResponseWriter, r *http.Request, rpcErr *rpcError) {
+	switch rpcErr.status {
+	case http.StatusRequestEntityTooLarge:
+		h.refuseCall(r.Context(), r.Header, message{}, agent.CallRequestTooLarge)
+	case http.StatusUnsupportedMediaType:
+		h.refuseCall(r.Context(), r.Header, message{}, agent.CallInvalidRequest)
+	default:
+		// The body could not be read, as when the client drops the
+		// connection while sending it: the endpoint refused nothing.
+	}
+	writeResponse(w, rpcErr.status, response{JSONRPC: "2.0", Error: rpcErr})
 }
 
 // refuse answers a failed admission check 1–4 with a generic body and logs
@@ -491,16 +509,16 @@ func (h *Handler) refuseCall(ctx context.Context, header http.Header, msg messag
 
 // calledTool is the tool a tools/call body names.
 func (m message) calledTool() (string, bool) {
-	if !m.methodOK || m.method != "tools/call" {
+	if !m.methodOK || m.method != methodToolsCall {
 		return "", false
 	}
-	return m.stringField(nameParams["tools/call"])
+	return m.stringField(nameParams[methodToolsCall])
 }
 
 // headerTool is the tool the routing headers of a tools/call name.
 func headerTool(header http.Header) (string, bool) {
 	methods, names := header.Values(headerMethod), header.Values(headerName)
-	if len(methods) != 1 || methods[0] != "tools/call" || len(names) != 1 {
+	if len(methods) != 1 || methods[0] != methodToolsCall || len(names) != 1 {
 		return "", false
 	}
 	name, err := decodeHeaderValue(names[0])
@@ -511,7 +529,7 @@ func headerTool(header http.Header) (string, bool) {
 // the limit is refused with a message that names the limit (FR-022).
 func (h *Handler) readBody(w http.ResponseWriter, r *http.Request) ([]byte, *rpcError) {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || mediaType != "application/json" {
+	if err != nil || mediaType != contentTypeJSON {
 		return nil, newRPCError(http.StatusUnsupportedMediaType, codeInvalidRequest, "Unsupported media type")
 	}
 	tooLarge := newRPCError(http.StatusRequestEntityTooLarge, codeInvalidRequest,
@@ -552,7 +570,7 @@ func acceptsJSONAndSSE(values []string) bool {
 				continue
 			}
 			switch mediaType {
-			case "application/json":
+			case contentTypeJSON:
 				jsonOK = true
 			case "text/event-stream":
 				sseOK = true
@@ -672,30 +690,54 @@ func (m message) checkHeaders(header http.Header) *rpcError {
 		return nil
 	}
 	isRequest := m.rawID != nil
+	if err := m.checkMethodHeader(header, isRequest); err != nil {
+		return err
+	}
+	if field, ok := nameParams[m.method]; ok && isRequest {
+		if err := m.checkNameHeader(header, field); err != nil {
+			return err
+		}
+	}
+	return m.checkVersionHeader(header)
+}
+
+// checkMethodHeader checks Mcp-Method: a request must send it, and one that
+// is sent must name the body's method.
+func (m message) checkMethodHeader(header http.Header, isRequest bool) *rpcError {
 	values, sent := header[headerMethod]
 	switch {
 	case !sent && isRequest:
 		return headerMismatch("missing " + headerMethod)
 	case sent && (len(values) != 1 || values[0] != m.method):
-		return headerMismatch(headerMethod + " does not match the body")
+		return headerBodyMismatch(headerMethod)
 	}
-	if field, ok := nameParams[m.method]; ok && isRequest {
-		values, sent := header[headerName]
-		if !sent || len(values) != 1 {
-			return headerMismatch("missing " + headerName)
-		}
-		name, err := decodeHeaderValue(values[0])
-		if err != nil {
-			return headerMismatch(headerName + " is malformed")
-		}
-		if body, ok := m.stringField(field); !ok || body != name {
-			return headerMismatch(headerName + " does not match the body")
-		}
+	return nil
+}
+
+// checkNameHeader checks the Mcp-Name of a request: it is sent once and
+// decodes to the string member field of params.
+func (m message) checkNameHeader(header http.Header, field string) *rpcError {
+	values, sent := header[headerName]
+	if !sent || len(values) != 1 {
+		return headerMismatch("missing " + headerName)
 	}
+	name, err := decodeHeaderValue(values[0])
+	if err != nil {
+		return headerMismatch(headerName + " is malformed")
+	}
+	if body, ok := m.stringField(field); !ok || body != name {
+		return headerBodyMismatch(headerName)
+	}
+	return nil
+}
+
+// checkVersionHeader checks MCP-Protocol-Version against the protocol
+// version of params._meta, when the body carries one.
+func (m message) checkVersionHeader(header http.Header) *rpcError {
 	var bodyVersion string
 	if raw, ok := m.metaFields()[metaProtocolVersion]; ok && json.Unmarshal(raw, &bodyVersion) == nil {
 		if bodyVersion != header.Get(headerProtocolVersion) {
-			return headerMismatch(headerProtocolVersion + " does not match the body")
+			return headerBodyMismatch(headerProtocolVersion)
 		}
 	}
 	return nil
@@ -760,7 +802,7 @@ func (h *Handler) notify(msg message) {
 
 // admit checks a request's method and required _meta and reads its client
 // capabilities and clientInfo.
-func (h *Handler) admit(ctx context.Context, msg message, generation uint64) (*request, *rpcError) {
+func (h *Handler) admit(msg message, generation uint64) (*request, *rpcError) {
 	if _, ok := methods[msg.method]; !ok && msg.method != methodListen {
 		return nil, newRPCError(http.StatusNotFound, codeMethodNotFound, "Method not found")
 	}
@@ -776,7 +818,6 @@ func (h *Handler) admit(ctx context.Context, msg message, generation uint64) (*r
 		return nil, malformed
 	}
 	req := &request{
-		ctx:        ctx,
 		id:         msg.id,
 		method:     msg.method,
 		params:     msg.params,
@@ -795,9 +836,9 @@ func (h *Handler) admit(ctx context.Context, msg message, generation uint64) (*r
 	return req, nil
 }
 
-// dispatch runs a method and writes its JSON response.
-func (h *Handler) dispatch(w http.ResponseWriter, req *request) {
-	res, err := methods[req.method](h, req)
+// dispatch runs a method for the request ctx and writes its JSON response.
+func (h *Handler) dispatch(ctx context.Context, w http.ResponseWriter, req *request) {
+	res, err := methods[req.method](h, ctx, req)
 	if err != nil {
 		rpcErr, ok := errors.AsType[*rpcError](err)
 		if !ok {
@@ -829,7 +870,7 @@ func writeResponse(w http.ResponseWriter, status int, resp response) {
 		buf.Reset()
 		_ = encodeJSON(&buf, response{JSONRPC: "2.0", ID: resp.ID, Error: newRPCError(status, codeInternalError, "Internal error")})
 	}
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", contentTypeJSON)
 	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
 }

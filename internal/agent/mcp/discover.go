@@ -1,5 +1,7 @@
 package mcp
 
+import "context"
+
 // instructions is the server/discover guidance Claude reads before it uses
 // the tools (FR-011): the tool areas, what to do with a stale step or an
 // unknown task, the confirmation rule, and the four playbooks. It stays
@@ -47,7 +49,7 @@ type toolsCapability struct {
 	ListChanged bool `json:"listChanged"`
 }
 
-func (h *Handler) discover(*request) (result, error) {
+func (h *Handler) discover(context.Context, *request) (result, error) {
 	return &discoverResult{
 		ResultType:        resultComplete,
 		SupportedVersions: []string{ProtocolVersion},

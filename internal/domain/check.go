@@ -394,12 +394,7 @@ func (check *sessionCheck) runTransitions() map[transitionKey]struct{} {
 	}
 	for index := range check.session.Terminals {
 		walkContent(&check.session.Terminals[index].Root, func(node *ContentNode) {
-			if node.StateChange == nil || node.StateChange.FacilityAction == nil {
-				return
-			}
-			if transitions := node.StateChange.FacilityAction.Transitions; transitions != nil {
-				add(transitions.Transitions...)
-			}
+			add(commandFacilityTransitions(node)...)
 		})
 	}
 	for _, program := range check.facility.RecoveryPrograms {
@@ -413,6 +408,15 @@ func (check *sessionCheck) runTransitions() map[transitionKey]struct{} {
 		}
 	}
 	return run
+}
+
+// commandFacilityTransitions returns the transitions that the facility
+// action of node runs directly, and nil when node has no such action.
+func commandFacilityTransitions(node *ContentNode) []FacilityTransitionRequest {
+	if node.StateChange == nil || node.StateChange.FacilityAction == nil || node.StateChange.FacilityAction.Transitions == nil {
+		return nil
+	}
+	return node.StateChange.FacilityAction.Transitions.Transitions
 }
 
 func (check *sessionCheck) checkEmptyContent() {

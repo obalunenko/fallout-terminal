@@ -336,7 +336,7 @@ func (service *Service) Open(ctx context.Context) SessionResult {
 	defer service.commandMu.Unlock()
 
 	if err := service.available(ctx); err != nil {
-		return sessionFailure("open session is unavailable")
+		return openSessionUnavailable()
 	}
 	if service.dialog == nil {
 		return sessionFailure("open session dialog is unavailable")
@@ -362,7 +362,7 @@ func (service *Service) OpenAt(ctx context.Context, path string) SessionResult {
 	defer service.commandMu.Unlock()
 
 	if err := service.available(ctx); err != nil {
-		return sessionFailure("open session is unavailable")
+		return openSessionUnavailable()
 	}
 	return service.openLocked(path)
 }
@@ -373,7 +373,7 @@ func (service *Service) OpenAt(ctx context.Context, path string) SessionResult {
 // command, such as one whose file dialog is open.
 func (service *Service) ReadAt(ctx context.Context, path string) SessionResult {
 	if err := service.available(ctx); err != nil {
-		return sessionFailure("open session is unavailable")
+		return openSessionUnavailable()
 	}
 	target, document, read := service.readDocument(path)
 	if !read.OK {
@@ -1108,6 +1108,12 @@ func contextError(ctx context.Context) error {
 
 func sessionFailure(message string) SessionResult {
 	return SessionResult{Error: message}
+}
+
+// openSessionUnavailable refuses to open or read a session once the service
+// has shut down, or when the caller's context is missing or has ended.
+func openSessionUnavailable() SessionResult {
+	return sessionFailure("open session is unavailable")
 }
 
 func saveFailure(requested, saved uint64, message string) SaveResult {

@@ -68,6 +68,9 @@ func writeBlock(b *strings.Builder, text string) {
 	}
 }
 
+// recoveryProgramLabel precedes the name of a recovery program.
+const recoveryProgramLabel = "программа "
+
 // card holds the session and the lookups its sections share.
 type card struct {
 	session  domain.Session
@@ -231,13 +234,13 @@ func (c card) facilityAction(action domain.FacilityActionConfig) []string {
 	if id := action.RecoveryProgramID; id != nil {
 		program, ok := c.program(*id)
 		if !ok {
-			return append(effects, "программа "+code(*id))
+			return append(effects, recoveryProgramLabel+code(*id))
 		}
 		var steps []string
 		for _, request := range program.Transitions {
 			steps = append(steps, c.transitionEffects(request)...)
 		}
-		effects = append(effects, "программа "+named(program.Name, program.ID)+": "+strings.Join(steps, ", "))
+		effects = append(effects, recoveryProgramLabel+named(program.Name, program.ID)+": "+strings.Join(steps, ", "))
 	}
 	return effects
 }
@@ -322,6 +325,23 @@ func (c card) runners(deviceID, transitionID string) []string {
 	runs := func(request domain.FacilityTransitionRequest) bool {
 		return request.DeviceID == deviceID && request.TransitionID == transitionID
 	}
+	runners := c.commandRunners(runs)
+	for _, program := range c.facility.RecoveryPrograms {
+		if slices.ContainsFunc(program.Transitions, runs) {
+			runners = append(runners, recoveryProgramLabel+named(program.Name, program.ID))
+		}
+	}
+	for _, condition := range c.facility.Conditions {
+		if slices.ContainsFunc(condition.Recovery, recoveryRuns(runs)) {
+			runners = append(runners, "восстановление "+quote(condition.Name))
+		}
+	}
+	return runners
+}
+
+// commandRunners lists, terminal by terminal, the commands whose facility
+// action runs a transition that runs matches.
+func (c card) commandRunners(runs func(domain.FacilityTransitionRequest) bool) []string {
 	programs := make(map[string]domain.RecoveryProgram, len(c.facility.RecoveryPrograms))
 	for _, program := range c.facility.RecoveryPrograms {
 		programs[program.ID] = program
@@ -329,37 +349,47 @@ func (c card) runners(deviceID, transitionID string) []string {
 	var runners []string
 	for _, terminal := range c.session.Terminals {
 		walkCommands(terminal.Root, func(command domain.ContentNode) {
-			if command.StateChange == nil || command.StateChange.FacilityAction == nil {
-				return
-			}
-			action := command.StateChange.FacilityAction
-			switch {
-			case action.Transitions != nil && slices.ContainsFunc(action.Transitions.Transitions, runs):
-				runners = append(runners, "команда "+quote(command.Name)+" на "+quote(terminal.Name))
-			case action.RecoveryProgramID != nil:
-				// A command that runs a recovery program runs its
-				// transitions too (FR-043).
-				if program, ok := programs[*action.RecoveryProgramID]; ok && slices.ContainsFunc(program.Transitions, runs) {
-					runners = append(runners, "команда "+quote(command.Name)+" на "+quote(terminal.Name)+
-						" (программа "+quote(program.Name)+")")
-				}
+			if runner, ok := commandRunner(terminal.Name, command, programs, runs); ok {
+				runners = append(runners, runner)
 			}
 		})
 	}
-	for _, program := range c.facility.RecoveryPrograms {
-		if slices.ContainsFunc(program.Transitions, runs) {
-			runners = append(runners, "программа "+named(program.Name, program.ID))
-		}
-	}
-	for _, condition := range c.facility.Conditions {
-		for _, recovery := range condition.Recovery {
-			if recovery.Transition != nil && runs(*recovery.Transition) {
-				runners = append(runners, "восстановление "+quote(condition.Name))
-				break
-			}
-		}
-	}
 	return runners
+}
+
+// commandRunner describes command of the terminal terminalName when its
+// facility action runs a transition that runs matches, directly or through
+// one of programs.
+func commandRunner(
+	terminalName string,
+	command domain.ContentNode,
+	programs map[string]domain.RecoveryProgram,
+	runs func(domain.FacilityTransitionRequest) bool,
+) (string, bool) {
+	if command.StateChange == nil || command.StateChange.FacilityAction == nil {
+		return "", false
+	}
+	action := command.StateChange.FacilityAction
+	runner := "команда " + quote(command.Name) + " на " + quote(terminalName)
+	switch {
+	case action.Transitions != nil && slices.ContainsFunc(action.Transitions.Transitions, runs):
+		return runner, true
+	case action.RecoveryProgramID != nil:
+		// A command that runs a recovery program runs its transitions too
+		// (FR-043).
+		if program, ok := programs[*action.RecoveryProgramID]; ok && slices.ContainsFunc(program.Transitions, runs) {
+			return runner + " (программа " + quote(program.Name) + ")", true
+		}
+	}
+	return "", false
+}
+
+// recoveryRuns returns the predicate that tells whether a fault recovery runs
+// a transition that runs matches.
+func recoveryRuns(runs func(domain.FacilityTransitionRequest) bool) func(domain.DiagnosticRecoveryReference) bool {
+	return func(recovery domain.DiagnosticRecoveryReference) bool {
+		return recovery.Transition != nil && runs(*recovery.Transition)
+	}
 }
 
 // fault describes one diagnostic condition: what it blocks and how it
@@ -448,7 +478,7 @@ func (c card) recoveryPath(recovery domain.DiagnosticRecoveryReference) (string,
 		if !ok {
 			return "", false
 		}
-		return "программа " + named(program.Name, program.ID), true
+		return recoveryProgramLabel + named(program.Name, program.ID), true
 	case recovery.PrivateOverseerAction != nil && *recovery.PrivateOverseerAction:
 		return "вручную мастером в Overseer", true
 	default:

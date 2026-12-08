@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"strings"
 
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/agent/playbooks"
@@ -79,7 +80,7 @@ func skillEntryOf(skill playbooks.Skill) skillEntry {
 // listSkills runs skills/list: the four playbooks in name order. Like
 // skills/get, it serves only clients that declare the skills extension;
 // resources/list and resources/read serve every client.
-func (h *Handler) listSkills(req *request) (result, error) {
+func (h *Handler) listSkills(_ context.Context, req *request) (result, error) {
 	if !req.meta.skills {
 		return nil, missingExtension(extensionSkills)
 	}
@@ -92,7 +93,7 @@ func (h *Handler) listSkills(req *request) (result, error) {
 }
 
 // getSkill runs skills/get for the URI of a playbook's SKILL.md.
-func (h *Handler) getSkill(req *request) (result, error) {
+func (h *Handler) getSkill(_ context.Context, req *request) (result, error) {
 	if !req.meta.skills {
 		return nil, missingExtension(extensionSkills)
 	}
@@ -109,7 +110,7 @@ func (h *Handler) getSkill(req *request) (result, error) {
 
 // listResources runs resources/list: only the playbook files. A SKILL.md is
 // named and described by its frontmatter; a reference file by its path.
-func (h *Handler) listResources(*request) (result, error) {
+func (h *Handler) listResources(context.Context, *request) (result, error) {
 	// Never nil: MCP requires the resources array even when it is empty.
 	resources := []resource{}
 	for _, skill := range h.playbooks.Skills() {
@@ -126,7 +127,7 @@ func (h *Handler) listResources(*request) (result, error) {
 }
 
 // readResource runs resources/read for a manifest URI.
-func (h *Handler) readResource(req *request) (result, error) {
+func (h *Handler) readResource(_ context.Context, req *request) (result, error) {
 	var params uriParams
 	if err := decodeParams(req, &params); err != nil {
 		return nil, err

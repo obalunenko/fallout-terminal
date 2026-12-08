@@ -81,7 +81,7 @@ type listenEnd struct {
 // client goes away or CloseAll ends it. releaseInFlight frees the request's
 // in-flight slot once the stream is admitted, because streams have their
 // own limit.
-func (h *Handler) listen(w http.ResponseWriter, req *request, releaseInFlight func()) {
+func (h *Handler) listen(ctx context.Context, w http.ResponseWriter, req *request, releaseInFlight func()) {
 	var params listenParams
 	if len(req.params) > 0 && json.Unmarshal(req.params, &params) != nil {
 		h.writeError(w, req, invalidParams("Invalid params"))
@@ -91,15 +91,15 @@ func (h *Handler) listen(w http.ResponseWriter, req *request, releaseInFlight fu
 		h.writeError(w, req, missingTasksCapability())
 		return
 	}
-	stream, ok := h.openStream(req)
+	stream, ok := h.openStream(ctx, req)
 	if !ok {
-		h.logRefusal(req.ctx, categoryStreamLimit)
+		h.logRefusal(ctx, categoryStreamLimit)
 		msg := fmt.Sprintf("Too many open listen streams: at most %d are allowed", h.cfg.MaxConnections)
 		h.writeError(w, req, newRPCError(http.StatusTooManyRequests, codeInvalidRequest, msg))
 		return
 	}
 	releaseInFlight()
-	defer h.closeStream(req, stream)
+	defer h.closeStream(ctx, req, stream)
 
 	header := w.Header()
 	header.Set("Content-Type", "text/event-stream")
@@ -131,7 +131,7 @@ func (h *Handler) listen(w http.ResponseWriter, req *request, releaseInFlight fu
 	}
 	for {
 		select {
-		case <-req.ctx.Done():
+		case <-ctx.Done():
 			return
 		case <-stream.closing:
 			end := response{JSONRPC: "2.0", ID: req.id, Result: listenEnd{
@@ -175,7 +175,7 @@ func writeEvent(w http.ResponseWriter, controller *http.ResponseController, v an
 
 // openStream registers a stream for req. It reports false when
 // MaxConnections streams are already open.
-func (h *Handler) openStream(req *request) (*listenStream, bool) {
+func (h *Handler) openStream(ctx context.Context, req *request) (*listenStream, bool) {
 	closing := make(chan struct{})
 	stream := &listenStream{
 		id:         newStreamID(),
@@ -194,7 +194,7 @@ func (h *Handler) openStream(req *request) (*listenStream, bool) {
 	open := len(h.streams.open)
 	h.streams.mu.Unlock()
 
-	h.emit(req.ctx, recordConnectionOpened, map[string]any{"stream_id": stream.id, "open_streams": open})
+	h.emit(ctx, recordConnectionOpened, map[string]any{"stream_id": stream.id, "open_streams": open})
 	h.notifyStreams()
 	return stream, true
 }
@@ -207,14 +207,14 @@ func newStreamID() string {
 	return hex.EncodeToString(raw[:])
 }
 
-func (h *Handler) closeStream(req *request, stream *listenStream) {
+func (h *Handler) closeStream(ctx context.Context, req *request, stream *listenStream) {
 	h.streams.mu.Lock()
 	delete(h.streams.open, stream)
 	open := len(h.streams.open)
 	h.streams.mu.Unlock()
 
 	// The request context has usually ended by now; the record must not.
-	h.emit(context.WithoutCancel(req.ctx), recordConnectionClosed, map[string]any{"stream_id": stream.id, "open_streams": open})
+	h.emit(context.WithoutCancel(ctx), recordConnectionClosed, map[string]any{"stream_id": stream.id, "open_streams": open})
 	h.notifyStreams()
 }
 

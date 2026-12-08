@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -62,7 +63,7 @@ func taskStoreError(err error) error {
 
 // getTask runs tasks/get. Reading a task records the poll that keeps an
 // event wait or a dialog confirmation alive.
-func (h *Handler) getTask(req *request) (result, error) {
+func (h *Handler) getTask(_ context.Context, req *request) (result, error) {
 	params, err := taskRequest(req)
 	if err != nil {
 		return nil, err
@@ -107,7 +108,7 @@ func detailedTaskOf(task agent.Task) (*detailedTask, error) {
 // updateTask runs tasks/update. Only the answer to the outstanding
 // confirm-<n> key counts: keys of another form are ignored here, and the
 // agent ignores confirm keys that are not outstanding.
-func (h *Handler) updateTask(req *request) (result, error) {
+func (h *Handler) updateTask(ctx context.Context, req *request) (result, error) {
 	params, err := taskRequest(req)
 	if err != nil {
 		return nil, err
@@ -136,7 +137,7 @@ func (h *Handler) updateTask(req *request) (result, error) {
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(decisions)) {
-		if err := ops.Respond(req.ctx, params.TaskID, key, decisions[key]); err != nil {
+		if err := ops.Respond(ctx, params.TaskID, key, decisions[key]); err != nil {
 			return nil, taskStoreError(err)
 		}
 	}
@@ -145,7 +146,7 @@ func (h *Handler) updateTask(req *request) (result, error) {
 
 // cancelTask runs tasks/cancel. Cancellation is cooperative: an event wait
 // or session check stops, and a confirmation ends WITHDRAWN.
-func (h *Handler) cancelTask(req *request) (result, error) {
+func (h *Handler) cancelTask(_ context.Context, req *request) (result, error) {
 	params, err := taskRequest(req)
 	if err != nil {
 		return nil, err

@@ -253,17 +253,9 @@ func parseFrontmatter(text string) (Frontmatter, error) {
 		if line == "" {
 			continue
 		}
-		indented := strings.HasPrefix(line, "  ")
-		key, value, err := parseFrontmatterEntry(strings.TrimPrefix(line, "  "))
+		qualified, value, err := parseQualifiedFrontmatterEntry(line, inMetadata)
 		if err != nil {
 			return Frontmatter{}, fmt.Errorf("frontmatter line %d: %w", i+1, err)
-		}
-		if indented && !inMetadata {
-			return Frontmatter{}, fmt.Errorf("frontmatter line %d: unexpected indentation", i+1)
-		}
-		qualified := key
-		if indented {
-			qualified = "metadata." + key
 		}
 		if seen[qualified] {
 			return Frontmatter{}, fmt.Errorf("frontmatter line %d: duplicate key %q", i+1, qualified)
@@ -293,6 +285,25 @@ func parseFrontmatter(text string) (Frontmatter, error) {
 		}
 	}
 	return frontmatter, nil
+}
+
+// parseQualifiedFrontmatterEntry parses a non-empty frontmatter line into its
+// qualified key and value: a line indented by two spaces is an entry of the
+// metadata mapping, allowed only while inMetadata, and its key is prefixed
+// with "metadata.".
+func parseQualifiedFrontmatterEntry(line string, inMetadata bool) (string, *string, error) {
+	indented := strings.HasPrefix(line, "  ")
+	key, value, err := parseFrontmatterEntry(strings.TrimPrefix(line, "  "))
+	if err != nil {
+		return "", nil, err
+	}
+	if indented && !inMetadata {
+		return "", nil, errors.New("unexpected indentation")
+	}
+	if indented {
+		key = "metadata." + key
+	}
+	return key, value, nil
 }
 
 // parseFrontmatterEntry splits "key: scalar" or "key:" (a mapping start, with

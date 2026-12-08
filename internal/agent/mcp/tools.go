@@ -95,7 +95,7 @@ type listToolsResult struct {
 
 // listTools lists the tools that have a handler, in catalogue order, with no
 // pagination.
-func (h *Handler) listTools(*request) (result, error) {
+func (h *Handler) listTools(context.Context, *request) (result, error) {
 	registered := h.service.ListTools()
 	tools := make([]toolDefinition, 0, len(registered))
 	for _, tool := range registered {
@@ -196,7 +196,7 @@ func decodeElicitResult(raw json.RawMessage) (elicitResult, error) {
 
 // callTool runs tools/call: a fresh call, or an MRTR retry that carries
 // requestState and the dialog's answer.
-func (h *Handler) callTool(req *request) (result, error) {
+func (h *Handler) callTool(ctx context.Context, req *request) (result, error) {
 	var params callToolParams
 	if err := decodeParams(req, &params); err != nil {
 		// Check 8 matched the body's tool name to Mcp-Name, so it is a
@@ -205,14 +205,14 @@ func (h *Handler) callTool(req *request) (result, error) {
 			Name string `json:"name"`
 		}
 		_ = json.Unmarshal(req.params, &named)
-		h.service.RefuseCall(req.ctx, named.Name, agent.CallInvalidParams)
+		h.service.RefuseCall(ctx, named.Name, agent.CallInvalidParams)
 		return nil, err
 	}
 	if params.Name == "" {
 		return nil, invalidParams("Invalid params: missing tool name")
 	}
 	if a := bytes.TrimSpace(params.Arguments); len(a) > 0 && a[0] != '{' && !bytes.Equal(a, []byte("null")) {
-		h.service.RefuseCall(req.ctx, params.Name, agent.CallInvalidParams)
+		h.service.RefuseCall(ctx, params.Name, agent.CallInvalidParams)
 		return nil, invalidParams("Invalid params: arguments must be an object")
 	}
 	call := agent.ToolCall{
@@ -222,14 +222,14 @@ func (h *Handler) callTool(req *request) (result, error) {
 		ClientInfo:   req.meta.clientInfo,
 	}
 	if params.RequestState != nil {
-		continuation, err := h.continuation(req.ctx, params)
+		continuation, err := h.continuation(ctx, params)
 		if err != nil {
 			return nil, err
 		}
 		call.Continuation = continuation
 	}
 
-	outcome, err := h.service.CallTool(req.ctx, call)
+	outcome, err := h.service.CallTool(ctx, call)
 	switch {
 	case errors.Is(err, agent.ErrUnknownTool):
 		return nil, invalidParams("Invalid params: unknown tool " + params.Name)
