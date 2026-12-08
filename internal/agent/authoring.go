@@ -301,15 +301,15 @@ func (b *stepBuilder) putTerminal(settings *agentv1.TerminalSettings) error {
 	return nil
 }
 
-// authoringNoTerminalFormat refuses a change to a terminal the candidate
+// stepNoTerminalFormat refuses a change to a terminal the candidate
 // does not have, given its ID.
-const authoringNoTerminalFormat = "терминала с ID %q нет."
+const stepNoTerminalFormat = "терминала с ID %q нет."
 
 func (b *stepBuilder) deleteTerminal(id string) error {
 	candidate := &b.step.candidate
 	terminal := terminalByID(candidate, id)
 	if terminal == nil {
-		return b.notFound(authoringNoTerminalFormat, id)
+		return b.notFound(stepNoTerminalFormat, id)
 	}
 	b.target(id)
 	b.effect("Удалить терминал " + Quote(terminal.Name) + " со всем содержимым")
@@ -398,7 +398,7 @@ func (b *stepBuilder) putNodeTerminal(id string) (*domain.Terminal, error) {
 	if strings.TrimSpace(id) == "" {
 		return nil, b.invalid("укажите terminal_id.")
 	}
-	return nil, b.notFound(authoringNoTerminalFormat, id)
+	return nil, b.notFound(stepNoTerminalFormat, id)
 }
 
 // putNodeDestination returns the folder of terminal that put_node puts its
@@ -525,7 +525,7 @@ func (b *stepBuilder) insertNode(folder *domain.ContentNode, node domain.Content
 func (b *stepBuilder) deleteNode(terminalID, nodeID string) error {
 	terminal := terminalByID(&b.step.candidate, terminalID)
 	if terminal == nil {
-		return b.notFound(authoringNoTerminalFormat, terminalID)
+		return b.notFound(stepNoTerminalFormat, terminalID)
 	}
 	if nodeID == "root" {
 		return b.invalid("главное меню терминала удалить нельзя.")

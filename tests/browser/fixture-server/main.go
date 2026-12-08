@@ -71,6 +71,8 @@ const (
 )
 
 const (
+	// fixtureContentTypeHeader is the Content-Type header name.
+	fixtureContentTypeHeader = "Content-Type"
 	// fixtureJSONContentType is the content type of every JSON response.
 	fixtureJSONContentType = "application/json"
 	// fixtureAgentSaveCorrelationID correlates every Claude authoring step.
@@ -4549,7 +4551,7 @@ func serveFixtureJSON[T any](invalid string, answer func(context.Context, T) any
 			http.Error(response, invalid, http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(answer(request.Context(), payload))
 	}
 }
@@ -4764,7 +4766,7 @@ func run(ctx context.Context) error {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /__fixture/desktop-api", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
 		_, _ = fmt.Fprint(response, `<!doctype html><meta charset="utf-8">
 <script type="importmap">{"imports":{"@wailsio/runtime":"/__fixture/desktop-bindings.js","/bindings/github.com/obalunenko/Fallout-Terminal/v2/desktopservice.js":"/__fixture/desktop-bindings.js"}}</script>
 <script type="module" src="/__fixture/desktop-api.js"></script>`)
@@ -4782,7 +4784,7 @@ func run(ctx context.Context) error {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/facility-diagnostics/overseer.js", func(response http.ResponseWriter, _ *http.Request) {
@@ -4792,7 +4794,7 @@ func run(ctx context.Context) error {
 			return
 		}
 		script := strings.Replace(string(raw), `>ОДОБРИТЬ</button>`, `>ПОДТВЕРДИТЬ</button>`, 1)
-		response.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/javascript; charset=utf-8")
 		_, _ = response.Write([]byte(script))
 	})
 	mux.HandleFunc("POST /__fixture/player-management/reset", func(response http.ResponseWriter, _ *http.Request) {
@@ -4800,7 +4802,7 @@ func run(ctx context.Context) error {
 		response.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /__fixture/player-management/state", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(playerManagementStore.snapshot())
 	})
 	mux.HandleFunc("POST /__fixture/player-management/add", func(response http.ResponseWriter, request *http.Request) {
@@ -4811,7 +4813,7 @@ func run(ctx context.Context) error {
 			http.Error(response, "invalid player profile", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(playerManagementStore.add(payload))
 	})
 	mux.HandleFunc("POST /__fixture/player-management/update", func(response http.ResponseWriter, request *http.Request) {
@@ -4822,7 +4824,7 @@ func run(ctx context.Context) error {
 			http.Error(response, "invalid player profile", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(playerManagementStore.update(payload))
 	})
 	mux.HandleFunc("POST /__fixture/player-management/delete", func(response http.ResponseWriter, request *http.Request) {
@@ -4833,7 +4835,7 @@ func run(ctx context.Context) error {
 			http.Error(response, "invalid player deletion", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(playerManagementStore.delete(payload))
 	})
 	mux.HandleFunc("POST /__fixture/player-management/set-broadcast", func(response http.ResponseWriter, request *http.Request) {
@@ -4846,7 +4848,7 @@ func run(ctx context.Context) error {
 			http.Error(response, "invalid broadcast state", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(playerManagementStore.setBroadcast(*payload.Active))
 	})
 	mux.HandleFunc("POST /__fixture/player-management/fail-next-save", func(response http.ResponseWriter, request *http.Request) {
@@ -4858,7 +4860,7 @@ func run(ctx context.Context) error {
 		response.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /__fixture/player-management/advance-revision", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(playerManagementStore.advanceRevision())
 	})
 	mux.HandleFunc("GET /__fixture/public-access-settings", func(response http.ResponseWriter, _ *http.Request) {
@@ -4872,7 +4874,7 @@ func run(ctx context.Context) error {
 <script type="importmap">{"imports":{"@wailsio/runtime":"/__fixture/desktop-bindings.js","/bindings/github.com/obalunenko/Fallout-Terminal/v2/desktopservice.js":"/__fixture/desktop-bindings.js"}}</script>`, 1)
 		page = strings.Replace(page, `class="start-screen" id="startScreen"`, `class="start-screen" id="startScreen" style="display:none"`, 1)
 		page = strings.Replace(page, `id="mainLayout" style="display:none"`, `id="mainLayout" style="display:flex"`, 1)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
 		_, _ = response.Write([]byte(page))
 	})
 	// agent-access serves the Overseer as it launches: the start screen, with
@@ -4885,7 +4887,7 @@ func run(ctx context.Context) error {
 		}
 		page := strings.Replace(string(raw), `<head>`, `<head>
 <script type="importmap">{"imports":{"@wailsio/runtime":"/__fixture/desktop-bindings.js","/bindings/github.com/obalunenko/Fallout-Terminal/v2/desktopservice.js":"/__fixture/desktop-bindings.js"}}</script>`, 1)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("POST /__fixture/runtime-logs/seed", func(response http.ResponseWriter, request *http.Request) {
@@ -4926,7 +4928,7 @@ func run(ctx context.Context) error {
 			http.Error(response, "retained-log fixture is unavailable", http.StatusNotFound)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(struct {
 			Path     string `json:"path"`
 			Contents string `json:"contents"`
@@ -4943,7 +4945,7 @@ func run(ctx context.Context) error {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("POST /__fixture/state-changing-command-authoring/reset", func(response http.ResponseWriter, _ *http.Request) {
@@ -4951,7 +4953,7 @@ func run(ctx context.Context) error {
 		response.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-authoring/session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(authoringStore.snapshot())
 	})
 	mux.HandleFunc("POST /__fixture/state-changing-command-authoring/save", func(response http.ResponseWriter, request *http.Request) {
@@ -4960,7 +4962,7 @@ func run(ctx context.Context) error {
 			http.Error(response, "invalid authoring session", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(authoringStore.save(session))
 	})
 	mux.HandleFunc("POST /__fixture/state-changing-command-authoring/reset-command", func(response http.ResponseWriter, request *http.Request) {
@@ -4969,7 +4971,7 @@ func run(ctx context.Context) error {
 			http.Error(response, "invalid reset-command request", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(authoringStore.resetCommand(payload))
 	})
 	mux.HandleFunc("GET /__fixture/terminal-grouping/overseer", func(response http.ResponseWriter, _ *http.Request) {
@@ -4983,11 +4985,11 @@ func run(ctx context.Context) error {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/terminal-grouping/desktop-bindings.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/javascript; charset=utf-8")
 		_, _ = fmt.Fprint(response, `import { authoringOperations } from "/__fixture/authoring-operations.js";
 export * from "/__fixture/desktop-bindings.js";
 
@@ -5064,11 +5066,11 @@ export async function RequestTerminalActivation(payload) {
 		response.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /__fixture/terminal-grouping/session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(terminalGroupingStore.persistedSnapshot())
 	})
 	mux.HandleFunc("GET /__fixture/terminal-grouping/open-session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(terminalGroupingStore.activeSnapshot())
 	})
 	mux.HandleFunc("POST /__fixture/terminal-grouping/save-authoring", func(response http.ResponseWriter, request *http.Request) {
@@ -5077,7 +5079,7 @@ export async function RequestTerminalActivation(payload) {
 			http.Error(response, "invalid terminal-grouping authoring save", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(terminalGroupingStore.saveAuthoring(payload))
 	})
 	mux.HandleFunc("POST /__fixture/terminal-grouping/describe", func(response http.ResponseWriter, request *http.Request) {
@@ -5086,7 +5088,7 @@ export async function RequestTerminalActivation(payload) {
 			http.Error(response, "invalid terminal-grouping presentation request", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(terminalGroupingStore.describe(payload))
 	})
 	mux.HandleFunc("GET /__fixture/terminal-grouping/status", func(response http.ResponseWriter, _ *http.Request) {
@@ -5094,11 +5096,11 @@ export async function RequestTerminalActivation(payload) {
 		if terminalGroupingStore.orderedNavigation() {
 			coordination = service.Snapshot()
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(terminalGroupingStore.runtimeStatus(coordination))
 	})
 	mux.HandleFunc("GET /__fixture/terminal-grouping/navigation-state", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(terminalGroupingStore.navigationState(service.Snapshot()))
 	})
 	mux.HandleFunc("POST /__fixture/terminal-grouping/activate-terminal", func(response http.ResponseWriter, request *http.Request) {
@@ -5123,7 +5125,7 @@ export async function RequestTerminalActivation(payload) {
 			result["status"] = "decision-required"
 			result["switchId"] = state.PendingSwitch.SwitchID
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("POST /__fixture/terminal-grouping/resolve-navigation", func(response http.ResponseWriter, request *http.Request) {
@@ -5140,7 +5142,7 @@ export async function RequestTerminalActivation(payload) {
 		if err != nil {
 			result["error"] = err.Error()
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("POST /__fixture/terminal-grouping/resolve-command", func(response http.ResponseWriter, request *http.Request) {
@@ -5157,7 +5159,7 @@ export async function RequestTerminalActivation(payload) {
 		if err != nil {
 			result["error"] = err.Error()
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("POST /__fixture/terminal-grouping/replace-groups", func(response http.ResponseWriter, request *http.Request) {
@@ -5172,7 +5174,7 @@ export async function RequestTerminalActivation(payload) {
 		if result.OK && result.Session != nil {
 			navigationCatalog.replace(*result.Session)
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	// agent-replace-groups replaces the groups as Claude's
@@ -5190,7 +5192,7 @@ export async function RequestTerminalActivation(payload) {
 		if replaced.Result.OK && replaced.Result.Session != nil {
 			navigationCatalog.replace(*replaced.Result.Session)
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(replaced)
 	})
 	// agent-save saves a Claude step as the agent port does and returns the
@@ -5203,7 +5205,7 @@ export async function RequestTerminalActivation(payload) {
 			http.Error(response, fixtureInvalidAgentSave, http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(terminalGroupingStore.agentSave(payload))
 	})
 	mux.HandleFunc("POST /__fixture/terminal-grouping/advance-revisions", func(response http.ResponseWriter, request *http.Request) {
@@ -5229,11 +5231,11 @@ export async function RequestTerminalActivation(payload) {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/terminal-navigation/session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(navigationCatalog.snapshot())
 	})
 	mux.HandleFunc("POST /__fixture/terminal-navigation/save", func(response http.ResponseWriter, request *http.Request) {
@@ -5250,7 +5252,7 @@ export async function RequestTerminalActivation(payload) {
 		}
 		navigationCatalog.replace(candidate)
 		navigationProjectionRevision.Add(1)
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(map[string]any{"ok": true, "revision": navigationProjectionRevision.Load()})
 	})
 	mux.HandleFunc("GET /__fixture/terminal-navigation/state", func(response http.ResponseWriter, _ *http.Request) {
@@ -5265,7 +5267,7 @@ export async function RequestTerminalActivation(payload) {
 				TargetTerminalID: "security", TargetTerminalName: "Терминал охраны",
 			}
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(state)
 	})
 	mux.HandleFunc("POST /__fixture/terminal-navigation/reset", func(response http.ResponseWriter, _ *http.Request) {
@@ -5319,7 +5321,7 @@ export async function RequestTerminalActivation(payload) {
 		} else if pending := service.Snapshot().PendingCommandExecution; pending != nil && pending.RequestID == payload.RequestID {
 			resolved, _, _, resolveErr := service.ResolveCommandExecution(request.Context(), payload.RequestID, domain.CommandExecutionDecision(payload.Decision))
 			if resolveErr != nil {
-				response.Header().Set("Content-Type", fixtureJSONContentType)
+				response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 				_ = json.NewEncoder(response).Encode(map[string]any{"ok": false, "error": resolveErr.Error(), "state": resolved})
 				return
 			}
@@ -5331,14 +5333,14 @@ export async function RequestTerminalActivation(payload) {
 			}
 			resolved, resolveErr := service.ResolveTerminalNavigation(payload.RequestID, decision)
 			if resolveErr != nil {
-				response.Header().Set("Content-Type", fixtureJSONContentType)
+				response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 				_ = json.NewEncoder(response).Encode(map[string]any{"ok": false, "error": resolveErr.Error(), "state": resolved})
 				return
 			}
 			state = resolved
 		}
 		state.Revision += navigationProjectionRevision.Load()
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(map[string]any{"ok": true, "state": state})
 	})
 	mux.HandleFunc("POST /__fixture/terminal-navigation/switch-source", func(response http.ResponseWriter, _ *http.Request) {
@@ -5439,7 +5441,7 @@ export async function RequestTerminalActivation(payload) {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-approval/state", func(response http.ResponseWriter, _ *http.Request) {
@@ -5447,16 +5449,16 @@ export async function RequestTerminalActivation(payload) {
 		if state.PendingCommandExecution != nil {
 			state.PendingCommandExecution.RequestID = fixtureApprovalRequestID
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(state)
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-approval/session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(approvalStore.session())
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-approval/audit", func(response http.ResponseWriter, _ *http.Request) {
 		executeWrites, completed := approvalStore.audit()
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(map[string]any{
 			"executeWrites": executeWrites,
 			"completed":     completed,
@@ -5505,7 +5507,7 @@ export async function RequestTerminalActivation(payload) {
 		if resolveErr != nil {
 			result["error"] = resolveErr.Error()
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-sync/overseer", func(response http.ResponseWriter, _ *http.Request) {
@@ -5519,16 +5521,16 @@ export async function RequestTerminalActivation(payload) {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-sync/state", func(response http.ResponseWriter, _ *http.Request) {
 		state := service.Snapshot()
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(state)
 	})
 	mux.HandleFunc("GET /__fixture/state-changing-command-sync/session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(approvalStore.syncSession())
 	})
 	mux.HandleFunc("POST /__fixture/state-changing-command-sync/reset", func(response http.ResponseWriter, _ *http.Request) {
@@ -5579,7 +5581,7 @@ export async function RequestTerminalActivation(payload) {
 		if resolveErr != nil {
 			result["error"] = resolveErr.Error()
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("POST /__fixture/state-changing-command-sync/switch-away", func(response http.ResponseWriter, _ *http.Request) {
@@ -5616,7 +5618,7 @@ export async function RequestTerminalActivation(payload) {
 		if service.Snapshot().PendingCommandExecution != nil {
 			pendingRequests = 1
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(map[string]any{
 			"executeWrites":   executeWrites,
 			"pendingRequests": pendingRequests,
@@ -5634,11 +5636,11 @@ export async function RequestTerminalActivation(payload) {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/facility-diagnostics/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/facility-diagnostics/desktop-bindings.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/javascript; charset=utf-8")
 		_, _ = fmt.Fprint(response, `import * as base from "/__fixture/desktop-bindings.js";
 export * from "/__fixture/desktop-bindings.js";
 
@@ -5749,15 +5751,15 @@ export async function ResolveCommandExecution(payload) {
 			http.Error(response, "facility diagnostic fixture is inactive", http.StatusConflict)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(session)
 	})
 	mux.HandleFunc("GET /__fixture/facility-diagnostics/coordination", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(service.Snapshot())
 	})
 	mux.HandleFunc("GET /__fixture/facility-diagnostics/state", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityDiagnosticState.snapshot())
 	})
 	mux.HandleFunc("POST /__fixture/facility-diagnostics/replay-projection", func(response http.ResponseWriter, _ *http.Request) {
@@ -5816,7 +5818,7 @@ export async function ResolveCommandExecution(payload) {
 		if resolveErr != nil {
 			result["error"] = "facility diagnostic decision failed"
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	// set-condition-active is the Overseer's fault switch,
@@ -5850,7 +5852,7 @@ export async function ResolveCommandExecution(payload) {
 			http.Error(response, err.Error(), http.StatusConflict)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/overseer", func(response http.ResponseWriter, _ *http.Request) {
@@ -5864,11 +5866,11 @@ export async function ResolveCommandExecution(payload) {
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/desktop-bindings.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/javascript; charset=utf-8")
 		_, _ = fmt.Fprint(response, `import * as base from "/__fixture/desktop-bindings.js";
 import { authoringOperations } from "/__fixture/authoring-operations.js";
 export * from "/__fixture/desktop-bindings.js";
@@ -5991,22 +5993,22 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/status", func(response http.ResponseWriter, _ *http.Request) {
 		opened := facilityAuthoringState.opened()
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(map[string]uint64{
 			"sessionRevision": opened.SessionRevision, "authoringRevision": opened.AuthoringRevision,
 		})
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/open-session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.opened())
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/session", func(response http.ResponseWriter, _ *http.Request) {
 		session, _ := facilityAuthoringState.sessionSnapshot()
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(session)
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/state", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.snapshot())
 	})
 	mux.HandleFunc("POST /__fixture/facility-authoring/inspect", func(response http.ResponseWriter, request *http.Request) {
@@ -6017,7 +6019,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, "invalid facility dependency inspection", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.inspect(payload))
 	})
 	// save seeds the session for a journey; the Overseer saves through
@@ -6030,7 +6032,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, "invalid facility authoring seed", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.seed(payload))
 	})
 	mux.HandleFunc("POST /__fixture/facility-authoring/save-authoring", func(response http.ResponseWriter, request *http.Request) {
@@ -6041,7 +6043,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, "invalid facility authoring save", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.saveAuthoring(payload))
 	})
 	// agent-save saves a Claude step as the agent port does and returns the
@@ -6054,13 +6056,13 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, fixtureInvalidAgentSave, http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.agentSave(payload))
 	})
 	// check-session is the Overseer's CheckSession: the session check of the
 	// canonical session with the demo roster loaded.
 	mux.HandleFunc("GET /__fixture/facility-authoring/check-session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.checkSession(demoRoster))
 	})
 	// agent-open opens a session as Claude's open_session does and returns
@@ -6078,7 +6080,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, err.Error(), http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(event)
 	})
 	// agent-link links a player configuration as Claude's open_player_config
@@ -6101,7 +6103,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, err.Error(), http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(event)
 	})
 	mux.HandleFunc("POST /__fixture/facility-authoring/describe", func(response http.ResponseWriter, request *http.Request) {
@@ -6112,7 +6114,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, "invalid facility presentation request", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.describe(payload))
 	})
 	mux.HandleFunc("POST /__fixture/facility-authoring/next-operation", func(response http.ResponseWriter, request *http.Request) {
@@ -6136,7 +6138,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, "invalid facility preview", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.preview(liveService, payload))
 	})
 	mux.HandleFunc("POST /__fixture/facility-authoring/reset-device", func(response http.ResponseWriter, request *http.Request) {
@@ -6147,7 +6149,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, "invalid facility device reset", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.resetDevice(payload))
 	})
 	mux.HandleFunc("POST /__fixture/facility-authoring/reset-scene", func(response http.ResponseWriter, request *http.Request) {
@@ -6158,7 +6160,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, "invalid scene reset", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.resetScene(payload))
 	})
 	mux.HandleFunc("POST /__fixture/facility-authoring/apply-transition", serveFixtureJSON(
@@ -6204,7 +6206,7 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, resolveErr.Error(), http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	// player-entry is a controller opening an entry: a fault that blocks
@@ -6225,15 +6227,15 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 			http.Error(response, readErr.Error(), http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(map[string]bool{"refused": refused})
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/player-session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.playerSession())
 	})
 	mux.HandleFunc("GET /__fixture/facility-authoring/coordination", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityAuthoringState.coordination())
 	})
 
@@ -6248,11 +6250,11 @@ export const SetFacilityConditionActive = payload => post("set-condition-active"
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/facility-diagnostics/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/facility-player-state/desktop-bindings.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/javascript; charset=utf-8")
 		_, _ = fmt.Fprint(response, `import * as base from "/__fixture/desktop-bindings.js";
 import { authoringOperations } from "/__fixture/authoring-operations.js";
 export * from "/__fixture/desktop-bindings.js";
@@ -6405,11 +6407,11 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 		response.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /__fixture/facility-player-state/session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityPlayerState.opened().Session)
 	})
 	mux.HandleFunc("GET /__fixture/facility-player-state/open-session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityPlayerState.opened())
 	})
 	mux.HandleFunc("POST /__fixture/facility-player-state/save-authoring", func(response http.ResponseWriter, request *http.Request) {
@@ -6431,7 +6433,7 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 			})
 			result = *operation
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	// agent-save saves a Claude step as the agent port does: through the
@@ -6461,7 +6463,7 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 				},
 			}
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(saved)
 	})
 	mux.HandleFunc("POST /__fixture/facility-player-state/reset-scene", func(response http.ResponseWriter, request *http.Request) {
@@ -6473,7 +6475,7 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 			return
 		}
 		_, operation, _ := service.ResetScene(request.Context(), payload.control())
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(operation)
 	})
 	mux.HandleFunc("POST /__fixture/facility-player-state/apply-transition", serveFixtureJSON(
@@ -6505,7 +6507,7 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 			http.Error(response, "invalid shared facility presentation request", http.StatusBadRequest)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityPlayerState.describe(payload))
 	})
 	mux.HandleFunc("GET /__fixture/facility-player-state/coordination", func(response http.ResponseWriter, _ *http.Request) {
@@ -6514,11 +6516,11 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 			http.Error(response, stateErr.Error(), http.StatusInternalServerError)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(state)
 	})
 	mux.HandleFunc("GET /__fixture/facility-player-state/state", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityPlayerState.snapshot())
 	})
 	mux.HandleFunc("POST /__fixture/facility-player-state/resolve", func(response http.ResponseWriter, request *http.Request) {
@@ -6544,7 +6546,7 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 		} else if !ok {
 			result["error"] = "facility command could not change shared state"
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("POST /__fixture/facility-player-state/repeat-current-decision", func(response http.ResponseWriter, request *http.Request) {
@@ -6555,7 +6557,7 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 				"facilityResult": facilityPlayerState.recordDuplicate(pending.RequestID),
 				"error":          "facility command decision failed",
 			}
-			response.Header().Set("Content-Type", fixtureJSONContentType)
+			response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 			_ = json.NewEncoder(response).Encode(result)
 			return
 		}
@@ -6568,7 +6570,7 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 		if resolveErr != nil {
 			result["error"] = "facility command decision failed"
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(result)
 	})
 	mux.HandleFunc("POST /__fixture/facility-player-state/activate-terminal", func(response http.ResponseWriter, request *http.Request) {
@@ -6676,11 +6678,11 @@ export const SetFacilityConditionActive = payload => playChange("set-condition-a
 		page = strings.ReplaceAll(page, `./overseer.css`, `/__fixture/overseer.css`)
 		page = strings.ReplaceAll(page, `./overseer.js`, `/__fixture/overseer.js`)
 		page = strings.ReplaceAll(page, `./desktop-api.js`, `/__fixture/desktop-api.js`)
-		response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/html; charset=utf-8")
 		_, _ = response.Write([]byte(page))
 	})
 	mux.HandleFunc("GET /__fixture/facility-lifecycle/desktop-bindings.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/javascript; charset=utf-8")
 		_, _ = fmt.Fprint(response, `import * as base from "/__fixture/desktop-bindings.js";
 export * from "/__fixture/desktop-bindings.js";
 
@@ -6767,15 +6769,15 @@ export async function OpenSession() {
 		response.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /__fixture/facility-lifecycle/session", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityLifecycleState.loadedSession())
 	})
 	mux.HandleFunc("GET /__fixture/facility-lifecycle/coordination", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(service.Snapshot())
 	})
 	mux.HandleFunc("GET /__fixture/facility-lifecycle/state", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(facilityLifecycleState.snapshot(service))
 	})
 	mux.HandleFunc("POST /__fixture/facility-lifecycle/stop-start-broadcast", func(response http.ResponseWriter, _ *http.Request) {
@@ -6814,7 +6816,7 @@ export async function OpenSession() {
 		http.ServeFile(response, request, "fixtures/desktop-bindings.js")
 	})
 	mux.HandleFunc("GET /__fixture/authoring-operations.js", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		response.Header().Set(fixtureContentTypeHeader, "text/javascript; charset=utf-8")
 		_, _ = fmt.Fprint(response, fixtureAuthoringOperationsScript)
 	})
 	mux.HandleFunc("POST /__fixture/reset", func(response http.ResponseWriter, _ *http.Request) {
@@ -6860,7 +6862,7 @@ export async function OpenSession() {
 			http.Error(response, err.Error(), http.StatusConflict)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(map[string]any{
 			"controllerSessionId": target,
 			"revision":            updated.Revision,
@@ -6979,15 +6981,15 @@ export async function OpenSession() {
 			http.NotFound(response, request)
 			return
 		}
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(snapshot)
 	})
 	mux.HandleFunc("POST /__fixture/public-access/recover", func(response http.ResponseWriter, _ *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(edge.publicRecovery())
 	})
 	mux.HandleFunc("GET /__fixture/edge/status", func(response http.ResponseWriter, request *http.Request) {
-		response.Header().Set("Content-Type", fixtureJSONContentType)
+		response.Header().Set(fixtureContentTypeHeader, fixtureJSONContentType)
 		_ = json.NewEncoder(response).Encode(fixtureEdgeStatus{
 			AuthBoundary: "application-ingress", Upstream: "http://" + fixtureAddress,
 			Active: edge.active.Load(), AuthorizationForwarded: request.Header.Get("Authorization") != "",
