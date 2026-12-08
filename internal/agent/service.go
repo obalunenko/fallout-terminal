@@ -682,19 +682,7 @@ func (s *Service) finish(tool Tool, correlationID string, result proto.Message, 
 	m := result.ProtoReflect()
 	if fd := messageField(m, "outcome", actionOutcomeName); fd != nil {
 		outcome := m.Mutable(fd).Message().Interface().(*agentv1.ActionOutcome)
-		asked := confirmation != agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_UNSPECIFIED
-		outcome.Applied = detail == nil && (!asked || confirmation == agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED)
-		// A batch that stopped part way changed state without asking, so it
-		// needed no confirmation either.
-		if _, partial := partlyApplied(result); !asked && (detail == nil || partial) {
-			confirmation = agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_NOT_REQUIRED
-		}
-		outcome.Confirmation = confirmation
-		outcome.Error = detail
-		outcome.CorrelationId = correlationID
-		if effects != nil {
-			outcome.Effects = slices.Clone(effects)
-		}
+		finishActionOutcome(outcome, result, correlationID, detail, confirmation, effects)
 	} else if detail != nil {
 		fd := messageField(m, "error", agentErrorName)
 		if fd == nil {
@@ -707,6 +695,29 @@ func (s *Service) finish(tool Tool, correlationID string, result proto.Message, 
 	}
 	redactHacking(m)
 	return Complete{Result: result, Error: detail}
+}
+
+// finishActionOutcome fills outcome, the outcome of result, a state-changing
+// tool's result, for finish: whether it applied, the confirmation, which is
+// NOT_REQUIRED for a call that changed state without asking, the error
+// detail, the call's correlationID, and effects when they are set.
+func finishActionOutcome(
+	outcome *agentv1.ActionOutcome, result proto.Message, correlationID string,
+	detail *agentv1.AgentError, confirmation agentv1.ConfirmationOutcome, effects []string,
+) {
+	asked := confirmation != agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_UNSPECIFIED
+	outcome.Applied = detail == nil && (!asked || confirmation == agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_CONFIRMED)
+	// A batch that stopped part way changed state without asking, so it
+	// needed no confirmation either.
+	if _, partial := partlyApplied(result); !asked && (detail == nil || partial) {
+		confirmation = agentv1.ConfirmationOutcome_CONFIRMATION_OUTCOME_NOT_REQUIRED
+	}
+	outcome.Confirmation = confirmation
+	outcome.Error = detail
+	outcome.CorrelationId = correlationID
+	if effects != nil {
+		outcome.Effects = slices.Clone(effects)
+	}
 }
 
 // decodeArguments decodes raw strictly into the tool's request type: unknown

@@ -345,39 +345,48 @@ const (
 func (h *actionHistory) recordReturnsLocked(previous, current Snapshot) {
 	before, after := h.pendingReturn(previous), h.pendingReturn(current)
 	if before != nil && (after == nil || after.RequestID != before.RequestID) {
-		outcome, reason := returnSuperseded, ""
-		switch current.ActiveTerminalID() {
-		case before.TargetTerminalID:
-			// An approved return takes the route's last point off; the GM
-			// showing the target by hand drops the whole route. A route of
-			// one point ends empty either way, so that case reads as
-			// approved (research R9).
-			if route := previous.ReturnRoute; len(route) > 0 && slices.Equal(route[:len(route)-1], current.ReturnRoute) &&
-				previous.FacilityRevision() == current.FacilityRevision() {
-				outcome = returnApproved
-			}
-		case before.SourceTerminalID:
-			// The coordinator clears the notice when the GM rejects the
-			// return and sets one, even one like the last, when it fails.
-			// A facility replacement or the GM showing the source again
-			// also leaves players there without a notice, but changes the
-			// facility or drops the «НАЗАД» route; such an end, like any
-			// other that is not clear, is superseded, never a rejection
-			// the GM did not make.
-			notice := current.Coordination.TerminalNavigationNotice
-			switch {
-			case notice != nil && notice.SourceTerminalID == before.SourceTerminalID:
-				outcome, reason = returnFailed, string(notice.Reason)
-			case notice == nil && slices.Equal(previous.ReturnRoute, current.ReturnRoute) &&
-				previous.FacilityRevision() == current.FacilityRevision():
-				outcome = returnRejected
-			}
-		}
+		outcome, reason := returnEndOutcome(previous, current, before)
 		h.pushLocked(h.returnEntry(previous, before, agentv1.PlayerActionKind_PLAYER_ACTION_KIND_TERMINAL_NAVIGATION_DECIDED, outcome, reason))
 	}
 	if after != nil && (before == nil || before.RequestID != after.RequestID) {
 		h.pushLocked(h.returnEntry(current, after, agentv1.PlayerActionKind_PLAYER_ACTION_KIND_TERMINAL_NAVIGATION_REQUESTED, "accepted", ""))
 	}
+}
+
+// returnEndOutcome tells how the «НАЗАД» return request ended that previous
+// held and current no longer does, by where current leaves the players:
+// the outcome of its agent.player_action record and, for a failure, the
+// notice's reason.
+func returnEndOutcome(previous, current Snapshot, ended *domain.MasterPendingTerminalNavigation) (outcome, reason string) {
+	outcome = returnSuperseded
+	switch current.ActiveTerminalID() {
+	case ended.TargetTerminalID:
+		// An approved return takes the route's last point off; the GM
+		// showing the target by hand drops the whole route. A route of
+		// one point ends empty either way, so that case reads as
+		// approved (research R9).
+		if route := previous.ReturnRoute; len(route) > 0 && slices.Equal(route[:len(route)-1], current.ReturnRoute) &&
+			previous.FacilityRevision() == current.FacilityRevision() {
+			outcome = returnApproved
+		}
+	case ended.SourceTerminalID:
+		// The coordinator clears the notice when the GM rejects the
+		// return and sets one, even one like the last, when it fails.
+		// A facility replacement or the GM showing the source again
+		// also leaves players there without a notice, but changes the
+		// facility or drops the «НАЗАД» route; such an end, like any
+		// other that is not clear, is superseded, never a rejection
+		// the GM did not make.
+		notice := current.Coordination.TerminalNavigationNotice
+		switch {
+		case notice != nil && notice.SourceTerminalID == ended.SourceTerminalID:
+			outcome, reason = returnFailed, string(notice.Reason)
+		case notice == nil && slices.Equal(previous.ReturnRoute, current.ReturnRoute) &&
+			previous.FacilityRevision() == current.FacilityRevision():
+			outcome = returnRejected
+		}
+	}
+	return outcome, reason
 }
 
 // pendingReturn is the «НАЗАД» return request of snapshot that waits for

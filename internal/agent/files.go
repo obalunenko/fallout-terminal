@@ -238,6 +238,101 @@ func sessionGuard(snapshot Snapshot) DependencyGuard {
 	return AuthoringGuard(snapshot.AuthoringRevision).And(BroadcastGuard(snapshot))
 }
 
+// checkFileCallRevision refuses a file or player-configuration call based
+// on an authoring revision other than its snapshot's, or made while a
+// broadcast runs.
+func checkFileCallRevision(call *Call, based uint64) error {
+	if based != call.Snapshot.AuthoringRevision {
+		return staleFileCall(call, based, call.Snapshot)
+	}
+	if call.Snapshot.Broadcasting() {
+		return errBroadcastRunning()
+	}
+	return nil
+}
+
+// fileCallDisplayName is the name a new session or player configuration is
+// shown by: name, or the file's name without its extension when name is
+// blank.
+func fileCallDisplayName(name, path string) string {
+	if name != "" {
+		return name
+	}
+	return strings.TrimSuffix(filepath.Base(path), jsonExtension)
+}
+
+// openSessionApply returns open_session's App call: App.OpenSessionAt for
+// the file at path, based on the authoring revision based.
+func openSessionApply(overseer Overseer, call *Call, path string, based uint64) func(context.Context, Snapshot) (proto.Message, error) {
+	return func(ctx context.Context, current Snapshot) (proto.Message, error) {
+		if current.Broadcasting() {
+			return nil, errBroadcastRunning()
+		}
+		opened := overseer.OpenSessionAt(ctx, path, based)
+		if opened.Stale {
+			return nil, staleAtApp(call, overseer, based)
+		}
+		return sessionFileResult(opened, "Открыта сессия")
+	}
+}
+
+// createSessionApply returns create_session's App call:
+// App.CreateSessionAt for a session named name in the file at path, based
+// on the authoring revision based, while the FILE guard file holds.
+func createSessionApply(
+	overseer Overseer, call *Call, file DependencyGuard, path, name string, based uint64,
+) func(context.Context, Snapshot) (proto.Message, error) {
+	return func(ctx context.Context, current Snapshot) (proto.Message, error) {
+		if current.Broadcasting() {
+			return nil, errBroadcastRunning()
+		}
+		if !file.Holds(current) {
+			return nil, errGuardStale()
+		}
+		created := overseer.CreateSessionAt(ctx, path, name, based)
+		if created.Stale {
+			return nil, staleAtApp(call, overseer, based)
+		}
+		return sessionFileResult(created, "Создана сессия")
+	}
+}
+
+// createSessionEffects lists what creating the session display in the file
+// at path replaces: the session open in snapshot (rule F) and the existing
+// file (rule G). It is empty when nothing is replaced.
+func createSessionEffects(snapshot Snapshot, display, path string, exists bool) []string {
+	var effects []string
+	if snapshot.Session != nil {
+		effects = replacementEffects(snapshot, Quote(display))
+	}
+	if exists {
+		effects = append(effects, overwriteLine(path))
+	}
+	return effects
+}
+
+// createPlayerConfigApply returns create_player_config's App call:
+// App.CreatePlayerConfigAt for a configuration named name in the file at
+// path, based on the authoring revision based, while the FILE guard file
+// holds.
+func createPlayerConfigApply(
+	overseer Overseer, call *Call, file DependencyGuard, path, name string, based uint64,
+) func(context.Context, Snapshot) (proto.Message, error) {
+	return func(ctx context.Context, current Snapshot) (proto.Message, error) {
+		if current.Broadcasting() {
+			return nil, errBroadcastRunning()
+		}
+		if !file.Holds(current) {
+			return nil, errGuardStale()
+		}
+		created := overseer.CreatePlayerConfigAt(ctx, path, name, based)
+		if created.Stale {
+			return nil, staleAtApp(call, overseer, based)
+		}
+		return playerConfigFileResult(created, "Создан player-config")
+	}
+}
+
 // OpenSession serves open_session: App.OpenSessionAt for an allowed path.
 // Replacing an open session needs the GM's confirmation (rule F); a running
 // broadcast refuses the call, and so does a stale authoring revision. The
@@ -253,25 +348,13 @@ func OpenSession(overseer Overseer, rules PathRules) Handler {
 		}
 		snapshot := call.Snapshot
 		based := request.GetBasedOnAuthoringRevision()
-		if based != snapshot.AuthoringRevision {
-			return Reply{}, staleFileCall(call, based, call.Snapshot)
-		}
-		if snapshot.Broadcasting() {
-			return Reply{}, errBroadcastRunning()
+		if err := checkFileCallRevision(call, based); err != nil {
+			return Reply{}, err
 		}
 		if read := overseer.ReadSessionAt(path); !read.OK {
 			return Reply{}, errSessionFile(read)
 		}
-		open := func(ctx context.Context, current Snapshot) (proto.Message, error) {
-			if current.Broadcasting() {
-				return nil, errBroadcastRunning()
-			}
-			opened := overseer.OpenSessionAt(ctx, path, based)
-			if opened.Stale {
-				return nil, staleAtApp(call, overseer, based)
-			}
-			return sessionFileResult(opened, "Открыта сессия")
-		}
+		open := openSessionApply(overseer, call, path, based)
 		if snapshot.Session == nil {
 			return immediate(ctx, snapshot, open)
 		}
@@ -302,44 +385,20 @@ func CreateSession(overseer Overseer, rules PathRules) Handler {
 		}
 		snapshot := call.Snapshot
 		based := request.GetBasedOnAuthoringRevision()
-		if based != snapshot.AuthoringRevision {
-			return Reply{}, staleFileCall(call, based, call.Snapshot)
-		}
-		if snapshot.Broadcasting() {
-			return Reply{}, errBroadcastRunning()
+		if err := checkFileCallRevision(call, based); err != nil {
+			return Reply{}, err
 		}
 		file, stamp, err := fileGuard(path)
 		if err != nil {
 			return Reply{}, err
 		}
-		display := name
-		if display == "" {
-			display = strings.TrimSuffix(filepath.Base(path), jsonExtension)
-		}
-		create := func(ctx context.Context, current Snapshot) (proto.Message, error) {
-			if current.Broadcasting() {
-				return nil, errBroadcastRunning()
-			}
-			if !file.Holds(current) {
-				return nil, errGuardStale()
-			}
-			created := overseer.CreateSessionAt(ctx, path, name, based)
-			if created.Stale {
-				return nil, staleAtApp(call, overseer, based)
-			}
-			return sessionFileResult(created, "Создана сессия")
-		}
-		var effects []string
+		display := fileCallDisplayName(name, path)
+		create := createSessionApply(overseer, call, file, path, name, based)
 		// The guard binds the session state even with none open: a session
 		// the GM opens meanwhile would be replaced without the effects the
 		// confirmation showed.
 		guard := sessionGuard(snapshot).And(file)
-		if snapshot.Session != nil {
-			effects = replacementEffects(snapshot, Quote(display))
-		}
-		if stamp.Exists {
-			effects = append(effects, overwriteLine(path))
-		}
+		effects := createSessionEffects(snapshot, display, path, stamp.Exists)
 		if len(effects) == 0 {
 			return immediate(ctx, snapshot, create)
 		}
@@ -369,11 +428,8 @@ func OpenPlayerConfig(overseer Overseer, rules PathRules) Handler {
 			return Reply{}, errNoSession()
 		}
 		based := request.GetBasedOnAuthoringRevision()
-		if based != call.Snapshot.AuthoringRevision {
-			return Reply{}, staleFileCall(call, based, call.Snapshot)
-		}
-		if call.Snapshot.Broadcasting() {
-			return Reply{}, errBroadcastRunning()
+		if err := checkFileCallRevision(call, based); err != nil {
+			return Reply{}, err
 		}
 		opened := overseer.OpenPlayerConfigAt(ctx, path, based)
 		if opened.Stale {
@@ -409,36 +465,18 @@ func CreatePlayerConfig(overseer Overseer, rules PathRules) Handler {
 			return Reply{}, errNoSession()
 		}
 		based := request.GetBasedOnAuthoringRevision()
-		if based != snapshot.AuthoringRevision {
-			return Reply{}, staleFileCall(call, based, call.Snapshot)
-		}
-		if snapshot.Broadcasting() {
-			return Reply{}, errBroadcastRunning()
+		if err := checkFileCallRevision(call, based); err != nil {
+			return Reply{}, err
 		}
 		file, stamp, err := fileGuard(path)
 		if err != nil {
 			return Reply{}, err
 		}
-		create := func(ctx context.Context, current Snapshot) (proto.Message, error) {
-			if current.Broadcasting() {
-				return nil, errBroadcastRunning()
-			}
-			if !file.Holds(current) {
-				return nil, errGuardStale()
-			}
-			created := overseer.CreatePlayerConfigAt(ctx, path, name, based)
-			if created.Stale {
-				return nil, staleAtApp(call, overseer, based)
-			}
-			return playerConfigFileResult(created, "Создан player-config")
-		}
+		create := createPlayerConfigApply(overseer, call, file, path, name, based)
 		if !stamp.Exists {
 			return immediate(ctx, snapshot, create)
 		}
-		display := name
-		if display == "" {
-			display = strings.TrimSuffix(filepath.Base(path), jsonExtension)
-		}
+		display := fileCallDisplayName(name, path)
 		return NeedConfirmation(Confirmation{
 			Headline: "Создать player-config " + Quote(display) + " в файле " + path,
 			Effects:  []string{overwriteLine(path), "Player-config сессии " + Quote(snapshot.Session.Name) + " сменится на новый, пустой"},
@@ -547,42 +585,22 @@ func WriteHandoutPack(overseer Overseer, rules PathRules) Handler {
 		request := call.Request.(*agentv1.WriteHandoutPackRequest)
 		call.Action = "write_handout_pack"
 		card := request.GetRunCardPath()
-		if request.RunCardPath != nil {
-			if err := rules.allow(card, runCardExtension); err != nil {
-				return Reply{}, err
-			}
-		}
-		if err := packBasis(call, request, call.Snapshot); err != nil {
-			return Reply{}, err
-		}
-		plan, refused, err := planHandoutPack(overseer, rules, call.Snapshot)
+		plan, refused, err := checkHandoutPack(overseer, rules, call, request)
 		if err != nil {
 			return Reply{}, err
 		}
 		if refused != nil {
 			return Immediate(refused), nil
 		}
-		if err := packBasis(call, request, plan.checked); err != nil {
-			// The session changed between the call and its check.
-			return Reply{}, err
-		}
 		if request.RunCardPath == nil {
-			result, err := writeHandoutPack(ctx, overseer, call, plan, DependencyGuard{}, FileStamp{})
-			if err != nil {
-				return Reply{}, err
-			}
-			return Immediate(result), nil
+			return writeHandoutPackNow(ctx, overseer, call, plan, DependencyGuard{}, FileStamp{})
 		}
 		guard, stamp, err := fileGuard(card)
 		if err != nil {
 			return Reply{}, err
 		}
 		if !stamp.Exists {
-			result, err := writeHandoutPack(ctx, overseer, call, plan, guard, stamp)
-			if err != nil {
-				return Reply{}, err
-			}
-			return Immediate(result), nil
+			return writeHandoutPackNow(ctx, overseer, call, plan, guard, stamp)
 		}
 		return NeedConfirmation(Confirmation{
 			Headline: "Перезаписать карточку ведущего " + card,
@@ -590,35 +608,95 @@ func WriteHandoutPack(overseer Overseer, rules PathRules) Handler {
 			// An edit to the checked session, or another document, which
 			// continues its authoring revisions, withdraws the overwrite.
 			Guard: guard.And(checkedSessionGuard(plan.checked)),
-			Stale: func(current Snapshot) error {
-				if err := packBasis(call, request, current); err != nil {
-					return err
-				}
-				if err := plan.stillOpen(call, current); err != nil {
-					return err
-				}
-				return Errorf(agentv1.AgentErrorCode_AGENT_ERROR_CODE_STALE,
-					"Пока перезапись ждала подтверждения, файл %s изменился. Ничего не записано. Проверьте файл и повторите.", card)
-			},
-			Apply: func(ctx context.Context, current Snapshot) (proto.Message, error) {
-				// The session may have changed while the GM decided: check it again.
-				if err := packBasis(call, request, current); err != nil {
-					return nil, err
-				}
-				replanned, refused, err := planHandoutPack(overseer, rules, current)
-				if err != nil {
-					return nil, err
-				}
-				if refused != nil {
-					return refused, nil
-				}
-				if err := plan.stillOpen(call, replanned.checked); err != nil {
-					// The session changed after the guard's last check.
-					return nil, err
-				}
-				return writeHandoutPack(ctx, overseer, call, replanned, guard, stamp)
-			},
+			Stale: staleHandoutPackOverwrite(call, request, plan, card),
+			Apply: overwriteHandoutPackApply(overseer, rules, call, request, plan, guard, stamp),
 		}), nil
+	}
+}
+
+// checkHandoutPack runs the checks of a write_handout_pack call before
+// anything is written or asked: the run card's path, the request's basis
+// on the call's snapshot, research R13 steps 1 and 2, and the basis again
+// on the session revision the check covered. Like planHandoutPack, it
+// returns the established plan, or the result that reports the problems the
+// check found, or an error that refuses the pack for any other reason.
+func checkHandoutPack(
+	overseer Overseer, rules PathRules, call *Call, request *agentv1.WriteHandoutPackRequest,
+) (handoutPlan, *agentv1.HandoutPackResult, error) {
+	if request.RunCardPath != nil {
+		if err := rules.allow(request.GetRunCardPath(), runCardExtension); err != nil {
+			return handoutPlan{}, nil, err
+		}
+	}
+	if err := packBasis(call, request, call.Snapshot); err != nil {
+		return handoutPlan{}, nil, err
+	}
+	plan, refused, err := planHandoutPack(overseer, rules, call.Snapshot)
+	if err != nil || refused != nil {
+		return plan, refused, err
+	}
+	if err := packBasis(call, request, plan.checked); err != nil {
+		// The session changed between the call and its check.
+		return handoutPlan{}, nil, err
+	}
+	return plan, nil, nil
+}
+
+// writeHandoutPackNow writes the pack plan at once, as a call that needs no
+// confirmation.
+func writeHandoutPackNow(
+	ctx context.Context, overseer Overseer, call *Call, plan handoutPlan, card DependencyGuard, stamp FileStamp,
+) (Reply, error) {
+	result, err := writeHandoutPack(ctx, overseer, call, plan, card, stamp)
+	if err != nil {
+		return Reply{}, err
+	}
+	return Immediate(result), nil
+}
+
+// staleHandoutPackOverwrite refuses a waiting overwrite of the run card at
+// card whose state changed: as STALE for the session when it is no longer
+// the one plan checked, otherwise for the changed file.
+func staleHandoutPackOverwrite(
+	call *Call, request *agentv1.WriteHandoutPackRequest, plan handoutPlan, card string,
+) func(Snapshot) error {
+	return func(current Snapshot) error {
+		if err := packBasis(call, request, current); err != nil {
+			return err
+		}
+		if err := plan.stillOpen(call, current); err != nil {
+			return err
+		}
+		return Errorf(agentv1.AgentErrorCode_AGENT_ERROR_CODE_STALE,
+			"Пока перезапись ждала подтверждения, файл %s изменился. Ничего не записано. Проверьте файл и повторите.", card)
+	}
+}
+
+// overwriteHandoutPackApply returns the confirmed overwrite of the run card
+// under the FILE guard card: it checks the session again, as plan's check
+// did, and writes the pack only while that session is the one plan
+// checked.
+func overwriteHandoutPackApply(
+	overseer Overseer, rules PathRules, call *Call, request *agentv1.WriteHandoutPackRequest,
+	plan handoutPlan, card DependencyGuard, stamp FileStamp,
+) func(context.Context, Snapshot) (proto.Message, error) {
+	return func(ctx context.Context, current Snapshot) (proto.Message, error) {
+		// The session may have changed while the GM decided: check it again.
+		if err := packBasis(call, request, current); err != nil {
+			return nil, err
+		}
+		replanned, refused, err := planHandoutPack(overseer, rules, current)
+		if err != nil {
+			return nil, err
+		}
+		if refused != nil {
+			return refused, nil
+		}
+		if err := plan.stillOpen(call, replanned.checked); err != nil {
+			// The session changed after the guard's last check.
+			return nil, err
+		}
+		return writeHandoutPack(ctx, overseer, call, replanned, card, stamp)
 	}
 }
 

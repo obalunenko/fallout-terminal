@@ -112,33 +112,7 @@ func changedItems(before, after *domain.Session) []*agentv1.ValidationIssue {
 		add(itemChanged, "Изменены название сессии или ссылка на player-config.", &agentv1.ValidationIssue{})
 	}
 	for _, terminal := range after.Terminals {
-		subject := "Терминал " + Quote(terminal.Name)
-		previous := terminalByID(before, terminal.ID)
-		switch {
-		case previous == nil:
-			add(itemAdded, subject+" добавлен.", &agentv1.ValidationIssue{TerminalId: terminal.ID})
-			continue
-		case previous.Name != terminal.Name || previous.HackLevel != terminal.HackLevel || previous.IntroText != terminal.IntroText ||
-			!reflect.DeepEqual(previous.Extra, terminal.Extra):
-			add(itemChanged, subject+": изменены настройки.", &agentv1.ValidationIssue{TerminalId: terminal.ID})
-		}
-		beforeNodes, afterNodes := nodesByID(previous.Root), nodesByID(terminal.Root)
-		walkContent(terminal.Root, func(node domain.ContentNode) {
-			target := &agentv1.ValidationIssue{TerminalId: terminal.ID, NodeId: node.ID}
-			old, found := beforeNodes[node.ID]
-			switch {
-			case !found:
-				add(itemAdded, subject+": добавлен пункт "+Quote(node.Name)+".", target)
-			case old.parentID != afterNodes[node.ID].parentID || !sameNode(old.node, node):
-				add(itemChanged, subject+": изменён пункт "+Quote(node.Name)+".", target)
-			}
-		})
-		walkContent(previous.Root, func(node domain.ContentNode) {
-			if _, found := afterNodes[node.ID]; !found {
-				add(itemRemoved, subject+": удалён пункт "+Quote(node.Name)+".",
-					&agentv1.ValidationIssue{TerminalId: terminal.ID, NodeId: node.ID})
-			}
-		})
+		changedTerminalItems(terminalByID(before, terminal.ID), terminal, add)
 	}
 	for _, terminal := range before.Terminals {
 		if terminalByID(after, terminal.ID) == nil {
@@ -166,6 +140,41 @@ func changedItems(before, after *domain.Session) []*agentv1.ValidationIssue {
 		},
 		string(domain.FacilityEntityKindRecoveryProgram), add)
 	return items
+}
+
+// changedTerminalItems reports to add, as changedItems lists them, what
+// differs between terminal and previous, the terminal with its ID in the
+// earlier session, or nil when the terminal is new there: the terminal's
+// settings and each of its menu nodes.
+func changedTerminalItems(
+	previous *domain.Terminal, terminal domain.Terminal, add func(code, message string, issue *agentv1.ValidationIssue),
+) {
+	subject := "Терминал " + Quote(terminal.Name)
+	switch {
+	case previous == nil:
+		add(itemAdded, subject+" добавлен.", &agentv1.ValidationIssue{TerminalId: terminal.ID})
+		return
+	case previous.Name != terminal.Name || previous.HackLevel != terminal.HackLevel || previous.IntroText != terminal.IntroText ||
+		!reflect.DeepEqual(previous.Extra, terminal.Extra):
+		add(itemChanged, subject+": изменены настройки.", &agentv1.ValidationIssue{TerminalId: terminal.ID})
+	}
+	beforeNodes, afterNodes := nodesByID(previous.Root), nodesByID(terminal.Root)
+	walkContent(terminal.Root, func(node domain.ContentNode) {
+		target := &agentv1.ValidationIssue{TerminalId: terminal.ID, NodeId: node.ID}
+		old, found := beforeNodes[node.ID]
+		switch {
+		case !found:
+			add(itemAdded, subject+": добавлен пункт "+Quote(node.Name)+".", target)
+		case old.parentID != afterNodes[node.ID].parentID || !sameNode(old.node, node):
+			add(itemChanged, subject+": изменён пункт "+Quote(node.Name)+".", target)
+		}
+	})
+	walkContent(previous.Root, func(node domain.ContentNode) {
+		if _, found := afterNodes[node.ID]; !found {
+			add(itemRemoved, subject+": удалён пункт "+Quote(node.Name)+".",
+				&agentv1.ValidationIssue{TerminalId: terminal.ID, NodeId: node.ID})
+		}
+	})
 }
 
 // The codes of changed items in a stale refusal.

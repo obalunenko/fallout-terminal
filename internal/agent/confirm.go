@@ -91,22 +91,16 @@ type confirmationState struct {
 	// latest state.
 	publishMu sync.Mutex
 
-	// applyMu guards applying, the context of the confirmed App calls of the
-	// store generation applyingGeneration, and its cancel function. A stop
-	// of access ends it (see HaltApplies).
+	// applyMu guards the confirmed App calls of the store generation
+	// applyingGeneration: the cancel function of each call in flight, keyed
+	// by applyingRunSeq at its start, and whether a stop of access halted
+	// the generation (see HaltApplies).
 	applyMu            sync.Mutex
-	applying           context.Context
-	haltApplying       context.CancelFunc
 	applyingGeneration uint64
+	applyingHalted     bool
+	applyingRuns       map[uint64]context.CancelFunc
+	applyingRunSeq     uint64
 }
-
-// endedContext is a context that has ended, for a confirmed App call of a
-// store generation that a stop has already ended.
-var endedContext = func() context.Context {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	return ctx
-}()
 
 type settlement int
 
@@ -408,9 +402,9 @@ func (s *Service) applyConfirmed(ctx context.Context, p *pendingConfirmation, kn
 	// task would stay working and every later answer would wait for it
 	// (FR-036); a panicking long operation ends the same way (see
 	// Operations.start).
-	// The stop cancels run at once, as a child of the apply context, not
-	// later from a callback: a batch checks it between its actions.
-	run, cancel := context.WithCancel(valuesOf{Context: s.applyContext(p.generation), values: ctx})
+	// The stop cancels run at once, not later from a callback: a batch
+	// checks it between its actions.
+	run, cancel := s.startConfirmedApply(ctx, p.generation)
 	defer cancel()
 	result, err := recovering(func() (proto.Message, error) {
 		return p.action.Apply(run, current)
@@ -447,23 +441,6 @@ func (s *Service) applyConfirmed(ctx context.Context, p *pendingConfirmation, kn
 		effects = applied.GetOutcome().GetEffects()
 	}
 	return s.finish(p.tool, p.correlationID, result, detail, known.outcome, effects)
-}
-
-// valuesOf is a context that ends with its Context and carries the values
-// of values: the answering request's values on the apply context's lifetime.
-type valuesOf struct {
-	context.Context
-	values context.Context
-}
-
-// Value looks in Context first. The apply context holds no request values,
-// only what context.WithCancel finds there to cancel its children at once
-// rather than from a goroutine.
-func (c valuesOf) Value(key any) any {
-	if value := c.Context.Value(key); value != nil {
-		return value
-	}
-	return c.values.Value(key)
 }
 
 // partlyApplied reports whether result is a batch of live actions that
@@ -888,36 +865,64 @@ func (s *Service) HaltApplies() {
 	current := s.ops.currentGeneration()
 	s.confirm.applyMu.Lock()
 	defer s.confirm.applyMu.Unlock()
-	s.applyingLocked(current)
-	s.confirm.haltApplying()
+	s.advanceConfirmedAppliesLocked(current)
+	s.confirm.applyingHalted = true
+	s.cancelConfirmedAppliesLocked()
 }
 
-// applyContext returns the context of the confirmed App calls of the store
-// generation generation. It ends when HaltApplies runs or the store's
-// generation moves on.
-func (s *Service) applyContext(generation uint64) context.Context {
+// startConfirmedApply returns the context of a confirmed App call of the
+// store generation generation, with its cancel function. The context carries
+// the values of ctx, the answering request's, but not its lifetime: it ends
+// when its cancel function or HaltApplies runs, or once the store's
+// generation moves on. It has already ended when generation is not the
+// current one or a stop has halted it. HaltApplies cancels it before it
+// returns, on the goroutine that calls it, so the call sees the stop at
+// once.
+func (s *Service) startConfirmedApply(ctx context.Context, generation uint64) (context.Context, context.CancelFunc) {
+	run, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	current := s.ops.currentGeneration()
 	s.confirm.applyMu.Lock()
 	defer s.confirm.applyMu.Unlock()
-	applying := s.applyingLocked(current)
-	if generation != current {
-		return endedContext
+	s.advanceConfirmedAppliesLocked(current)
+	if generation != current || s.confirm.applyingHalted {
+		cancel()
+		return run, cancel
 	}
-	return applying
+	if s.confirm.applyingRuns == nil {
+		s.confirm.applyingRuns = make(map[uint64]context.CancelFunc)
+	}
+	s.confirm.applyingRunSeq++
+	id := s.confirm.applyingRunSeq
+	s.confirm.applyingRuns[id] = cancel
+	return run, func() {
+		s.confirm.applyMu.Lock()
+		delete(s.confirm.applyingRuns, id)
+		s.confirm.applyMu.Unlock()
+		cancel()
+	}
 }
 
-// applyingLocked returns the context of the confirmed App calls of the store
-// generation current, and ends that of an earlier generation. The caller
-// holds applyMu.
-func (s *Service) applyingLocked(current uint64) context.Context {
-	if s.confirm.applying == nil || s.confirm.applyingGeneration != current {
-		if s.confirm.haltApplying != nil {
-			s.confirm.haltApplying()
-		}
-		s.confirm.applying, s.confirm.haltApplying = context.WithCancel(context.Background())
-		s.confirm.applyingGeneration = current
+// advanceConfirmedAppliesLocked moves the confirmed App calls on to the store
+// generation current: when it is a new one, it cancels the calls of the
+// earlier generation and ends that generation's halt. The caller holds
+// applyMu.
+func (s *Service) advanceConfirmedAppliesLocked(current uint64) {
+	if s.confirm.applyingGeneration == current {
+		return
 	}
-	return s.confirm.applying
+	s.cancelConfirmedAppliesLocked()
+	s.confirm.applyingGeneration = current
+	s.confirm.applyingHalted = false
+}
+
+// cancelConfirmedAppliesLocked cancels every confirmed App call in flight,
+// at once on the caller's goroutine rather than from another one. The
+// caller holds applyMu.
+func (s *Service) cancelConfirmedAppliesLocked() {
+	for id, cancel := range s.confirm.applyingRuns {
+		cancel()
+		delete(s.confirm.applyingRuns, id)
+	}
 }
 
 // publishCards sends the waiting Overseer-card confirmations to the card

@@ -374,7 +374,7 @@ func terminalName(snapshot Snapshot, terminalID string) string {
 // terminal would see, from App.PreviewFacility. The coordinator decides the
 // outcome; these lines only describe the paths it takes.
 func commandDecisionEffects(overseer Overseer, snapshot Snapshot, pending *domain.MasterPendingCommandExecution) *agentv1.DecisionEffects {
-	name := Quote(pending.CommandName)
+	subject := "Команда " + Quote(pending.CommandName)
 	var terminal *domain.Terminal
 	var command *domain.ContentNode
 	if snapshot.Session != nil {
@@ -384,18 +384,18 @@ func commandDecisionEffects(overseer Overseer, snapshot Snapshot, pending *domai
 	}
 	effects := &agentv1.DecisionEffects{}
 	if pending.Mode == domain.CommandApprovalModeStateChange {
-		effects.OnApprove = append(effects.OnApprove, EffectLine("Команда "+name, "не выполнена", "выполнена"))
+		effects.OnApprove = append(effects.OnApprove, EffectLine(subject, "не выполнена", "выполнена"))
 		if command != nil && command.StateChange != nil {
 			effects.OnApprove = append(effects.OnApprove, stateChangeEffects(terminal, command, pending.CommandName)...)
 		}
 		effects.OnApprove = append(effects.OnApprove, facilityEffects(overseer, snapshot, terminal, pending)...)
 	} else {
-		effects.OnApprove = append(effects.OnApprove, "Команда "+name+" выполнится, её состояние не изменится")
+		effects.OnApprove = append(effects.OnApprove, subject+" выполнится, её состояние не изменится")
 	}
 	if command != nil && command.Text != "" {
 		effects.OnApprove = append(effects.OnApprove, "Игроки увидят вывод команды: "+Quote(command.Text))
 	}
-	effects.OnReject = append(effects.OnReject, "Команда "+name+" не выполнится, её состояние не изменится")
+	effects.OnReject = append(effects.OnReject, subject+" не выполнится, её состояние не изменится")
 	if pending.FacilityAction != nil {
 		effects.OnReject = append(effects.OnReject, "Устройства не изменятся")
 	}
@@ -584,9 +584,10 @@ func differenceLine(difference *privatev1.PreviewDifference, terminal *domain.Te
 		}
 	}
 	const prefix = playersSeePrefix
+	const item = "пункт "
 	switch difference.GetKind() {
 	case privatev1.PreviewDifferenceKind_PREVIEW_DIFFERENCE_KIND_NAME_CHANGED:
-		return prefix + "пункт " + Quote(difference.GetBefore()) + " → " + Quote(difference.GetAfter())
+		return prefix + item + Quote(difference.GetBefore()) + " → " + Quote(difference.GetAfter())
 	case privatev1.PreviewDifferenceKind_PREVIEW_DIFFERENCE_KIND_TEXT_CHANGED:
 		return prefix + "в записи " + Quote(name) + " текст → " + Quote(difference.GetAfter())
 	case privatev1.PreviewDifferenceKind_PREVIEW_DIFFERENCE_KIND_APPEARS:
@@ -594,9 +595,9 @@ func differenceLine(difference *privatev1.PreviewDifference, terminal *domain.Te
 	case privatev1.PreviewDifferenceKind_PREVIEW_DIFFERENCE_KIND_DISAPPEARS:
 		return prefix + "пропадёт пункт " + Quote(difference.GetBefore())
 	case privatev1.PreviewDifferenceKind_PREVIEW_DIFFERENCE_KIND_BECOMES_AVAILABLE:
-		return prefix + "пункт " + Quote(name) + " станет доступен"
+		return prefix + item + Quote(name) + " станет доступен"
 	case privatev1.PreviewDifferenceKind_PREVIEW_DIFFERENCE_KIND_BECOMES_UNAVAILABLE:
-		return prefix + "пункт " + Quote(name) + " станет недоступен"
+		return prefix + item + Quote(name) + " станет недоступен"
 	default:
 		return ""
 	}

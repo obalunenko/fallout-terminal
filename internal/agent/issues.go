@@ -63,46 +63,77 @@ func facilityIssueEntityPhrase(issue domain.FacilityIssue, session *domain.Sessi
 	}
 	facility := session.Facility
 	id := *issue.EntityID
-	var owner *domain.FacilityDevice
-	if issue.ReferenceKind != nil && *issue.ReferenceKind == "owner" && issue.ReferenceID != nil {
-		owner = deviceByID(facility, *issue.ReferenceID)
-	}
-	ownerSuffix := ""
-	if owner != nil {
-		ownerSuffix = " устройства " + Quote(owner.Name)
-	}
 	switch issue.EntityKind {
 	case string(domain.FacilityEntityKindDevice):
 		if device := deviceByID(facility, id); device != nil {
 			return "устройство " + Quote(device.Name)
 		}
 	case string(domain.FacilityEntityKindDeviceState):
-		if owner != nil {
-			for _, state := range owner.States {
-				if state.ID == id {
-					return "состояние " + Quote(state.Name) + ownerSuffix
-				}
-			}
-		}
+		return facilityIssueStatePhrase(facilityIssueOwner(issue, facility), id)
 	case string(domain.FacilityEntityKindDeviceTransition):
-		if owner != nil {
-			for _, transition := range owner.Transitions {
-				if transition.ID == id {
-					return "переход " + Quote(transition.Name) + ownerSuffix
-				}
-			}
-		}
+		return facilityIssueTransitionPhrase(facilityIssueOwner(issue, facility), id)
 	case string(domain.FacilityEntityKindCondition):
-		for _, condition := range facility.Conditions {
-			if condition.ID == id {
-				return "неисправность " + Quote(condition.Name)
-			}
-		}
+		return facilityIssueConditionPhrase(facility, id)
 	case string(domain.FacilityEntityKindRecoveryProgram):
-		for _, program := range facility.RecoveryPrograms {
-			if program.ID == id {
-				return "программа восстановления " + Quote(program.Name)
-			}
+		return facilityIssueProgramPhrase(facility, id)
+	}
+	return ""
+}
+
+// facilityIssueOwner returns the device of facility that issue names as the
+// owner of its state or transition, or nil.
+func facilityIssueOwner(issue domain.FacilityIssue, facility *domain.Facility) *domain.FacilityDevice {
+	if issue.ReferenceKind != nil && *issue.ReferenceKind == "owner" && issue.ReferenceID != nil {
+		return deviceByID(facility, *issue.ReferenceID)
+	}
+	return nil
+}
+
+// facilityIssueStatePhrase names the state id of owner, or returns "" when
+// owner is nil or has no such state.
+func facilityIssueStatePhrase(owner *domain.FacilityDevice, id string) string {
+	if owner == nil {
+		return ""
+	}
+	for _, state := range owner.States {
+		if state.ID == id {
+			return "состояние " + Quote(state.Name) + " устройства " + Quote(owner.Name)
+		}
+	}
+	return ""
+}
+
+// facilityIssueTransitionPhrase names the transition id of owner, or
+// returns "" when owner is nil or has no such transition.
+func facilityIssueTransitionPhrase(owner *domain.FacilityDevice, id string) string {
+	if owner == nil {
+		return ""
+	}
+	for _, transition := range owner.Transitions {
+		if transition.ID == id {
+			return "переход " + Quote(transition.Name) + " устройства " + Quote(owner.Name)
+		}
+	}
+	return ""
+}
+
+// facilityIssueConditionPhrase names the fault id of facility, or returns
+// "" when facility has none.
+func facilityIssueConditionPhrase(facility *domain.Facility, id string) string {
+	for _, condition := range facility.Conditions {
+		if condition.ID == id {
+			return "неисправность " + Quote(condition.Name)
+		}
+	}
+	return ""
+}
+
+// facilityIssueProgramPhrase names the recovery program id of facility, or
+// returns "" when facility has none.
+func facilityIssueProgramPhrase(facility *domain.Facility, id string) string {
+	for _, program := range facility.RecoveryPrograms {
+		if program.ID == id {
+			return "программа восстановления " + Quote(program.Name)
 		}
 	}
 	return ""
@@ -174,36 +205,49 @@ var childIndex = regexp.MustCompile(`\[(\d+)\]`)
 func sessionValidationIssue(err error, session domain.Session) *agentv1.ValidationIssue {
 	issue := &agentv1.ValidationIssue{Code: string(domain.FindingKindValidation), Message: validationPrefix + err.Error()}
 	match := validationPath.FindStringSubmatch(err.Error())
-	if match == nil {
-		return issue
+	switch {
+	case match == nil:
+	case match[1] != "":
+		setValidationTerminalTarget(issue, session, match[1], match[2])
+	default:
+		setValidationFacilityTarget(issue, session.Facility, match[3], match[4])
 	}
-	if match[1] != "" {
-		index, _ := strconv.Atoi(match[1])
-		if index >= len(session.Terminals) {
-			return issue
-		}
-		terminal := session.Terminals[index]
-		issue.TerminalId = terminal.ID
-		if match[2] == "" {
-			return issue
-		}
-		node := &terminal.Root
-		for _, step := range childIndex.FindAllStringSubmatch(match[2], -1) {
-			child, _ := strconv.Atoi(step[1])
-			if child >= len(node.Children) {
-				return issue
-			}
-			node = &node.Children[child]
-		}
-		issue.NodeId = node.ID
-		return issue
+	return issue
+}
+
+// setValidationTerminalTarget targets issue at the terminal of session with
+// the index terminalIndex and, when nodePath is not empty, at the menu node
+// its child indexes lead to. An index past the session's items drops that
+// part of the target: the terminal, or only the node.
+func setValidationTerminalTarget(issue *agentv1.ValidationIssue, session domain.Session, terminalIndex, nodePath string) {
+	index, _ := strconv.Atoi(terminalIndex)
+	if index >= len(session.Terminals) {
+		return
 	}
-	index, _ := strconv.Atoi(match[4])
-	facility := session.Facility
+	terminal := session.Terminals[index]
+	issue.TerminalId = terminal.ID
+	if nodePath == "" {
+		return
+	}
+	node := &terminal.Root
+	for _, step := range childIndex.FindAllStringSubmatch(nodePath, -1) {
+		child, _ := strconv.Atoi(step[1])
+		if child >= len(node.Children) {
+			return
+		}
+		node = &node.Children[child]
+	}
+	issue.NodeId = node.ID
+}
+
+// setValidationFacilityTarget targets issue at the item with the index
+// itemIndex in the facility list named list, when facility holds it.
+func setValidationFacilityTarget(issue *agentv1.ValidationIssue, facility *domain.Facility, list, itemIndex string) {
+	index, _ := strconv.Atoi(itemIndex)
 	if facility == nil {
-		return issue
+		return
 	}
-	switch match[3] {
+	switch list {
 	case "devices":
 		if index < len(facility.Devices) {
 			issue.EntityKind, issue.EntityId = string(domain.FacilityEntityKindDevice), facility.Devices[index].ID
@@ -217,7 +261,6 @@ func sessionValidationIssue(err error, session domain.Session) *agentv1.Validati
 			issue.EntityKind, issue.EntityId = string(domain.FacilityEntityKindRecoveryProgram), facility.RecoveryPrograms[index].ID
 		}
 	}
-	return issue
 }
 
 // lengthError matches a domain validation error for a value longer than its

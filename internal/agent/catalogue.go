@@ -18,6 +18,9 @@ const MetaMaxResultSizeChars = "anthropic/maxResultSizeChars"
 // 4 096-character limit.
 const maxDescriptionRunes = 1500
 
+// catalogueReadOnlyNote ends the description of every read-only tool.
+const catalogueReadOnlyNote = "Только чтение. Подтверждение не требуется."
+
 // ConfirmationRule names one rule A–G of contracts/agent-tools.md
 // § Confirmation rules. A call needs the GM's confirmation when any rule its
 // tool lists holds for that call.
@@ -168,7 +171,7 @@ var catalogue = []Tool{
 		"Возвращает версию приложения, открытую сессию и player-config, идёт ли трансляция, "+
 			"какой терминал видят игроки, адреса для игроков, имена сценариев работы (playbooks) и текущие ревизии. "+
 			"Начинайте работу с этого вызова: ревизии из ответа передаются в изменяющие инструменты. "+
-			"Только чтение. Подтверждение не требуется.",
+			catalogueReadOnlyNote,
 		&agentv1.GetStatusRequest{}, &agentv1.StatusResult{}).
 		annotate(readIdempotent),
 	newTool("get_session_overview", "Обзор сессии",
@@ -177,19 +180,19 @@ var catalogue = []Tool{
 			"устройства объекта с состояниями, переходами и привязками узлов меню, неисправности с путями восстановления, "+
 			"программы восстановления, персонажи player-config и замечания проверки. Тексты не входят: "+
 			"полное дерево терминала даёт get_terminal, объект целиком — get_facility. "+
-			"Только чтение. Подтверждение не требуется.",
+			catalogueReadOnlyNote,
 		&agentv1.GetSessionOverviewRequest{}, &agentv1.SessionOverview{}).
 		annotate(readIdempotent),
 	newTool("get_terminal", "Терминал целиком",
 		"Возвращает один терминал со всем деревом меню в форме session JSON и ID его группы. "+
 			"Папки, записи и команды имеют ту же форму, что и в apply_authoring_changes. "+
-			"Ответ может быть большим. Только чтение. Подтверждение не требуется.",
+			"Ответ может быть большим. "+catalogueReadOnlyNote,
 		&agentv1.GetTerminalRequest{}, &agentv1.TerminalDetail{}).
 		annotate(readIdempotent).meta(largeResult),
 	newTool("get_facility", "Объект целиком",
 		"Возвращает устройства с их состояниями и переходами, диагностические неисправности "+
 			"и программы восстановления в форме session JSON, вместе с ревизией объекта. "+
-			"Ответ может быть большим. Только чтение. Подтверждение не требуется.",
+			"Ответ может быть большим. "+catalogueReadOnlyNote,
 		&agentv1.GetFacilityRequest{}, &agentv1.FacilityDetail{}).
 		annotate(readIdempotent).meta(largeResult),
 	newTool("preview_terminal", "Предпросмотр терминала",
@@ -197,13 +200,13 @@ var catalogue = []Tool{
 			"по желанию, вид при другом состоянии устройства или при включённой либо выключенной "+
 			"неисправности, с отличиями от текущего. Передайте ревизии авторского содержимого и объекта, "+
 			"на которые опираетесь; если они устарели, вызов отклоняется с кодом STALE. "+
-			"Только чтение. Подтверждение не требуется.",
+			catalogueReadOnlyNote,
 		&agentv1.PreviewTerminalRequest{}, &agentv1.PreviewTerminalResult{}).
 		annotate(readIdempotent),
 	newTool("inspect_dependencies", "Зависимости объекта",
 		"Находит всё, что ссылается на устройство, состояние, переход, неисправность или программу "+
 			"восстановления: команды, условия видимости и доступности, варианты текста, программы. "+
-			"Вызывайте перед удалением или переименованием. Только чтение. Подтверждение не требуется.",
+			"Вызывайте перед удалением или переименованием. "+catalogueReadOnlyNote,
 		&agentv1.InspectDependenciesRequest{}, &agentv1.InspectDependenciesResult{}).
 		annotate(readIdempotent),
 	newTool("get_situation", "Игровая ситуация",
@@ -212,7 +215,7 @@ var catalogue = []Tool{
 			"с текстом подтверждения и последствиями одобрения и отказа, состояние устройств "+
 			"и активные неисправности устройств и терминалов. "+
 			"Ответов взлома, паролей и другого, чего не показывает Смотритель, здесь нет. "+
-			"Только чтение. Подтверждение не требуется.",
+			catalogueReadOnlyNote,
 		&agentv1.GetSituationRequest{}, &agentv1.GameSituation{}).
 		annotate(readOnly),
 	newTool("list_player_actions", "История действий игроков",
@@ -221,13 +224,13 @@ var catalogue = []Tool{
 			"next_after_sequence в after_sequence и broadcast_id страницы в broadcast_id: номер другой "+
 			"трансляции не скрывает записей текущей, а номер больше 0 без broadcast_id отклоняется. "+
 			"page_size — не больше 200. История очищается в конце трансляции и хранит не больше "+
-			"10 000 записей. Только чтение. Подтверждение не требуется.",
+			"10 000 записей. "+catalogueReadOnlyNote,
 		&agentv1.ListPlayerActionsRequest{}, &agentv1.PlayerActionPage{}).
 		annotate(readIdempotent),
 	newTool("list_characters", "Персонажи",
 		"Состав персонажей player-config (ID, имя, интеллект, перк хакера), игроки, которым они "+
 			"назначены, и подключены ли эти игроки, а также roster_digest для change_character. "+
-			"Только чтение. Подтверждение не требуется.",
+			catalogueReadOnlyNote,
 		&agentv1.ListCharactersRequest{}, &agentv1.CharacterList{}).
 		annotate(readIdempotent),
 	newTool("wait_for_game_event", "Ждать игровое событие",
@@ -245,7 +248,7 @@ var catalogue = []Tool{
 			"Следующее ожидание продолжайте с next_after_sequence и broadcast_id ответа. "+
 			"Это долгая операция: клиент с задачами сразу получает её ID и опрашивает tasks/get; "+
 			"если задачу не опрашивать 60 секунд, ожидание отменяется. Без задач вызов ждёт не дольше "+
-			"50 секунд. Только чтение. Подтверждение не требуется.",
+			"50 секунд. "+catalogueReadOnlyNote,
 		&agentv1.WaitForGameEventRequest{}, &agentv1.GameEventResult{}).
 		annotate(readOnly).long(LongOpAlways),
 	newTool("check_session", "Проверить сессию",
@@ -254,7 +257,7 @@ var catalogue = []Tool{
 			"нет player-config, ошибки персонажей. Заметки стоит просмотреть: недостижимые состояния, "+
 			"неиспользуемые переходы, пустое содержимое. Каждая находка указана один раз, с ID объекта, "+
 			"а отчёт называет проверенную ревизию. Это долгая операция: клиент с задачами сразу получает "+
-			"её ID, без задач вызов выполняется синхронно. Только чтение. Подтверждение не требуется.",
+			"её ID, без задач вызов выполняется синхронно. "+catalogueReadOnlyNote,
 		&agentv1.CheckSessionRequest{}, &agentv1.SessionCheckReport{}).
 		annotate(readIdempotent).long(LongOpAlways),
 	newTool("apply_authoring_changes", "Изменить содержимое",

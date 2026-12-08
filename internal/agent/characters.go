@@ -80,29 +80,7 @@ func ChangeCharacter(overseer Overseer) Handler {
 		// prepareCharacterChange checked that based is call.Snapshot's digest.
 		guard := RosterGuard(call.Snapshot)
 		stale := func(current Snapshot) error { return staleRoster(call, based, current) }
-		apply := func(ctx context.Context, _ Snapshot) (proto.Message, error) {
-			answer, err := RetryCoordination(guard, overseer.Snapshot, func(coordinationRevision uint64) (CharacterChange, error) {
-				return change.run(ctx, coordinationRevision)
-			})
-			if err != nil {
-				if latest := overseer.Snapshot(); !guard.Holds(latest) {
-					return nil, stale(latest)
-				}
-				return nil, err
-			}
-			if !answer.OK {
-				return nil, characterRefusal(overseer, answer.Error)
-			}
-			id := change.id
-			if id == "" {
-				id = addedCharacter(call.Snapshot, answer.Roster)
-			}
-			return &agentv1.ChangeCharacterResult{
-				Outcome:     &agentv1.ActionOutcome{Effects: change.effects},
-				CharacterId: string(id),
-				Roster:      characterStates(answer.Roster),
-			}, nil
-		}
+		apply := characterChangeApply(overseer, call, change, guard, stale)
 		if change.confirm {
 			return NeedConfirmation(Confirmation{
 				Headline: change.headline,
@@ -112,12 +90,7 @@ func ChangeCharacter(overseer Overseer) Handler {
 				Stale:    stale,
 				// A withdrawn or stale change returns the roster as it is now
 				// (US4/AC4).
-				Unapplied: func(current Snapshot) proto.Message {
-					if current.Coordination == nil {
-						return nil
-					}
-					return &agentv1.ChangeCharacterResult{Roster: characterStates(current.Coordination.Roster)}
-				},
+				Unapplied: unappliedCharacterRoster,
 			}), nil
 		}
 		result, err := apply(ctx, call.Snapshot)
@@ -126,6 +99,48 @@ func ChangeCharacter(overseer Overseer) Handler {
 		}
 		return Immediate(result), nil
 	}
+}
+
+// characterChangeApply returns the App call of change, the change_character
+// call call prepared, under guard. When App's call fails after guard stopped
+// holding, it refuses with stale on the state that broke the guard; an added
+// character's ID is read from the roster App answers with.
+func characterChangeApply(
+	overseer Overseer, call *Call, change characterChange, guard DependencyGuard, stale func(Snapshot) error,
+) func(context.Context, Snapshot) (proto.Message, error) {
+	return func(ctx context.Context, _ Snapshot) (proto.Message, error) {
+		answer, err := RetryCoordination(guard, overseer.Snapshot, func(coordinationRevision uint64) (CharacterChange, error) {
+			return change.run(ctx, coordinationRevision)
+		})
+		if err != nil {
+			if latest := overseer.Snapshot(); !guard.Holds(latest) {
+				return nil, stale(latest)
+			}
+			return nil, err
+		}
+		if !answer.OK {
+			return nil, characterRefusal(overseer, answer.Error)
+		}
+		id := change.id
+		if id == "" {
+			id = addedCharacter(call.Snapshot, answer.Roster)
+		}
+		return &agentv1.ChangeCharacterResult{
+			Outcome:     &agentv1.ActionOutcome{Effects: change.effects},
+			CharacterId: string(id),
+			Roster:      characterStates(answer.Roster),
+		}, nil
+	}
+}
+
+// unappliedCharacterRoster is the result of a change_character call that
+// applied nothing: the roster as current holds it, or nil without a
+// coordination state.
+func unappliedCharacterRoster(current Snapshot) proto.Message {
+	if current.Coordination == nil {
+		return nil
+	}
+	return &agentv1.ChangeCharacterResult{Roster: characterStates(current.Coordination.Roster)}
 }
 
 // characterChange is one prepared change_character call.

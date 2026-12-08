@@ -66,37 +66,55 @@ func GetSessionOverview(overseer Overseer) Handler {
 			overview.Terminals = append(overview.Terminals, terminalSummary(terminal, groups))
 		}
 		if facility := session.Facility; facility != nil {
-			bindings := indexBindings(session.Terminals)
-			persistedFacility := persisted.GetFacility()
-			for index, device := range facility.Devices {
-				summary := deviceSummary(device, persistedFacility.GetDevices()[index], facility)
-				summary.Bindings = bindings.devices[device.ID]
-				overview.Devices = append(overview.Devices, summary)
-			}
-			for index, condition := range facility.Conditions {
-				overview.Conditions = append(overview.Conditions, conditionSummary(condition, persistedFacility.GetConditions()[index]))
-			}
-			for _, program := range persistedFacility.GetRecoveryPrograms() {
-				overview.RecoveryPrograms = append(overview.RecoveryPrograms, &agentv1.RecoveryProgramSummary{
-					Id: program.GetId(), Name: program.GetName(), Transitions: program.GetTransitions(),
-					Bindings: bindings.programs[program.GetId()],
-				})
-			}
-			overview.ConditionCount = uint32(len(facility.Conditions))
-			overview.RecoveryProgramCount = uint32(len(facility.RecoveryPrograms))
+			addOverviewFacility(overview, session.Terminals, facility, persisted.GetFacility())
 		}
-		if snapshot.Coordination != nil {
-			for _, character := range snapshot.Coordination.Roster {
-				overview.Characters = append(overview.Characters, &agentv1.CharacterSummary{
-					Id: string(character.ID), DisplayName: character.Name,
-				})
-			}
-		}
+		overview.Characters = overviewCharacters(snapshot.Coordination)
 		for _, finding := range append(check.Problems, check.Notes...) {
 			overview.Validation = append(overview.Validation, findingIssue(finding))
 		}
 		return Immediate(overview), nil
 	}
+}
+
+// addOverviewFacility adds facility, the open session's facility, and
+// persisted, its session JSON form, to overview: the devices with the menu
+// nodes bound to them among terminals, the faults, and the recovery
+// programs with theirs, with the fault and program counts.
+func addOverviewFacility(
+	overview *agentv1.SessionOverview, terminals []domain.Terminal, facility *domain.Facility, persisted *persistencev1.Facility,
+) {
+	bindings := indexBindings(terminals)
+	for index, device := range facility.Devices {
+		summary := deviceSummary(device, persisted.GetDevices()[index], facility)
+		summary.Bindings = bindings.devices[device.ID]
+		overview.Devices = append(overview.Devices, summary)
+	}
+	for index, condition := range facility.Conditions {
+		overview.Conditions = append(overview.Conditions, conditionSummary(condition, persisted.GetConditions()[index]))
+	}
+	for _, program := range persisted.GetRecoveryPrograms() {
+		overview.RecoveryPrograms = append(overview.RecoveryPrograms, &agentv1.RecoveryProgramSummary{
+			Id: program.GetId(), Name: program.GetName(), Transitions: program.GetTransitions(),
+			Bindings: bindings.programs[program.GetId()],
+		})
+	}
+	overview.ConditionCount = uint32(len(facility.Conditions))
+	overview.RecoveryProgramCount = uint32(len(facility.RecoveryPrograms))
+}
+
+// overviewCharacters lists the roster's characters of coordination for the
+// overview, or nil without a coordination state.
+func overviewCharacters(coordination *domain.MasterCoordinationState) []*agentv1.CharacterSummary {
+	if coordination == nil {
+		return nil
+	}
+	var characters []*agentv1.CharacterSummary
+	for _, character := range coordination.Roster {
+		characters = append(characters, &agentv1.CharacterSummary{
+			Id: string(character.ID), DisplayName: character.Name,
+		})
+	}
+	return characters
 }
 
 // checkedSnapshot returns App's session check together with a snapshot of
@@ -230,46 +248,60 @@ func indexBindings(terminals []domain.Terminal) bindingIndex {
 	}
 	for _, terminal := range terminals {
 		walkContent(terminal.Root, func(node domain.ContentNode) {
-			rule := func(kind privatev1.FacilityDependencyKind, blockID string, when domain.FacilityStateEquality) {
-				index.devices[when.DeviceID] = append(index.devices[when.DeviceID], &agentv1.FacilityBinding{
-					Kind: kind, TerminalId: terminal.ID, NodeId: node.ID, BlockId: blockID, StateId: when.StateID,
-				})
-			}
-			for _, variant := range node.FacilityNameVariants {
-				rule(privatev1.FacilityDependencyKind_FACILITY_DEPENDENCY_KIND_NAME_VARIANT, "", variant.When)
-			}
-			if node.VisibleWhen != nil {
-				rule(privatev1.FacilityDependencyKind_FACILITY_DEPENDENCY_KIND_VISIBILITY, "", *node.VisibleWhen)
-			}
-			if node.AvailableWhen != nil {
-				rule(privatev1.FacilityDependencyKind_FACILITY_DEPENDENCY_KIND_AVAILABILITY, "", *node.AvailableWhen)
-			}
-			for _, block := range node.Blocks {
-				for _, variant := range block.FacilityTextVariants {
-					rule(privatev1.FacilityDependencyKind_FACILITY_DEPENDENCY_KIND_ENTRY_CONTENT_VARIANT, block.ID, variant.When)
-				}
-			}
-			if node.StateChange == nil || node.StateChange.FacilityAction == nil {
-				return
-			}
-			action := node.StateChange.FacilityAction
-			if action.Transitions != nil {
-				for _, request := range action.Transitions.Transitions {
-					index.devices[request.DeviceID] = append(index.devices[request.DeviceID], &agentv1.FacilityBinding{
-						Kind:       privatev1.FacilityDependencyKind_FACILITY_DEPENDENCY_KIND_COMMAND_ACTION,
-						TerminalId: terminal.ID, NodeId: node.ID, TransitionId: request.TransitionID,
-					})
-				}
-			}
-			if programID := action.RecoveryProgramID; programID != nil {
-				index.programs[*programID] = append(index.programs[*programID], &agentv1.FacilityBinding{
-					Kind:       privatev1.FacilityDependencyKind_FACILITY_DEPENDENCY_KIND_COMMAND_ACTION,
-					TerminalId: terminal.ID, NodeId: node.ID,
-				})
-			}
+			index.addDisplayRules(terminal.ID, node)
+			index.addCommandAction(terminal.ID, node)
 		})
 	}
 	return index
+}
+
+// addDisplayRules adds the display rules of node, a menu node of the
+// terminal terminalID, by device: its name variants, its visibility and
+// availability, and its blocks' text variants, in that order.
+func (b *bindingIndex) addDisplayRules(terminalID string, node domain.ContentNode) {
+	rule := func(kind privatev1.FacilityDependencyKind, blockID string, when domain.FacilityStateEquality) {
+		b.devices[when.DeviceID] = append(b.devices[when.DeviceID], &agentv1.FacilityBinding{
+			Kind: kind, TerminalId: terminalID, NodeId: node.ID, BlockId: blockID, StateId: when.StateID,
+		})
+	}
+	for _, variant := range node.FacilityNameVariants {
+		rule(privatev1.FacilityDependencyKind_FACILITY_DEPENDENCY_KIND_NAME_VARIANT, "", variant.When)
+	}
+	if node.VisibleWhen != nil {
+		rule(privatev1.FacilityDependencyKind_FACILITY_DEPENDENCY_KIND_VISIBILITY, "", *node.VisibleWhen)
+	}
+	if node.AvailableWhen != nil {
+		rule(privatev1.FacilityDependencyKind_FACILITY_DEPENDENCY_KIND_AVAILABILITY, "", *node.AvailableWhen)
+	}
+	for _, block := range node.Blocks {
+		for _, variant := range block.FacilityTextVariants {
+			rule(privatev1.FacilityDependencyKind_FACILITY_DEPENDENCY_KIND_ENTRY_CONTENT_VARIANT, block.ID, variant.When)
+		}
+	}
+}
+
+// addCommandAction adds the facility action of the command node, a menu
+// node of the terminal terminalID, when it has one: its transitions by
+// device and its recovery program by program.
+func (b *bindingIndex) addCommandAction(terminalID string, node domain.ContentNode) {
+	if node.StateChange == nil || node.StateChange.FacilityAction == nil {
+		return
+	}
+	action := node.StateChange.FacilityAction
+	if action.Transitions != nil {
+		for _, request := range action.Transitions.Transitions {
+			b.devices[request.DeviceID] = append(b.devices[request.DeviceID], &agentv1.FacilityBinding{
+				Kind:       privatev1.FacilityDependencyKind_FACILITY_DEPENDENCY_KIND_COMMAND_ACTION,
+				TerminalId: terminalID, NodeId: node.ID, TransitionId: request.TransitionID,
+			})
+		}
+	}
+	if programID := action.RecoveryProgramID; programID != nil {
+		b.programs[*programID] = append(b.programs[*programID], &agentv1.FacilityBinding{
+			Kind:       privatev1.FacilityDependencyKind_FACILITY_DEPENDENCY_KIND_COMMAND_ACTION,
+			TerminalId: terminalID, NodeId: node.ID,
+		})
+	}
 }
 
 // findingIssue maps one session-check finding to the validation issue the
@@ -374,50 +406,25 @@ func GetFacility(_ context.Context, call *Call) (Reply, error) {
 func PreviewTerminal(overseer Overseer) Handler {
 	return func(_ context.Context, call *Call) (Reply, error) {
 		request := call.Request.(*agentv1.PreviewTerminalRequest)
-		session := call.Snapshot.Session
-		if session == nil {
-			return Reply{}, errNoSession()
-		}
-		terminalID := request.GetTerminalId()
-		if strings.TrimSpace(terminalID) == "" {
-			return Reply{}, Errorf(agentv1.AgentErrorCode_AGENT_ERROR_CODE_INVALID_ARGUMENT, "Укажите terminal_id.")
-		}
-		if terminalByID(session, terminalID) == nil {
-			return Reply{}, errTerminalNotFound(terminalID)
+		terminalID, err := previewTerminalID(call.Snapshot.Session, request)
+		if err != nil {
+			return Reply{}, err
 		}
 		presentation := overseer.DescribePresentation(request.GetBasedOnAuthoringRevision())
 		if !presentation.GetOk() {
 			return Reply{}, facilityFailure(presentation.GetFailure(), nil)
 		}
-		read, ok := snapshotOfRead(overseer, call.Snapshot, func(s Snapshot) bool {
-			return s.SessionRevision == presentation.GetSessionRevision() &&
-				s.AuthoringRevision == presentation.GetAuthoringRevision() &&
-				s.FacilityRevision() == presentation.GetFacilityRevision()
-		})
+		read, ok := snapshotOfRead(overseer, call.Snapshot, reflectsPresentation(presentation))
 		if !ok {
 			return Reply{}, errReadMoved()
 		}
-		result := &agentv1.PreviewTerminalResult{Revisions: read.Revisions()}
-		for _, terminal := range presentation.GetTerminals() {
-			if terminal.GetTerminalId() == terminalID {
-				result.Current = terminal
-			}
-		}
+		result := &agentv1.PreviewTerminalResult{Revisions: read.Revisions(), Current: presentedTerminal(presentation, terminalID)}
 		if result.Current == nil {
 			return Reply{}, errTerminalNotFound(terminalID)
 		}
-		previewRequest := &privatev1.PreviewFacilityRequest{
-			ExpectedFacilityRevision:  cmp.Or(request.GetBasedOnFacilityRevision(), presentation.GetFacilityRevision()),
-			TerminalId:                terminalID,
-			ExpectedAuthoringRevision: presentation.GetAuthoringRevision(),
-		}
-		switch variant := request.GetVariant().(type) {
-		case nil:
+		previewRequest, ok := previewFacilityRequest(request, presentation, terminalID)
+		if !ok {
 			return Immediate(result), nil
-		case *agentv1.PreviewTerminalRequest_DeviceState:
-			previewRequest.Preview = &privatev1.PreviewFacilityRequest_DeviceState{DeviceState: variant.DeviceState}
-		case *agentv1.PreviewTerminalRequest_Condition:
-			previewRequest.Preview = &privatev1.PreviewFacilityRequest_Condition{Condition: variant.Condition}
 		}
 		preview := overseer.PreviewFacility(previewRequest)
 		if !preview.GetOk() {
@@ -426,6 +433,68 @@ func PreviewTerminal(overseer Overseer) Handler {
 		result.Preview = preview
 		return Immediate(result), nil
 	}
+}
+
+// previewTerminalID returns the terminal a preview_terminal request names,
+// refusing a call without an open session, without a terminal ID, or with
+// one session does not hold.
+func previewTerminalID(session *domain.Session, request *agentv1.PreviewTerminalRequest) (string, error) {
+	if session == nil {
+		return "", errNoSession()
+	}
+	terminalID := request.GetTerminalId()
+	if strings.TrimSpace(terminalID) == "" {
+		return "", Errorf(agentv1.AgentErrorCode_AGENT_ERROR_CODE_INVALID_ARGUMENT, "Укажите terminal_id.")
+	}
+	if terminalByID(session, terminalID) == nil {
+		return "", errTerminalNotFound(terminalID)
+	}
+	return terminalID, nil
+}
+
+// reflectsPresentation reports whether a snapshot has the session,
+// authoring, and facility revisions App described presentation at.
+func reflectsPresentation(presentation *privatev1.DescribePresentationResult) func(Snapshot) bool {
+	return func(s Snapshot) bool {
+		return s.SessionRevision == presentation.GetSessionRevision() &&
+			s.AuthoringRevision == presentation.GetAuthoringRevision() &&
+			s.FacilityRevision() == presentation.GetFacilityRevision()
+	}
+}
+
+// presentedTerminal returns the view of the terminal terminalID that
+// presentation describes, the last one when it describes several, or nil.
+func presentedTerminal(presentation *privatev1.DescribePresentationResult, terminalID string) *privatev1.TerminalPresentation {
+	var current *privatev1.TerminalPresentation
+	for _, terminal := range presentation.GetTerminals() {
+		if terminal.GetTerminalId() == terminalID {
+			current = terminal
+		}
+	}
+	return current
+}
+
+// previewFacilityRequest builds the App.PreviewFacility request of the
+// variant request chooses for the terminal terminalID, at the revisions of
+// presentation unless request bases it on another facility revision. ok is
+// false when request chooses no variant.
+func previewFacilityRequest(
+	request *agentv1.PreviewTerminalRequest, presentation *privatev1.DescribePresentationResult, terminalID string,
+) (previewRequest *privatev1.PreviewFacilityRequest, ok bool) {
+	previewRequest = &privatev1.PreviewFacilityRequest{
+		ExpectedFacilityRevision:  cmp.Or(request.GetBasedOnFacilityRevision(), presentation.GetFacilityRevision()),
+		TerminalId:                terminalID,
+		ExpectedAuthoringRevision: presentation.GetAuthoringRevision(),
+	}
+	switch variant := request.GetVariant().(type) {
+	case nil:
+		return nil, false
+	case *agentv1.PreviewTerminalRequest_DeviceState:
+		previewRequest.Preview = &privatev1.PreviewFacilityRequest_DeviceState{DeviceState: variant.DeviceState}
+	case *agentv1.PreviewTerminalRequest_Condition:
+		previewRequest.Preview = &privatev1.PreviewFacilityRequest_Condition{Condition: variant.Condition}
+	}
+	return previewRequest, true
 }
 
 // InspectDependencies returns the inspect_dependencies handler
