@@ -1083,6 +1083,27 @@
       "rejected": "Keeping lastMenuHoverIdx across re-renders, which still sends one intent for the row under a still pointer after each navigation",
       "by": "ai",
       "at": "2026-12-12T11:20:25.025Z"
+    },
+    {
+      "decision": "Do not group the per-address uplink cap by IPv6 /64",
+      "why": "LAN devices share one /64 under SLAAC, so a /64 group would merge every LAN device into one cap; privacy addresses only vary the low 64 bits",
+      "rejected": "Group IPv6 peers by /64",
+      "by": "ai",
+      "at": "2026-12-12T12:05:44.098Z"
+    },
+    {
+      "decision": "Keep presentation audit records at INFO",
+      "why": "Constitution principle VIII and the spec 034 runtime-audit contract require correlated informational lifecycle records for every presentation attempt; lowering them needs a constitution amendment",
+      "rejected": "Log presentation audits at DEBUG",
+      "by": "ai",
+      "at": "2026-12-12T12:05:44.098Z"
+    },
+    {
+      "decision": "Resolve the SonarCloud findings on PR 71: split the player handler into methods and keep no context.Context in a struct",
+      "why": "go:S3776 cognitive complexity 45 in newApplicationHandler and go:S8242 context fields in presentationUplinkLifetime and ingressAuthorization",
+      "rejected": "Mark the issues as accepted in SonarCloud",
+      "by": "ai",
+      "at": "2026-12-12T12:05:44.098Z"
     }
   ],
   "verified": [
@@ -1105,88 +1126,88 @@
       "exitCode": 0,
       "durationSeconds": 0.1,
       "result": "  printf 'Go files need formatting:\\n%s\\n' \"$unformatted\" >&2 ·   exit 1 · fi",
-      "commit": "de823e6",
-      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
+      "commit": "e68c4a7",
+      "tree": "77943862ffc22c3a3c60de80d882b76bd4f8bfc7"
     },
     {
       "what": "go vet",
       "command": "task vet",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 0.5,
+      "durationSeconds": 0.3,
       "result": "task: [vet] env MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go vet ./...",
-      "commit": "de823e6",
-      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
+      "commit": "e68c4a7",
+      "tree": "77943862ffc22c3a3c60de80d882b76bd4f8bfc7"
     },
     {
       "what": "go lint",
       "command": "task lint",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 2.0,
+      "durationSeconds": 0.8,
       "result": "0 issues. · task: [lint] go tool -modfile=tools/golangci-lint/go.mod golangci-lint run",
-      "commit": "de823e6",
-      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
+      "commit": "e68c4a7",
+      "tree": "77943862ffc22c3a3c60de80d882b76bd4f8bfc7"
     },
     {
       "what": "go tests",
       "command": "task test",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 2.4,
+      "durationSeconds": 4.2,
       "result": "ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/agent-conformance/fixture\t(cached) · ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/browser/fixture-server\t(cached) · task: [test] env MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go test ./...",
-      "commit": "de823e6",
-      "tree": "e550d65e76300d561276072e3db1e08d35217ccb"
+      "commit": "e68c4a7",
+      "tree": "77943862ffc22c3a3c60de80d882b76bd4f8bfc7"
     },
     {
       "what": "go race tests",
       "command": "task test:race",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 2.6,
+      "durationSeconds": 5.7,
       "result": "ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/agent-conformance/fixture\t(cached) · ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/browser/fixture-server\t(cached) · task: [test:race] env MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go test -race ./...",
-      "commit": "de823e6",
-      "tree": "e550d65e76300d561276072e3db1e08d35217ccb"
+      "commit": "e68c4a7",
+      "tree": "77943862ffc22c3a3c60de80d882b76bd4f8bfc7"
     },
     {
       "what": "secret leak",
       "command": "task secret-leak:check",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 2.7,
+      "durationSeconds": 2.8,
       "result": "Secret-bearing fields remain confined to narrow private inputs/results; no forbidden leak was detected. · task: [secret-leak:check] scripts/secret-leak-check.sh --self-test · task: [secret-leak:check] scripts/secret-leak-check.sh",
-      "commit": "de823e6",
-      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
+      "commit": "e68c4a7",
+      "tree": "77943862ffc22c3a3c60de80d882b76bd4f8bfc7"
     },
     {
       "what": "frontend build",
       "command": "task frontend:build",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 2.0,
+      "durationSeconds": 2.2,
       "result": "task: [deps:frontend] npm ci --prefix frontend · task: [frontend:build] npm run build:overseer --prefix frontend · task: [frontend:build] npm run build:client --prefix frontend",
-      "commit": "de823e6",
-      "tree": "90cc2e249ae106a3a4f598e6504466a43d9d12c7"
+      "commit": "e68c4a7",
+      "tree": "77943862ffc22c3a3c60de80d882b76bd4f8bfc7"
     },
     {
       "what": "browser suite (Chromium)",
       "command": "task browser:test",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 432.6,
-      "result": "[WebServer] 2026/12/12 15:15:40 http: TLS handshake error from 127.0.0.1:53578: remote error: tls: unknown certificate · [WebServer] 2026/12/12 15:15:40 http: TLS handshake error from 127.0.0.1:53580: remote error: tls: unknown certificate · [WebServer] 2026/12/12 15:15:47 http: TLS handshake error from 127.0.0.1:53587: remote error: tls: unknown certificate",
-      "commit": "de823e6",
-      "tree": "90cc2e249ae106a3a4f598e6504466a43d9d12c7"
+      "durationSeconds": 433.3,
+      "result": "[WebServer] 2026/12/12 16:18:50 http: TLS handshake error from 127.0.0.1:51961: remote error: tls: unknown certificate · [WebServer] 2026/12/12 16:18:50 http: TLS handshake error from 127.0.0.1:51963: remote error: tls: unknown certificate · [WebServer] 2026/12/12 16:18:57 http: TLS handshake error from 127.0.0.1:51973: remote error: tls: unknown certificate",
+      "commit": "e68c4a7",
+      "tree": "77943862ffc22c3a3c60de80d882b76bd4f8bfc7"
     },
     {
       "what": "macOS package",
       "command": "task package",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 11.2,
+      "durationSeconds": 10.3,
       "result": "  go run ./cmd/build package · fi · build/bin/Fallout Terminal.app: replacing existing signature",
-      "commit": "de823e6",
-      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
+      "commit": "e68c4a7",
+      "tree": "77943862ffc22c3a3c60de80d882b76bd4f8bfc7"
     },
     {
       "what": "Independent requirements check of the T042 diff (FR text plus this run's diff only)",
@@ -1201,10 +1222,10 @@
       "command": "MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go test -count=1 -v -run TestEmbeddedNgrokSDKOptInAuthenticatedGeneratedSubscribe ./internal/tunnel",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 2.8,
-      "result": "    --- PASS: TestEmbeddedNgrokSDKOptInAuthenticatedGeneratedSubscribe/correct (0.13s) · PASS · ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/internal/tunnel\t2.559s",
-      "commit": "de823e6",
-      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
+      "durationSeconds": 3.3,
+      "result": "    --- PASS: TestEmbeddedNgrokSDKOptInAuthenticatedGeneratedSubscribe/correct (0.13s) · PASS · ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/internal/tunnel\t2.600s",
+      "commit": "e68c4a7",
+      "tree": "77943862ffc22c3a3c60de80d882b76bd4f8bfc7"
     },
     {
       "what": "Independent QA agent rerun (Chromium, fixture server plus the real PublicIngress)",
@@ -1233,18 +1254,18 @@
       "exitCode": 0,
       "durationSeconds": 0.1,
       "result": "  printf 'Go files need formatting:\\n%s\\n' \"$unformatted\" >&2 ·   exit 1 · fi",
-      "commit": "de823e6",
-      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
+      "commit": "e68c4a7",
+      "tree": "77943862ffc22c3a3c60de80d882b76bd4f8bfc7"
     },
     {
       "what": "lint",
       "command": "task lint",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 0.7,
+      "durationSeconds": 1.1,
       "result": "0 issues. · task: [lint] go tool -modfile=tools/golangci-lint/go.mod golangci-lint run",
-      "commit": "de823e6",
-      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
+      "commit": "e68c4a7",
+      "tree": "77943862ffc22c3a3c60de80d882b76bd4f8bfc7"
     },
     {
       "what": "Independent review of the limitation fixes (FR-008 and FR-020 text plus the changed code only)",
@@ -1253,6 +1274,14 @@
     {
       "what": "Independent QA run 3 on the real packaged app (Chromium, LAN and loopback) plus the real tunnel.PublicIngress code on loopback with generated test credentials",
       "result": "All 6 checks passed. Per-address cap: 4 LAN uplinks ready, the 5th got 503 with one limit audit each retry (3/6/12/24 s) and played via unary, then got ready once a slot freed. Loopback: 7 tabs all ready. Handshake audit: unsupported subprotocol and bad version got 400 with one handshake line each, none for valid uplinks. Ingress: 401 without valid credentials, 6 tabs ready, 24-move sweep fully over the stream. Credential rotation: all uplinks closed in 13 ms, subscriptions in 25 ms, old credentials 401, tabs recovered with the new ones. LAN controller sweep 24/24 over the stream; observer sent no frames after open."
+    },
+    {
+      "what": "Chromium through a real ngrok endpoint (reserved domain) in front of the real PublicIngress and the browser fixture server, generated credentials",
+      "result": "Two tabs of one session: each pointer move reached the other tab (3 of 3). Every WebSocket was the uplink at the public wss origin, subprotocol connectrpc.1+proto, 7 frames sent, no socket errors. The only text frames were the client-end markers the Connect protocol sends as text."
+    },
+    {
+      "what": "Dev signing with a stable identity, checked in a temporary keychain with a throwaway self-signed code-signing certificate (login keychain and search list untouched, keychain deleted)",
+      "result": "Two differing bundles signed with the identity got the same designated requirement (identifier plus certificate leaf). Ad hoc signing gave each bundle its own cdhash requirement. Both verified with codesign --verify --deep --strict."
     }
   ],
   "concerns": [
@@ -1417,7 +1446,7 @@
     },
     "FR-013": {
       "tests": [
-        "internal/tunnel/public_ingress_test.go::TestPublicIngressClosesUpgradedConnectionsWhenItsPolicyEnds; internal/player/server_test.go::TestServerStopClosesOpenWebSocketUplink; ::TestServerStopClosesUnansweringWebSocketUplinkWithinFiveSeconds"
+        "internal/tunnel/manager_test.go::TestPublicAccessManagerPasswordChangeClosesUplinksOpenedWithTheOldPassword"
       ],
       "assumes": "every manager stop, reconfigure, failure and credential path calls PublicIngress.Deny or Close"
     },
@@ -1428,7 +1457,10 @@
       "assumes": "CSP3 'self' matching same-host ws/wss in Firefox and Safari"
     },
     "FR-015": {
-      "assumes": "useBinaryFormat: true in client.js selects connectrpc.1+proto; no test fails on a switch to JSON"
+      "assumes": "useBinaryFormat: true in client.js selects connectrpc.1+proto; no test fails on a switch to JSON",
+      "tests": [
+        "tests/browser/player-sessions-control.spec.mjs::presentation observer test (uplink subprotocol is connectrpc.1+proto)"
+      ]
     },
     "FR-016": {
       "tests": [
@@ -1485,7 +1517,7 @@
       "summary": "T042: uplink audits report only the cause that ended the call, fixed after the response send and before connect-go's close handshake"
     }
   },
-  "last_action": "Fixed 004 BUG-011 in client.js with a resting-pointer browser regression; all recorded checks rerun",
+  "last_action": "Closed the remaining limitation checks and the SonarCloud findings for PR 71",
   "risk": {
     "tier": "high",
     "computed": "high",
