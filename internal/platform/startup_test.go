@@ -386,7 +386,7 @@ func TestGoPackageOutputDeploymentTargetAndFinalSignOrderAreExplicit(t *testing.
 	assert.Contains(t, metadata, "<string>{{VERSION}}</string>")
 	assert.Contains(t, metadata, "<string>{{NUMERIC_CORE}}</string>")
 
-	packageStart := strings.Index(buildSource, "func packageSteps(version ReleaseVersion) []Step {")
+	packageStart := strings.Index(buildSource, "func packageSteps(version ReleaseVersion, identity string) []Step {")
 	require.NotEqual(t, -1, packageStart)
 	packageEnd := strings.Index(buildSource[packageStart:], "\nfunc compileStep(")
 	require.NotEqual(t, -1, packageEnd)
