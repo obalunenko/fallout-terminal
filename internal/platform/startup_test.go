@@ -63,7 +63,7 @@ func TestWailsV3GoToolsAreIsolatedFromApplicationModule(t *testing.T) {
 			name:          "protoc-gen-connect-go",
 			directory:     "protoc-gen-connect-go",
 			tool:          "connectrpc.com/connect/v2/cmd/protoc-gen-connect-go",
-			parentRequire: "connectrpc.com/connect/v2 v2.0.0",
+			parentRequire: "connectrpc.com/connect/v2 v2.2.0",
 			goVersion:     "1.27.0",
 		},
 		{

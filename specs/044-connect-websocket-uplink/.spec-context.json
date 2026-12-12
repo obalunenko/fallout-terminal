@@ -1,0 +1,1513 @@
+{
+  "workflow": "companion",
+  "specName": "Presentation Uplink over ConnectRPC WebSocket Streaming",
+  "branch": "develop",
+  "currentStep": "converge",
+  "status": "completed",
+  "history": [
+    {
+      "step": "specify",
+      "substep": null,
+      "kind": "start",
+      "by": "extension",
+      "at": "2026-12-11T10:31:35.518Z"
+    },
+    {
+      "step": "specify",
+      "substep": null,
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-11T10:34:43.054Z"
+    },
+    {
+      "step": "plan",
+      "substep": null,
+      "kind": "start",
+      "by": "extension",
+      "at": "2026-12-11T12:17:42.072Z"
+    },
+    {
+      "step": "plan",
+      "substep": null,
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-11T12:23:56.793Z"
+    },
+    {
+      "step": "tasks",
+      "substep": null,
+      "kind": "start",
+      "by": "extension",
+      "at": "2026-12-11T12:41:48.946Z"
+    },
+    {
+      "step": "tasks",
+      "substep": null,
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-11T12:44:33.095Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "kind": "start",
+      "by": "extension",
+      "at": "2026-12-11T13:51:11.962Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T001",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T13:55:27.448Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T002",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T13:55:27.448Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T003",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T13:55:27.448Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T004",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T13:55:27.529Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T005",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T13:55:27.529Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T006",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:10:19.586Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T007",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:10:19.586Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T008",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:10:19.586Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T009",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:10:19.586Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T010",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:10:19.586Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T011",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:10:19.586Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T012",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:14:45.897Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T013",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:14:45.897Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T014",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:14:45.975Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T015",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:16:57.350Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T016",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:16:57.350Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T017",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:16:57.350Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T018",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:17:44.247Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T019",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:17:44.247Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T020",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:19:46.110Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T021",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:19:46.110Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T022",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:19:46.110Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T023",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:19:46.110Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T024",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:31.310Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T025",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:31.311Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T026",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:31.311Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T027",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:31.311Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T028",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:31.311Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T029",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:31.311Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T030",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:35.466Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T031",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:35.467Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T032",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:35.467Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T033",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:51.747Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T034",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:51.747Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T035",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:51.747Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T036",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:51.747Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T037",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:51.747Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T038",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:51.747Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T039",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:51.748Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T040",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:51.748Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T041",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:51.748Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T14:34:51.764Z"
+    },
+    {
+      "step": "converge",
+      "substep": null,
+      "kind": "start",
+      "by": "extension",
+      "at": "2026-12-11T14:58:56.946Z"
+    },
+    {
+      "step": "converge",
+      "substep": null,
+      "kind": "complete",
+      "by": "extension",
+      "at": "2026-12-11T15:01:05.883Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T042",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-11T15:02:24.795Z"
+    }
+  ],
+  "currentTask": null,
+  "task_summaries": {
+    "T001": {
+      "status": "DONE",
+      "did": "Raised connect-go to v2.2.0 (root + generator, coder/websocket v1.8.15, ngrok unchanged) and connect-es to 2.4.0 with a refreshed lockfile",
+      "files": [
+        "go.mod",
+        "go.sum",
+        "tools/protoc-gen-connect-go/go.mod",
+        "tools/protoc-gen-connect-go/go.sum",
+        "internal/platform/startup_test.go",
+        "frontend/client/package.json",
+        "frontend/package-lock.json"
+      ],
+      "wave": "T001-T003"
+    },
+    "T002": {
+      "status": "DONE",
+      "did": "Raised connect-go to v2.2.0 (root + generator, coder/websocket v1.8.15, ngrok unchanged) and connect-es to 2.4.0 with a refreshed lockfile",
+      "files": [
+        "go.mod",
+        "go.sum",
+        "tools/protoc-gen-connect-go/go.mod",
+        "tools/protoc-gen-connect-go/go.sum",
+        "internal/platform/startup_test.go",
+        "frontend/client/package.json",
+        "frontend/package-lock.json"
+      ],
+      "wave": "T001-T003"
+    },
+    "T003": {
+      "status": "DONE",
+      "did": "Raised connect-go to v2.2.0 (root + generator, coder/websocket v1.8.15, ngrok unchanged) and connect-es to 2.4.0 with a refreshed lockfile",
+      "files": [
+        "go.mod",
+        "go.sum",
+        "tools/protoc-gen-connect-go/go.mod",
+        "tools/protoc-gen-connect-go/go.sum",
+        "internal/platform/startup_test.go",
+        "frontend/client/package.json",
+        "frontend/package-lock.json"
+      ],
+      "wave": "T001-T003"
+    },
+    "T004": {
+      "status": "DONE",
+      "did": "Regenerated (only connect-go CloseAndReceive changed), updated generator version checks, drift/breaking pass; notices list connect v2.2.0 and coder/websocket ISC",
+      "files": [
+        "internal/gen/fallout/terminal/player/v1/playerv1connect/player.connect.go",
+        "scripts/proto-generate.sh",
+        "scripts/tool-modules-check.sh",
+        "THIRD_PARTY_NOTICES.md"
+      ],
+      "wave": "T004-T005"
+    },
+    "T005": {
+      "status": "DONE",
+      "did": "Regenerated (only connect-go CloseAndReceive changed), updated generator version checks, drift/breaking pass; notices list connect v2.2.0 and coder/websocket ISC",
+      "files": [
+        "internal/gen/fallout/terminal/player/v1/playerv1connect/player.connect.go",
+        "scripts/proto-generate.sh",
+        "scripts/tool-modules-check.sh",
+        "THIRD_PARTY_NOTICES.md"
+      ],
+      "wave": "T004-T005"
+    },
+    "T006": {
+      "status": "DONE",
+      "did": "Context-based uplink lifetime with touch hook; boundary routes uplink to WebSocket only (POST refused unimplemented, other upgrades 400); WithWebSocket mount; WebSocket uplink test; client uses one standard transport (built inline: the wave split put same-file dependent tasks in parallel workers)",
+      "files": [
+        "internal/player/uplink_lifetime.go",
+        "internal/player/http.go",
+        "internal/player/handler.go",
+        "internal/player/limits_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/http_test.go",
+        "internal/player/server_test.go",
+        "frontend/client/client.js"
+      ],
+      "wave": "T006-T011"
+    },
+    "T007": {
+      "status": "DONE",
+      "did": "Context-based uplink lifetime with touch hook; boundary routes uplink to WebSocket only (POST refused unimplemented, other upgrades 400); WithWebSocket mount; WebSocket uplink test; client uses one standard transport (built inline: the wave split put same-file dependent tasks in parallel workers)",
+      "files": [
+        "internal/player/uplink_lifetime.go",
+        "internal/player/http.go",
+        "internal/player/handler.go",
+        "internal/player/limits_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/http_test.go",
+        "internal/player/server_test.go",
+        "frontend/client/client.js"
+      ],
+      "wave": "T006-T011"
+    },
+    "T008": {
+      "status": "DONE",
+      "did": "Context-based uplink lifetime with touch hook; boundary routes uplink to WebSocket only (POST refused unimplemented, other upgrades 400); WithWebSocket mount; WebSocket uplink test; client uses one standard transport (built inline: the wave split put same-file dependent tasks in parallel workers)",
+      "files": [
+        "internal/player/uplink_lifetime.go",
+        "internal/player/http.go",
+        "internal/player/handler.go",
+        "internal/player/limits_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/http_test.go",
+        "internal/player/server_test.go",
+        "frontend/client/client.js"
+      ],
+      "wave": "T006-T011"
+    },
+    "T009": {
+      "status": "DONE",
+      "did": "Context-based uplink lifetime with touch hook; boundary routes uplink to WebSocket only (POST refused unimplemented, other upgrades 400); WithWebSocket mount; WebSocket uplink test; client uses one standard transport (built inline: the wave split put same-file dependent tasks in parallel workers)",
+      "files": [
+        "internal/player/uplink_lifetime.go",
+        "internal/player/http.go",
+        "internal/player/handler.go",
+        "internal/player/limits_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/http_test.go",
+        "internal/player/server_test.go",
+        "frontend/client/client.js"
+      ],
+      "wave": "T006-T011"
+    },
+    "T010": {
+      "status": "DONE",
+      "did": "Context-based uplink lifetime with touch hook; boundary routes uplink to WebSocket only (POST refused unimplemented, other upgrades 400); WithWebSocket mount; WebSocket uplink test; client uses one standard transport (built inline: the wave split put same-file dependent tasks in parallel workers)",
+      "files": [
+        "internal/player/uplink_lifetime.go",
+        "internal/player/http.go",
+        "internal/player/handler.go",
+        "internal/player/limits_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/http_test.go",
+        "internal/player/server_test.go",
+        "frontend/client/client.js"
+      ],
+      "wave": "T006-T011"
+    },
+    "T011": {
+      "status": "DONE",
+      "did": "Context-based uplink lifetime with touch hook; boundary routes uplink to WebSocket only (POST refused unimplemented, other upgrades 400); WithWebSocket mount; WebSocket uplink test; client uses one standard transport (built inline: the wave split put same-file dependent tasks in parallel workers)",
+      "files": [
+        "internal/player/uplink_lifetime.go",
+        "internal/player/http.go",
+        "internal/player/handler.go",
+        "internal/player/limits_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/http_test.go",
+        "internal/player/server_test.go",
+        "frontend/client/client.js"
+      ],
+      "wave": "T006-T011"
+    },
+    "T012": {
+      "status": "DONE",
+      "did": "Ingress upstream transport HTTP/1-only; ngrok forwards with no upstream protocol",
+      "files": [
+        "internal/tunnel/public_ingress.go",
+        "internal/tunnel/ngrok.go",
+        "internal/tunnel/ngrok_test.go"
+      ],
+      "wave": "T012-T013"
+    },
+    "T013": {
+      "status": "DONE",
+      "did": "Ingress upstream transport HTTP/1-only; ngrok forwards with no upstream protocol",
+      "files": [
+        "internal/tunnel/public_ingress.go",
+        "internal/tunnel/ngrok.go",
+        "internal/tunnel/ngrok_test.go"
+      ],
+      "wave": "T012-T013"
+    },
+    "T014": {
+      "status": "DONE",
+      "did": "Ingress hop asserts HTTP/1.1; new authenticated-upgrade forwarding test; full-chain player test and opt-in real-ngrok test carry the uplink over WebSocket (real ngrok run PASSED); guards updated for coder/websocket v1.8.15 and the single transport",
+      "files": [
+        "internal/tunnel/public_ingress_test.go",
+        "internal/tunnel/ngrok_integration_test.go",
+        "internal/player/public_stream_test.go",
+        "internal/player/http_test.go",
+        "internal/platform/assets_test.go"
+      ]
+    },
+    "T015": {
+      "status": "DONE",
+      "did": "Public-path spec observes exactly one uplink WebSocket with no unary fallback; shared guard allows only the uplink WebSocket in five specs; fixture TLS edge verified carrying the authenticated handshake (no change); public manual matrix NOT RUN",
+      "files": [
+        "tests/browser/connectrpc-player.spec.mjs",
+        "tests/browser/helpers/player-websocket-guard.mjs",
+        "tests/browser/player-sessions-control.spec.mjs",
+        "tests/browser/state-changing-command-approval.spec.mjs",
+        "tests/browser/state-changing-command-sync.spec.mjs",
+        "tests/browser/public-access-fallback.spec.mjs"
+      ],
+      "wave": "T015-T017"
+    },
+    "T016": {
+      "status": "DONE",
+      "did": "Public-path spec observes exactly one uplink WebSocket with no unary fallback; shared guard allows only the uplink WebSocket in five specs; fixture TLS edge verified carrying the authenticated handshake (no change); public manual matrix NOT RUN",
+      "files": [
+        "tests/browser/connectrpc-player.spec.mjs",
+        "tests/browser/helpers/player-websocket-guard.mjs",
+        "tests/browser/player-sessions-control.spec.mjs",
+        "tests/browser/state-changing-command-approval.spec.mjs",
+        "tests/browser/state-changing-command-sync.spec.mjs",
+        "tests/browser/public-access-fallback.spec.mjs"
+      ],
+      "wave": "T015-T017"
+    },
+    "T017": {
+      "status": "DONE",
+      "did": "Public-path spec observes exactly one uplink WebSocket with no unary fallback; shared guard allows only the uplink WebSocket in five specs; fixture TLS edge verified carrying the authenticated handshake (no change); public manual matrix NOT RUN",
+      "files": [
+        "tests/browser/connectrpc-player.spec.mjs",
+        "tests/browser/helpers/player-websocket-guard.mjs",
+        "tests/browser/player-sessions-control.spec.mjs",
+        "tests/browser/state-changing-command-approval.spec.mjs",
+        "tests/browser/state-changing-command-sync.spec.mjs",
+        "tests/browser/public-access-fallback.spec.mjs"
+      ],
+      "wave": "T015-T017"
+    },
+    "T018": {
+      "status": "DONE",
+      "did": "Direct LAN spec now expects one ws:// uplink WebSocket and streamed presentation; unsupported-browser case deleted; LAN manual matrix NOT RUN",
+      "files": [
+        "tests/browser/public-access-fallback.spec.mjs"
+      ],
+      "wave": "T018-T019"
+    },
+    "T019": {
+      "status": "DONE",
+      "did": "Direct LAN spec now expects one ws:// uplink WebSocket and streamed presentation; unsupported-browser case deleted; LAN manual matrix NOT RUN",
+      "files": [
+        "tests/browser/public-access-fallback.spec.mjs"
+      ],
+      "wave": "T018-T019"
+    },
+    "T020": {
+      "status": "DONE",
+      "did": "Boundary slot (503 before hijack) and presentation_uplink audit for host/origin/not_websocket/limit/idle/lifetime; ingress policies own a context that ends every request they admitted on Deny/replace/Close; client uplink retries back off 3s doubling to 60s, reset on ready",
+      "files": [
+        "internal/player/http.go",
+        "internal/player/server.go",
+        "tests/browser/fixture-server/main.go",
+        "internal/tunnel/public_ingress.go",
+        "frontend/client/client.js",
+        "internal/player/http_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/public_stream_test.go"
+      ],
+      "wave": "T020-T023"
+    },
+    "T021": {
+      "status": "DONE",
+      "did": "Boundary slot (503 before hijack) and presentation_uplink audit for host/origin/not_websocket/limit/idle/lifetime; ingress policies own a context that ends every request they admitted on Deny/replace/Close; client uplink retries back off 3s doubling to 60s, reset on ready",
+      "files": [
+        "internal/player/http.go",
+        "internal/player/server.go",
+        "tests/browser/fixture-server/main.go",
+        "internal/tunnel/public_ingress.go",
+        "frontend/client/client.js",
+        "internal/player/http_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/public_stream_test.go"
+      ],
+      "wave": "T020-T023"
+    },
+    "T022": {
+      "status": "DONE",
+      "did": "Boundary slot (503 before hijack) and presentation_uplink audit for host/origin/not_websocket/limit/idle/lifetime; ingress policies own a context that ends every request they admitted on Deny/replace/Close; client uplink retries back off 3s doubling to 60s, reset on ready",
+      "files": [
+        "internal/player/http.go",
+        "internal/player/server.go",
+        "tests/browser/fixture-server/main.go",
+        "internal/tunnel/public_ingress.go",
+        "frontend/client/client.js",
+        "internal/player/http_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/public_stream_test.go"
+      ],
+      "wave": "T020-T023"
+    },
+    "T023": {
+      "status": "DONE",
+      "did": "Boundary slot (503 before hijack) and presentation_uplink audit for host/origin/not_websocket/limit/idle/lifetime; ingress policies own a context that ends every request they admitted on Deny/replace/Close; client uplink retries back off 3s doubling to 60s, reset on ready",
+      "files": [
+        "internal/player/http.go",
+        "internal/player/server.go",
+        "tests/browser/fixture-server/main.go",
+        "internal/tunnel/public_ingress.go",
+        "frontend/client/client.js",
+        "internal/player/http_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/public_stream_test.go"
+      ],
+      "wave": "T020-T023"
+    },
+    "T024": {
+      "status": "DONE",
+      "did": "Boundary refusal/audit, oversize/idle/lifetime, server-stop and ingress upgrade tests; browser fault journeys moved to routeWebSocket with a backoff assertion; LAN unary-path tests refuse the uplink; manual spot checks NOT RUN",
+      "files": [
+        "internal/player/http_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/server_test.go",
+        "internal/tunnel/public_ingress_test.go",
+        "tests/browser/player-sessions-control.spec.mjs",
+        "tests/browser/public-access-fallback.spec.mjs"
+      ],
+      "wave": "T024-T029"
+    },
+    "T025": {
+      "status": "DONE",
+      "did": "Boundary refusal/audit, oversize/idle/lifetime, server-stop and ingress upgrade tests; browser fault journeys moved to routeWebSocket with a backoff assertion; LAN unary-path tests refuse the uplink; manual spot checks NOT RUN",
+      "files": [
+        "internal/player/http_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/server_test.go",
+        "internal/tunnel/public_ingress_test.go",
+        "tests/browser/player-sessions-control.spec.mjs",
+        "tests/browser/public-access-fallback.spec.mjs"
+      ],
+      "wave": "T024-T029"
+    },
+    "T026": {
+      "status": "DONE",
+      "did": "Boundary refusal/audit, oversize/idle/lifetime, server-stop and ingress upgrade tests; browser fault journeys moved to routeWebSocket with a backoff assertion; LAN unary-path tests refuse the uplink; manual spot checks NOT RUN",
+      "files": [
+        "internal/player/http_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/server_test.go",
+        "internal/tunnel/public_ingress_test.go",
+        "tests/browser/player-sessions-control.spec.mjs",
+        "tests/browser/public-access-fallback.spec.mjs"
+      ],
+      "wave": "T024-T029"
+    },
+    "T027": {
+      "status": "DONE",
+      "did": "Boundary refusal/audit, oversize/idle/lifetime, server-stop and ingress upgrade tests; browser fault journeys moved to routeWebSocket with a backoff assertion; LAN unary-path tests refuse the uplink; manual spot checks NOT RUN",
+      "files": [
+        "internal/player/http_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/server_test.go",
+        "internal/tunnel/public_ingress_test.go",
+        "tests/browser/player-sessions-control.spec.mjs",
+        "tests/browser/public-access-fallback.spec.mjs"
+      ],
+      "wave": "T024-T029"
+    },
+    "T028": {
+      "status": "DONE",
+      "did": "Boundary refusal/audit, oversize/idle/lifetime, server-stop and ingress upgrade tests; browser fault journeys moved to routeWebSocket with a backoff assertion; LAN unary-path tests refuse the uplink; manual spot checks NOT RUN",
+      "files": [
+        "internal/player/http_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/server_test.go",
+        "internal/tunnel/public_ingress_test.go",
+        "tests/browser/player-sessions-control.spec.mjs",
+        "tests/browser/public-access-fallback.spec.mjs"
+      ],
+      "wave": "T024-T029"
+    },
+    "T029": {
+      "status": "DONE",
+      "did": "Boundary refusal/audit, oversize/idle/lifetime, server-stop and ingress upgrade tests; browser fault journeys moved to routeWebSocket with a backoff assertion; LAN unary-path tests refuse the uplink; manual spot checks NOT RUN",
+      "files": [
+        "internal/player/http_test.go",
+        "internal/player/handler_test.go",
+        "internal/player/server_test.go",
+        "internal/tunnel/public_ingress_test.go",
+        "tests/browser/player-sessions-control.spec.mjs",
+        "tests/browser/public-access-fallback.spec.mjs"
+      ],
+      "wave": "T024-T029"
+    },
+    "T030": {
+      "status": "DONE",
+      "did": "presentation-uplink.js reduced to LatestPresentationMailbox; SC-006 searches empty and frontend build passes; plan template lists connect v2.2.0 and connect-es 2.4.0",
+      "files": [
+        "frontend/client/presentation-uplink.js",
+        ".specify/templates/plan-template.md"
+      ],
+      "wave": "T030-T032"
+    },
+    "T031": {
+      "status": "DONE",
+      "did": "presentation-uplink.js reduced to LatestPresentationMailbox; SC-006 searches empty and frontend build passes; plan template lists connect v2.2.0 and connect-es 2.4.0",
+      "files": [
+        "frontend/client/presentation-uplink.js",
+        ".specify/templates/plan-template.md"
+      ],
+      "wave": "T030-T032"
+    },
+    "T032": {
+      "status": "DONE",
+      "did": "presentation-uplink.js reduced to LatestPresentationMailbox; SC-006 searches empty and frontend build passes; plan template lists connect v2.2.0 and connect-es 2.4.0",
+      "files": [
+        "frontend/client/presentation-uplink.js",
+        ".specify/templates/plan-template.md"
+      ],
+      "wave": "T030-T032"
+    },
+    "T033": {
+      "status": "DONE",
+      "did": "go fix no-op; fmt/vet/lint/test, race, secret-leak, full Chromium browser suite (545 passed) and package pass; security surface reviewed; ARCHITECTURE notes added; constitution report resolved via /speckit-constitution; quickstart completion notes record manual rows and double-click smoke NOT RUN",
+      "files": [
+        "internal/tunnel/public_ingress_test.go",
+        "ARCHITECTURE.md",
+        ".specify/memory/constitution.md",
+        "specs/044-connect-websocket-uplink/quickstart.md"
+      ],
+      "wave": "T033-T041"
+    },
+    "T034": {
+      "status": "DONE",
+      "did": "go fix no-op; fmt/vet/lint/test, race, secret-leak, full Chromium browser suite (545 passed) and package pass; security surface reviewed; ARCHITECTURE notes added; constitution report resolved via /speckit-constitution; quickstart completion notes record manual rows and double-click smoke NOT RUN",
+      "files": [
+        "internal/tunnel/public_ingress_test.go",
+        "ARCHITECTURE.md",
+        ".specify/memory/constitution.md",
+        "specs/044-connect-websocket-uplink/quickstart.md"
+      ],
+      "wave": "T033-T041"
+    },
+    "T035": {
+      "status": "DONE",
+      "did": "go fix no-op; fmt/vet/lint/test, race, secret-leak, full Chromium browser suite (545 passed) and package pass; security surface reviewed; ARCHITECTURE notes added; constitution report resolved via /speckit-constitution; quickstart completion notes record manual rows and double-click smoke NOT RUN",
+      "files": [
+        "internal/tunnel/public_ingress_test.go",
+        "ARCHITECTURE.md",
+        ".specify/memory/constitution.md",
+        "specs/044-connect-websocket-uplink/quickstart.md"
+      ],
+      "wave": "T033-T041"
+    },
+    "T036": {
+      "status": "DONE",
+      "did": "go fix no-op; fmt/vet/lint/test, race, secret-leak, full Chromium browser suite (545 passed) and package pass; security surface reviewed; ARCHITECTURE notes added; constitution report resolved via /speckit-constitution; quickstart completion notes record manual rows and double-click smoke NOT RUN",
+      "files": [
+        "internal/tunnel/public_ingress_test.go",
+        "ARCHITECTURE.md",
+        ".specify/memory/constitution.md",
+        "specs/044-connect-websocket-uplink/quickstart.md"
+      ],
+      "wave": "T033-T041"
+    },
+    "T037": {
+      "status": "DONE",
+      "did": "go fix no-op; fmt/vet/lint/test, race, secret-leak, full Chromium browser suite (545 passed) and package pass; security surface reviewed; ARCHITECTURE notes added; constitution report resolved via /speckit-constitution; quickstart completion notes record manual rows and double-click smoke NOT RUN",
+      "files": [
+        "internal/tunnel/public_ingress_test.go",
+        "ARCHITECTURE.md",
+        ".specify/memory/constitution.md",
+        "specs/044-connect-websocket-uplink/quickstart.md"
+      ],
+      "wave": "T033-T041"
+    },
+    "T038": {
+      "status": "DONE",
+      "did": "go fix no-op; fmt/vet/lint/test, race, secret-leak, full Chromium browser suite (545 passed) and package pass; security surface reviewed; ARCHITECTURE notes added; constitution report resolved via /speckit-constitution; quickstart completion notes record manual rows and double-click smoke NOT RUN",
+      "files": [
+        "internal/tunnel/public_ingress_test.go",
+        "ARCHITECTURE.md",
+        ".specify/memory/constitution.md",
+        "specs/044-connect-websocket-uplink/quickstart.md"
+      ],
+      "wave": "T033-T041"
+    },
+    "T039": {
+      "status": "DONE",
+      "did": "go fix no-op; fmt/vet/lint/test, race, secret-leak, full Chromium browser suite (545 passed) and package pass; security surface reviewed; ARCHITECTURE notes added; constitution report resolved via /speckit-constitution; quickstart completion notes record manual rows and double-click smoke NOT RUN",
+      "files": [
+        "internal/tunnel/public_ingress_test.go",
+        "ARCHITECTURE.md",
+        ".specify/memory/constitution.md",
+        "specs/044-connect-websocket-uplink/quickstart.md"
+      ],
+      "wave": "T033-T041"
+    },
+    "T040": {
+      "status": "DONE",
+      "did": "go fix no-op; fmt/vet/lint/test, race, secret-leak, full Chromium browser suite (545 passed) and package pass; security surface reviewed; ARCHITECTURE notes added; constitution report resolved via /speckit-constitution; quickstart completion notes record manual rows and double-click smoke NOT RUN",
+      "files": [
+        "internal/tunnel/public_ingress_test.go",
+        "ARCHITECTURE.md",
+        ".specify/memory/constitution.md",
+        "specs/044-connect-websocket-uplink/quickstart.md"
+      ],
+      "wave": "T033-T041"
+    },
+    "T041": {
+      "status": "DONE",
+      "did": "go fix no-op; fmt/vet/lint/test, race, secret-leak, full Chromium browser suite (545 passed) and package pass; security surface reviewed; ARCHITECTURE notes added; constitution report resolved via /speckit-constitution; quickstart completion notes record manual rows and double-click smoke NOT RUN",
+      "files": [
+        "internal/tunnel/public_ingress_test.go",
+        "ARCHITECTURE.md",
+        ".specify/memory/constitution.md",
+        "specs/044-connect-websocket-uplink/quickstart.md"
+      ],
+      "wave": "T033-T041"
+    },
+    "T042": {
+      "status": "DONE",
+      "did": "Uplink lifetime fixes its end cause when PresentationUplink returns (End stops the idle expiry), so timers firing during connect-go's close handshake are not audited; touch and end share one context lookup",
+      "files": [
+        "internal/player/uplink_lifetime.go",
+        "internal/player/handler.go",
+        "internal/player/limits_test.go"
+      ]
+    }
+  },
+  "decisions": [
+    {
+      "decision": "Bound uplink idle and maximum lifetime through the request context (uplink_lifetime.go) touched by the handler",
+      "why": "a WebSocket call has no request body to time, and connect-go interrupts Receive only when the request context ends",
+      "rejected": "wrapping the hijacked connection's reads",
+      "by": "agent",
+      "at": "2026-12-11T14:50:28.447Z"
+    },
+    {
+      "decision": "The boundary refuses upgrades to every procedure but PresentationUplink with 400, and non-WebSocket uplink calls with Connect unimplemented, before connect-go",
+      "why": "connect-go WithWebSocket accepts upgrades on every procedure and fails unary ones only after the hijack",
+      "rejected": "relying on connect-go's post-hijack unimplemented error",
+      "by": "agent",
+      "at": "2026-12-11T14:50:28.447Z"
+    },
+    {
+      "decision": "Player server tracks hijacked connections via ConnContext plus a handler wrapper, and Stop force-closes any still open after a 1 s grace",
+      "why": "Shutdown ignores hijacked connections and connect-go waits 5 s for a close frame from an unanswering peer, which breaks FR-013's 5 s bound",
+      "rejected": "relying on context cancellation alone; an http.Server ConnState hijack hook (no removal signal)",
+      "by": "agent",
+      "at": "2026-12-11T14:50:28.447Z"
+    },
+    {
+      "decision": "Ingress upstream transport is HTTP/1.1 only and each forwarded request ends with its admission policy context",
+      "why": "the Go HTTP/2 client rejects Upgrade, and policy end must close upgraded connections",
+      "rejected": "h2c upstream; a separate proxied-connection registry",
+      "by": "agent",
+      "at": "2026-12-11T14:50:28.447Z"
+    },
+    {
+      "decision": "One retryAt timestamp gates both backoff retries and the uplink start after a subscription comes up",
+      "why": "FR-005a governs the next attempt whatever triggers it; a subscription reconnect skipped the backoff",
+      "rejected": "restarting the backoff on reconnect",
+      "by": "agent",
+      "at": "2026-12-11T14:50:28.447Z"
+    },
+    {
+      "decision": "Browser backoff tests shorten the first delay through window.__falloutTerminalUplinkRetryBaseMs",
+      "why": "tasks T023/T028 allow it and it keeps real page timers",
+      "rejected": "page.clock, which fakes every page timer and animation",
+      "by": "agent",
+      "at": "2026-12-11T14:50:28.447Z"
+    },
+    {
+      "decision": "LAN tests of the unary presentation path refuse the uplink with routeWebSocket",
+      "why": "LAN now streams; those tests exist to exercise unary ordering and authority",
+      "rejected": "rewriting them for the stream path",
+      "by": "agent",
+      "at": "2026-12-11T14:50:28.447Z"
+    },
+    {
+      "decision": "Fix the uplink end cause in a connect.ServerInterceptor (endPresentationUplinkAfterResponse) after the generated adapter's Send, not in the handler",
+      "why": "the adapter sends the response after the handler returns; the cause must cover that send but not connect-go's later close handshake",
+      "rejected": "deferring End in the handler (misses a limit reached during the send); stopping the deadline at handler return (cancels the response send)",
+      "by": "agent",
+      "at": "2026-12-11T15:08:42.076Z"
+    },
+    {
+      "decision": "Enable full duplex on the not_websocket uplink refusal so HTTP/1.1 answers before draining an open request body",
+      "why": "QA found a stale tab's POST stream got its refusal only after its body ended (about 4 s) on the HTTP/1.1 ingress-to-player hop",
+      "rejected": "Connection: close or closing the body, which also drain before answering",
+      "by": "agent",
+      "at": "2026-12-11T19:22:51.379Z"
+    },
+    {
+      "decision": "Enable full duplex in PublicIngress before proxying",
+      "why": "Its own HTTP/1 server drains an open request body before forwarding the player server's response, so a stale tab's request stream waited for the body to end.",
+      "rejected": "Closing the request body or sending Connection: close in the ingress",
+      "by": "agent",
+      "at": "2026-12-12T00:37:55.476Z"
+    },
+    {
+      "decision": "Close remaining upgraded connections at once when the Stop context ends before the close grace",
+      "why": "Otherwise a peer that never answers keeps its connection until connect-go's 5 s close timeout, past SC-005.",
+      "rejected": "Starting the grace timer before http.Server.Shutdown",
+      "by": "agent",
+      "at": "2026-12-12T07:12:13.756Z"
+    },
+    {
+      "decision": "Log idle and lifetime uplink closures at Info",
+      "why": "Every recognized tab reopens its uplink about every 33 s, so these closures are routine rotation, not faults.",
+      "rejected": "Keeping Warn for every non-success boundary outcome",
+      "by": "agent",
+      "at": "2026-12-12T07:12:13.756Z"
+    },
+    {
+      "decision": "Time the uplink backoff with performance.now()",
+      "why": "A wall-clock jump backwards would keep the uplink off for the size of the jump.",
+      "rejected": "Date.now()",
+      "by": "agent",
+      "at": "2026-12-12T07:12:13.756Z"
+    },
+    {
+      "decision": "Cap uplinks at 4 per non-loopback peer address inside the 32-slot admission; loopback peers (the public ingress, the host's own browser) count only toward the total",
+      "why": "One unauthenticated LAN device could hold every slot",
+      "rejected": "Taking the slot only after recognition, which would leave unrecognized handshakes unbounded",
+      "id": "review-lan-slot",
+      "by": "you",
+      "at": "2026-12-12T09:00:20.045Z",
+      "earlier": [
+        {
+          "decision": "Keep the LAN uplink slot taken at the handshake, before recognition",
+          "why": "LAN has no authentication anyway, the public edge requires basic auth, and the effect is fallback to unary, not lost function.",
+          "rejected": "A short first-frame deadline, which honest observer tabs would also hit",
+          "by": "you",
+          "at": "2026-12-12T07:12:13.756Z"
+        }
+      ]
+    },
+    {
+      "decision": "Audit shutdown (503 while the server stops, uplink path only) and handshake (connect-go wrote an error status before the hijack, seen through a status-recording ResponseWriter that unwraps)",
+      "why": "Every uplink handshake refusal now has an audit cause",
+      "rejected": "Leaving them out of FR-020 as a recorded limitation",
+      "by": "you",
+      "at": "2026-12-12T09:00:20.045Z"
+    },
+    {
+      "decision": "The observer read-only browser test counts frames on the observer's uplink WebSocket",
+      "why": "An observer intent on the stream would otherwise pass the HTTP-only check",
+      "by": "you",
+      "at": "2026-12-12T09:00:20.045Z"
+    },
+    {
+      "decision": "Dev packages sign with FALLOUT_TERMINAL_CODESIGN_IDENTITY when set, ad hoc otherwise (a separate change outside 044)",
+      "why": "A stable certificate keeps one Keychain approval across rebuilds",
+      "rejected": "Changing the Keychain item ACL to allow any app",
+      "by": "you",
+      "at": "2026-12-12T09:00:20.045Z"
+    },
+    {
+      "decision": "Drop the shutdown audit cause; keep the 503 guard in upgradedConnections.track unaudited",
+      "why": "net/http (server.go readRequest loop) closes any request read after Shutdown begins with no response, so the event could fire only in a microsecond race",
+      "rejected": "Setting closing before Shutdown, which still leaves the event practically unreachable",
+      "by": "ai",
+      "at": "2026-12-12T09:28:27.599Z"
+    },
+    {
+      "decision": "scripts/reproducible-build-check.sh packages with FALLOUT_TERMINAL_CODESIGN_IDENTITY unset",
+      "why": "A certificate signature records its signing time, so two signed builds differ",
+      "by": "ai",
+      "at": "2026-12-12T09:28:27.599Z"
+    }
+  ],
+  "verified": [
+    {
+      "what": "Independent requirements check (one worker given only FR text, the diff since c2c41ff and conventions)",
+      "result": "18 met, FR-005a and FR-013 at risk; both closed with new tests and code (reconnect backoff gate, explicit upgraded-connection close on Stop)"
+    },
+    {
+      "what": "T038 security surface review of http.go, handler.go, public_ingress.go",
+      "result": "host and same-host Origin checks run before any hijack; WebSocket header allowlist empty (no WithWebSocketAllowedHeaders); Authorization stripped on upgrades; CSP byte-identical; audit events carry only constant name/outcome/mode"
+    },
+    {
+      "what": "Real ngrok opt-in integration test (FALLOUT_NGROK_INTEGRATION set in shell)",
+      "result": "passed with the WebSocket uplink end to end over the HTTP/1.1 ingress"
+    },
+    {
+      "what": "go format",
+      "command": "task fmt:check",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 0.1,
+      "result": "  printf 'Go files need formatting:\\n%s\\n' \"$unformatted\" >&2 ·   exit 1 · fi",
+      "commit": "c2c41ff",
+      "tree": "79e9c4a056a96d530fdcfaa7b6e999aaf1ba386b"
+    },
+    {
+      "what": "go vet",
+      "command": "task vet",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 0.4,
+      "result": "task: [vet] env MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go vet ./...",
+      "commit": "c2c41ff",
+      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+    },
+    {
+      "what": "go lint",
+      "command": "task lint",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 1.1,
+      "result": "0 issues. · task: [lint] go tool -modfile=tools/golangci-lint/go.mod golangci-lint run",
+      "commit": "c2c41ff",
+      "tree": "79e9c4a056a96d530fdcfaa7b6e999aaf1ba386b"
+    },
+    {
+      "what": "go tests",
+      "command": "task test",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 7.5,
+      "result": "ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/agent-conformance/fixture\t(cached) · ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/browser/fixture-server\t(cached) · task: [test] env MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go test ./...",
+      "commit": "c2c41ff",
+      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+    },
+    {
+      "what": "go race tests",
+      "command": "task test:race",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 12.7,
+      "result": "ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/agent-conformance/fixture\t(cached) · ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/browser/fixture-server\t(cached) · task: [test:race] env MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go test -race ./...",
+      "commit": "c2c41ff",
+      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+    },
+    {
+      "what": "secret leak",
+      "command": "task secret-leak:check",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 2.7,
+      "result": "Secret-bearing fields remain confined to narrow private inputs/results; no forbidden leak was detected. · task: [secret-leak:check] scripts/secret-leak-check.sh --self-test · task: [secret-leak:check] scripts/secret-leak-check.sh",
+      "commit": "c2c41ff",
+      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+    },
+    {
+      "what": "frontend build",
+      "command": "task frontend:build",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 2.4,
+      "result": "task: [deps:frontend] npm ci --prefix frontend · task: [frontend:build] npm run build:overseer --prefix frontend · task: [frontend:build] npm run build:client --prefix frontend",
+      "commit": "c2c41ff",
+      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+    },
+    {
+      "what": "browser suite (Chromium)",
+      "command": "task browser:test",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 426.6,
+      "result": "[WebServer] 2026/12/12 13:33:02 http: TLS handshake error from 127.0.0.1:59683: remote error: tls: unknown certificate · [WebServer] 2026/12/12 13:33:02 http: TLS handshake error from 127.0.0.1:59685: remote error: tls: unknown certificate · [WebServer] 2026/12/12 13:33:07 http: TLS handshake error from 127.0.0.1:59691: remote error: tls: unknown certificate",
+      "commit": "c2c41ff",
+      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+    },
+    {
+      "what": "macOS package",
+      "command": "task package",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 12.9,
+      "result": "  go run ./cmd/build package · fi · build/bin/Fallout Terminal.app: replacing existing signature",
+      "commit": "c2c41ff",
+      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+    },
+    {
+      "what": "Independent requirements check of the T042 diff (FR text plus this run's diff only)",
+      "result": "FR-008 met; FR-020 at risk because the generated adapter sends the response after the handler returned; closed by ending the lifetime in a connect ServerInterceptor after the adapter returns, with a subtest that reaches the limit during the response send"
+    },
+    {
+      "what": "Independent QA agent run in Chromium against the browser fixture server and the real PublicIngress (LAN, protected edge, fallback, backoff, boundary probes, limits, policy end, multi-tab, frozen tab)",
+      "result": "All reachable checks passed except one low-severity defect (stale POST uplink refusal delayed on HTTP/1.1, now fixed) and one pre-existing spec wording mismatch (now amended). Firefox, Safari, iOS, real ngrok and the app were NOT RUN."
+    },
+    {
+      "what": "real ngrok integration (opt-in env set)",
+      "command": "MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go test -count=1 -v -run TestEmbeddedNgrokSDKOptInAuthenticatedGeneratedSubscribe ./internal/tunnel",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 3.3,
+      "result": "    --- PASS: TestEmbeddedNgrokSDKOptInAuthenticatedGeneratedSubscribe/correct (0.13s) · PASS · ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/internal/tunnel\t2.676s",
+      "commit": "c2c41ff",
+      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+    },
+    {
+      "what": "Independent QA agent rerun (Chromium, fixture server plus the real PublicIngress)",
+      "result": "Everything passed except the stale-tab refusal over HTTP/1.1 through PublicIngress, since fixed and covered by a test. Backoff 3/6/12/24/48/60/60 s, the 33rd uplink gets 503, reconnect wording matches."
+    },
+    {
+      "what": "Real packaged app on LAN, Chromium at the host's LAN address, port 3690",
+      "result": "One ws uplink per tab (connectrpc.1+proto). Two 30-target sweeps: 30/30 over the stream, 0 SetPresentation, both tabs converge at 0 ms, no replays. Refused handshake: one uplink-failed, 30/30 over unary. Real log carries presentation_uplink outcome=idle without headers or secrets."
+    },
+    {
+      "what": "Real app public access through real ngrok",
+      "result": "Handshake without or with wrong credentials, cross-origin handshake, stale POST and Subscribe all get the same 401 realm and body. The LAN controller kept one uplink across public start and stop (70 probes, observer at most 38 ms, 0 unary). After stop the public URL answers 404."
+    },
+    {
+      "what": "Real app shutdown (SIGTERM to the app process)",
+      "result": "Shutdown took 3.1 s. Both tabs' uplinks closed with code 1000 together with the subscription; no page errors."
+    },
+    {
+      "what": "Two independent reviews of the diff since c2c41ff (one deeper on the Go server and ingress, one on the client and browser tests), each given only the spec and the diff",
+      "result": "No correctness, race or leak defect in the client lifecycle or fallback. Confirmed and fixed: Stop with a budget under the 1 s close grace left silent upgraded connections open up to 5 s; idle and lifetime audit at Warn; unbounded ingress test cleanups; a misplaced doc comment; wall-clock uplink backoff; LAN stream tests that passed through the unary fallback; a tight backoff timing margin."
+    },
+    {
+      "what": "gofmt",
+      "command": "task fmt:check",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 0.1,
+      "result": "  printf 'Go files need formatting:\\n%s\\n' \"$unformatted\" >&2 ·   exit 1 · fi",
+      "commit": "c2c41ff",
+      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+    },
+    {
+      "what": "lint",
+      "command": "task lint",
+      "source": "derived",
+      "exitCode": 0,
+      "durationSeconds": 2.8,
+      "result": "0 issues. · task: [lint] go tool -modfile=tools/golangci-lint/go.mod golangci-lint run",
+      "commit": "c2c41ff",
+      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+    },
+    {
+      "what": "Independent review of the limitation fixes (FR-008 and FR-020 text plus the changed code only)",
+      "result": "4 confirmed findings, all fixed: total cap untested, loopback exemption untested, shutdown audit unreachable in a real Stop, an exported signing identity would break the reproducible-build check. No defect in admission release, the hijack through handshakeStatus or the audit shape."
+    }
+  ],
+  "concerns": [
+    {
+      "note": "All phases were built inline: dispatch-briefs proposed parallel workers for dependent same-file Foundational tasks, and the user-story phases share files with them",
+      "step": "implement"
+    },
+    {
+      "note": "Manual matrices T017/T019 and spot checks T029 are NOT RUN, and the T037 double-click smoke is NOT RUN (it would touch the user's live sessions); quickstart completion notes list each row",
+      "step": "implement"
+    },
+    {
+      "note": "Only Chromium is installed for Playwright: Firefox, desktop Safari and iOS Safari carriage, the CSP3 connect-src 'self' ws matching (FR-014) and the known Safari Basic-auth gap on public WebSocket are unverified",
+      "step": "implement"
+    },
+    {
+      "note": "The browser HTTPS fixture edge re-implements Basic auth and skips tunnel.PublicIngress; the real ingress hop is covered only by Go tests (full-chain public_stream_test, ingress upgrade tests) and the opt-in real-ngrok test with a stub service",
+      "step": "implement"
+    },
+    {
+      "note": "An uplink the client closes normally within connect-go's close handshake of the 30 s idle expiry can be audited as idle; the window is the close handshake duration",
+      "step": "implement"
+    },
+    {
+      "note": "Pre-existing receive loop: when the hub drops an uplink server-side, the socket and its boundary slot stay until the next message, client abort, or 30 s idle",
+      "step": "implement"
+    },
+    {
+      "note": "The shipped client reads window.__falloutTerminalUplinkRetryBaseMs as a test hook; only same-origin script (CSP script-src 'self') can set it, and only a positive value shortens the first delay",
+      "step": "implement"
+    },
+    {
+      "note": "npm nests the connect-es 2.4.0 packages under frontend/node_modules/client/node_modules in the workspace lockfile (valid, but unusual placement)",
+      "step": "implement"
+    },
+    {
+      "note": "Resolved by T042: a timer firing during connect-go's close handshake is no longer audited. Residual: an idle callback already running as a frame arrives can still record idle; the window is the timer callback itself (microseconds), and at most one event results",
+      "step": "implement"
+    },
+    {
+      "note": "The limit-during-response-send case is tested at the interceptor with a fake ServerFunc; the real adapter cannot be made to hit the deadline in that window deterministically",
+      "step": "implement"
+    },
+    {
+      "note": "Every idle recognized tab, observers included, reopens its uplink every 33 s (30 s idle close plus 3 s retry), so FR-020 records one idle audit event per tab per 33 s; possible log noise",
+      "step": "implement"
+    },
+    {
+      "note": "Not run: Firefox, Safari and iOS Safari (the developer chose no Safari), play with valid credentials through the real public URL (needs the real player password; the ngrok integration test and the QA fixture cover the authenticated path), and a password change while players are connected.",
+      "step": "implement"
+    },
+    {
+      "note": "After every rebuild the new ad-hoc signature makes macOS ask for keychain access, and public access start fails with error_category=timeout until the developer answers the prompt. Pre-existing, not caused by 044.",
+      "step": "implement"
+    },
+    {
+      "note": "Any unauthenticated LAN device can hold all 32 uplink slots, because the slot is taken at the handshake before recognition; real tabs then get 503 and use unary. Kept by the developer's decision; a full fix needs recognition at the handshake.",
+      "step": "implement"
+    },
+    {
+      "note": "Some handshake refusals outside FR-020's cause list are not audited: the 503 during Stop (also without nosniff/CSP headers) and refusals inside connect-go (bad subprotocol, key or version, the 10 s metadata timeout).",
+      "step": "implement"
+    },
+    {
+      "note": "Observer no-mutation browser checks count HTTP requests only, not frames an observer could send on its uplink; the server still accepts intents only from the controller.",
+      "step": "implement"
+    },
+    {
+      "note": "The per-address cap counts one IP: a LAN device with several addresses, or several devices, can still fill the 32 slots. The host's own browser on its LAN IP gets at most 4 uplink tabs; localhost is exempt.",
+      "step": "implement"
+    },
+    {
+      "note": "Stable dev signing is not verified with a real certificate: none exists on this machine; the developer creates it in Keychain Access.",
+      "step": "implement"
+    },
+    {
+      "note": "coverage.FR-020 still lists TestUpgradedConnectionsRefuseHandshakesOnceStopBegins, removed with the shutdown cause; the writer only merges coverage. The FR-020 handshake test is TestPresentationUplinkAuditsAHandshakeConnectGoRefuses.",
+      "step": "implement"
+    }
+  ],
+  "coverage": {
+    "FR-001": {
+      "tests": [
+        "tests/browser/public-access-fallback.spec.mjs::direct LAN HTTP streams presentation over the uplink WebSocket; tests/browser/connectrpc-player.spec.mjs::protected forwarding; internal/player/public_stream_test.go::TestPublicIngressProtectsStaticUnaryAndStreamingBeforeUnchangedPlayerBoundary"
+      ]
+    },
+    "FR-002": {
+      "tests": [
+        "tests/browser/public-access-fallback.spec.mjs::direct LAN HTTP streams presentation over the uplink WebSocket"
+      ],
+      "assumes": "non-Chromium browsers open the uplink once the capability gate is gone"
+    },
+    "FR-003": {
+      "tests": [
+        "tests/browser/helpers/player-websocket-guard.mjs in every player spec; internal/player/http_test.go::TestPresentationUplinkBoundaryRefusesAndAuditsBeforeConnectGo"
+      ]
+    },
+    "FR-004": {
+      "tests": [
+        "tests/browser/player-sessions-control.spec.mjs::rapid hacking hover keeps one presentation in flight and follows with only the latest target; ::latest presentation drains after an in-flight transport failure"
+      ]
+    },
+    "FR-005": {
+      "tests": [
+        "tests/browser/player-sessions-control.spec.mjs::observer projection is visibly read-only and emits no typed mutation"
+      ]
+    },
+    "FR-005a": {
+      "tests": [
+        "tests/browser/public-access-fallback.spec.mjs::refused uplink handshakes fall back to unary and back off between retries; ::a subscription reconnect waits out the uplink backoff; ::an uplink that reached ready resets the backoff"
+      ],
+      "assumes": "the 60 s cap (Math.min with PRESENTATION_UPLINK_RETRY_MAX_MS) without a test"
+    },
+    "FR-006": {
+      "tests": [
+        "internal/player/handler_test.go::TestPresentationUplinkOverWebSocketPublishesReadyAndDispatchesIntents"
+      ],
+      "assumes": "connect-go's default empty WebSocket header allowlist"
+    },
+    "FR-007": {
+      "tests": [
+        "internal/player/http_test.go::TestPresentationUplinkBoundaryRefusesAndAuditsBeforeConnectGo"
+      ]
+    },
+    "FR-008": {
+      "tests": [
+        "internal/player/http_test.go::TestPresentationUplinkBoundaryLimitsEachLANAddress"
+      ],
+      "assumes": "the unchanged rate limiter applies over WebSocket (tested only on its own)"
+    },
+    "FR-009": {
+      "tests": [
+        "tests/browser/player-sessions-control.spec.mjs::observer projection is visibly read-only and emits no typed mutation"
+      ]
+    },
+    "FR-010": {
+      "tests": [
+        "internal/tunnel/public_ingress_test.go::TestPublicIngressForwardsAuthenticatedWebSocketUpgradeWithoutCredentials; internal/player/public_stream_test.go::TestPublicIngressProtectsStaticUnaryAndStreamingBeforeUnchangedPlayerBoundary"
+      ]
+    },
+    "FR-011": {
+      "tests": [
+        "internal/tunnel/public_ingress_test.go::TestPublicIngressRefusesUnauthenticatedWebSocketUpgrade"
+      ]
+    },
+    "FR-012": {
+      "tests": [
+        "internal/tunnel/ngrok_test.go::TestSDKAgentForwardsWithoutUpstreamProtocol; internal/tunnel/ngrok_integration_test.go::TestEmbeddedNgrokSDKOptInAuthenticatedGeneratedSubscribe (opt-in)"
+      ]
+    },
+    "FR-013": {
+      "tests": [
+        "internal/tunnel/public_ingress_test.go::TestPublicIngressClosesUpgradedConnectionsWhenItsPolicyEnds; internal/player/server_test.go::TestServerStopClosesOpenWebSocketUplink; ::TestServerStopClosesUnansweringWebSocketUplinkWithinFiveSeconds"
+      ],
+      "assumes": "every manager stop, reconfigure, failure and credential path calls PublicIngress.Deny or Close"
+    },
+    "FR-014": {
+      "tests": [
+        "Chromium browser specs against the fixture's real player CSP"
+      ],
+      "assumes": "CSP3 'self' matching same-host ws/wss in Firefox and Safari"
+    },
+    "FR-015": {
+      "assumes": "useBinaryFormat: true in client.js selects connectrpc.1+proto; no test fails on a switch to JSON"
+    },
+    "FR-016": {
+      "tests": [
+        "tests/browser/public-access-fallback.spec.mjs::refused uplink handshakes fall back to unary and back off between retries; tests/browser/player-sessions-control.spec.mjs tests using refusePresentationUplink"
+      ]
+    },
+    "FR-017": {
+      "tests": [
+        "T031 searches for connect/protocol and duplex in frontend/client return nothing"
+      ],
+      "assumes": "no test guards against reintroduction"
+    },
+    "FR-018": {
+      "tests": [
+        "task prepare proto:drift:check and proto:breaking"
+      ]
+    },
+    "FR-019": {
+      "tests": [
+        "internal/platform/startup_test.go::TestWailsV3GoToolsAreIsolatedFromApplicationModule; scripts/tool-modules-check.sh"
+      ],
+      "assumes": "the npm 2.4.0 pins have no automated check"
+    },
+    "FR-020": {
+      "tests": [
+        "internal/player/http_test.go::TestUpgradedConnectionsRefuseHandshakesOnceStopBegins; internal/player/handler_test.go::TestPresentationUplinkAuditsAHandshakeConnectGoRefuses"
+      ],
+      "assumes": "handshakes refused inside connect-go or coder after the boundary produce no event"
+    },
+    "Edge case: stale tab after an application update": {
+      "tests": [
+        "internal/player/http_test.go::TestPresentationUplinkRefusesHTTPCarriageBeforeReadingTheBody (real HTTP/1.1 server",
+        "open request body)"
+      ]
+    },
+    "Edge case: stale tab through the public edge": {
+      "tests": [
+        "internal/tunnel/public_ingress_test.go::TestPublicIngressForwardsARefusalBeforeTheRequestBodyEnds"
+      ]
+    },
+    "SC-005 (player-server stop under a short budget)": {
+      "tests": [
+        "internal/player/server_test.go::TestServerStopClosesUnansweringWebSocketUplinkWithinFiveSeconds/budget_shorter_than_the_close_grace"
+      ]
+    },
+    "US2 stream delivery over LAN ws://": {
+      "tests": [
+        "tests/browser/public-access-fallback.spec.mjs::direct LAN HTTP streams presentation over the uplink WebSocket (no unary after the 1.5 s result timeout)"
+      ]
+    }
+  },
+  "step_summaries": {
+    "implement": {
+      "summary": "T042: uplink audits report only the cause that ended the call, fixed after the response send and before connect-go's close handshake"
+    }
+  },
+  "last_action": "Fixed the four review findings on the limitation fixes",
+  "risk": {
+    "tier": "high",
+    "computed": "high",
+    "reasons": [
+      "touches .github/workflows/wails-cross-platform.yml, .github/workflows/wails-portable.yml, internal/agent/authoring.go and 11 more"
+    ]
+  },
+  "convergeStartedAt": "2026-12-11T16:35:35.330Z",
+  "convergePasses": [
+    {
+      "startedAt": "2026-12-11T14:58:57.001Z",
+      "by": "extension",
+      "finishedAt": "2026-12-11T15:01:05.905Z",
+      "added": [
+        "T042"
+      ]
+    },
+    {
+      "startedAt": "2026-12-11T15:16:53.916Z",
+      "by": "extension",
+      "finishedAt": "2026-12-11T15:17:11.674Z",
+      "added": [],
+      "completed": true
+    },
+    {
+      "startedAt": "2026-12-11T16:35:35.358Z",
+      "by": "extension",
+      "finishedAt": "2026-12-11T16:36:46.536Z",
+      "added": []
+    }
+  ],
+  "amendments": [
+    {
+      "what": "Corrected the Reconnect mid-action edge case: a subscription drop clears pending and desired presentation, and the snapshot restores state.",
+      "why": "QA found the spec text did not match the unchanged pre-044 client behaviour.",
+      "by": "you",
+      "replanned": false,
+      "at": "2026-12-11T19:22:34.946Z"
+    },
+    {
+      "what": "FR-008 caps uplinks at 4 per non-loopback address and FR-020 adds the shutdown and handshake causes",
+      "why": "Close the recorded LAN slot-exhaustion and unaudited-refusal limitations",
+      "by": "you",
+      "replanned": false,
+      "at": "2026-12-12T09:00:19.966Z"
+    },
+    {
+      "what": "FR-020 drops the shutdown cause and says a handshake arriving during stop has no event",
+      "why": "net/http closes requests read after Shutdown begins without a response, before the boundary sees them",
+      "by": "ai",
+      "replanned": false,
+      "at": "2026-12-12T09:28:27.518Z"
+    }
+  ]
+}

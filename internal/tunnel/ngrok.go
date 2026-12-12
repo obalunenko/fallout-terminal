@@ -95,10 +95,9 @@ func (agent *sdkAgent) Forward(ctx context.Context, request ngrokForwardRequest)
 	if request.ReservedDomain != "" {
 		options = append(options, ngrok.WithURL("https://"+request.ReservedDomain))
 	}
-	forwarder, err := agent.agent.Forward(ctx, ngrok.WithUpstream(
-		request.UpstreamURL,
-		ngrok.WithUpstreamProtocol("http2"),
-	), options...)
+	// No upstream protocol: on http2 endpoints the ngrok edge rejects
+	// WebSocket upgrades, and the presentation uplink rides WebSocket.
+	forwarder, err := agent.agent.Forward(ctx, ngrok.WithUpstream(request.UpstreamURL), options...)
 	if err != nil {
 		return nil, newRedactedPublicAccessError(err)
 	}

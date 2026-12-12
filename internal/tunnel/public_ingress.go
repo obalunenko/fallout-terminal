@@ -20,6 +20,7 @@ const publicIngressRealm = `Basic realm="Fallout Terminal Players"`
 var (
 	errPublicIngressContextRequired = errors.New("public ingress context is required")
 	errPublicIngressClosed          = errors.New("public ingress closed")
+	errPublicIngressPolicyEnded     = errors.New("public ingress policy ended")
 )
 
 // PublicIngress is the application-owned public admission boundary. It has no
@@ -38,10 +39,14 @@ type PublicIngressFactory interface {
 
 type loopbackPublicIngressFactory struct{}
 
+// ingressAuthorization is one admission policy. Every request it admits
+// ends with its context, so no upgraded connection outlives the policy.
 type ingressAuthorization struct {
 	host           string
 	usernameDigest [sha256.Size]byte
 	passwordDigest [sha256.Size]byte
+	ctx            context.Context
+	cancel         context.CancelCauseFunc
 }
 
 type loopbackPublicIngress struct {
@@ -91,8 +96,10 @@ func (loopbackPublicIngressFactory) Start(ctx context.Context, rawUpstream strin
 	lifetimeContext, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	ingress := &loopbackPublicIngress{listener: listener, url: ingressURL, context: lifetimeContext, cancel: cancel}
 	proxy := httputil.NewSingleHostReverseProxy(upstream)
+	// HTTP/1.1 to the player server: a WebSocket handshake can't cross an
+	// HTTP/2 hop, and no remaining carriage needs h2c.
 	upstreamProtocols := new(http.Protocols)
-	upstreamProtocols.SetUnencryptedHTTP2(true)
+	upstreamProtocols.SetHTTP1(true)
 	ingress.transport = &http.Transport{Protocols: upstreamProtocols}
 	proxy.Transport = ingress.transport
 	proxy.FlushInterval = -1
@@ -141,17 +148,24 @@ func (ingress *loopbackPublicIngress) Activate(host, username string, password [
 		ValidatePlayerPassword(password) != nil || len(password) > MaximumPlayerPasswordBytes {
 		return errors.New(ErrorValidation.SafeMessage())
 	}
+	policyContext, cancel := context.WithCancelCause(ingress.context)
 	policy := &ingressAuthorization{
 		host: normalizedHost, usernameDigest: sha256.Sum256([]byte(username)),
-		passwordDigest: sha256.Sum256(password),
+		passwordDigest: sha256.Sum256(password), ctx: policyContext, cancel: cancel,
 	}
-	ingress.policy.Store(policy)
+	// The manager activates each ingress once; ending a replaced policy is defensive.
+	if previous := ingress.policy.Swap(policy); previous != nil {
+		previous.cancel(errPublicIngressPolicyEnded)
+	}
 	return nil
 }
 
 func (ingress *loopbackPublicIngress) Deny() {
-	if ingress != nil {
-		ingress.policy.Store(nil)
+	if ingress == nil {
+		return
+	}
+	if previous := ingress.policy.Swap(nil); previous != nil {
+		previous.cancel(errPublicIngressPolicyEnded)
 	}
 }
 
@@ -224,9 +238,20 @@ func (ingress *loopbackPublicIngress) serve(proxy *httputil.ReverseProxy, respon
 		http.Error(response, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
 		return
 	}
-	forwarded := request.Clone(request.Context())
+	// httputil.ReverseProxy closes an upgraded backend connection when the
+	// forwarded request context ends, and that ends the client side too.
+	forwardContext, cancelForward := context.WithCancelCause(request.Context())
+	stopPolicyWatch := context.AfterFunc(policy.ctx, func() { cancelForward(context.Cause(policy.ctx)) })
+	defer func() {
+		stopPolicyWatch()
+		cancelForward(nil)
+	}()
+	forwarded := request.Clone(forwardContext)
 	forwarded.Header.Del("Authorization")
 	forwarded.Header.Del("Proxy-Authorization")
+	// HTTP/1 would drain an open request body before answering, so a stale
+	// tab's request stream would never see the player server's refusal.
+	_ = http.NewResponseController(response).EnableFullDuplex()
 	proxy.ServeHTTP(response, forwarded)
 }
 

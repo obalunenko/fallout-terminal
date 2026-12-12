@@ -63,6 +63,7 @@ type Server struct {
 	stopDone   chan struct{}
 	stopErr    error
 	workers    sync.WaitGroup
+	upgrades   upgradedConnections
 
 	unregisterBoundaryAudit func()
 }
@@ -109,7 +110,8 @@ func (server *Server) recordBoundaryAudit(event BoundaryAuditEvent) {
 	}
 	entry := server.log.WithFields(fields)
 	switch event.Outcome {
-	case "accepted", "connected", "disconnected", "issued", "received", "recognized":
+	// An uplink's idle or lifetime closure is routine rotation, not a fault.
+	case "accepted", "connected", "disconnected", "issued", "received", "recognized", "idle", "lifetime":
 		entry.Info("player boundary audit event")
 	default:
 		entry.Warn("player boundary audit event")
@@ -158,16 +160,17 @@ func (server *Server) Start(ctx context.Context) (domain.ServerInfo, error) {
 	server.unregisterBoundaryAudit = server.config.Connect.registerServerBoundaryAudit(server.recordBoundaryAudit)
 
 	rpcPath, rpcHandler := NewConnectHandler(server.config.Connect)
-	application := NewApplicationHandler(server.config.Assets, rpcPath, rpcHandler)
+	application := NewApplicationHandler(server.config.Assets, rpcPath, rpcHandler, server.config.Connect.emitBoundaryAudit)
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
 	server.httpServer = &http.Server{
-		Handler:   application,
+		Handler:   server.upgrades.track(application),
 		Protocols: protocols,
 		BaseContext: func(net.Listener) context.Context {
 			return serverContext
 		},
+		ConnContext: contextWithConn,
 	}
 	server.workers.Add(1)
 	go func(httpServer *http.Server, activeListener net.Listener) {
@@ -266,6 +269,7 @@ func (server *Server) Stop(ctx context.Context) error {
 	if httpServer != nil {
 		shutdownErr = httpServer.Shutdown(ctx)
 	}
+	shutdownErr = errors.Join(shutdownErr, server.upgrades.close(ctx, upgradeCloseGrace))
 	waitDone := make(chan struct{})
 	go func() {
 		server.workers.Wait()

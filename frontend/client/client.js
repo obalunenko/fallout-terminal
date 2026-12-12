@@ -13,11 +13,7 @@ import {
   TerminalNavigationDirection,
   TerminalPresentationEffect,
 } from './gen/fallout/terminal/player/v1/terminal_pb.js';
-import {
-  createPresentationUplinkTransport,
-  LatestPresentationMailbox,
-  supportsPresentationRequestStreaming,
-} from './presentation-uplink.js';
+import { LatestPresentationMailbox } from './presentation-uplink.js';
 import {
   playCharScroll,
   playEnter,
@@ -174,6 +170,16 @@ let reconnectTimer = null;
 let streamAbortController = null;
 let streamGeneration = 0;
 const RECONNECT_DELAY_MS = 3000;
+// Uplink retries back off while attempts fail before ready, so a browser
+// whose handshake is always refused settles at one attempt a minute. Tests
+// may shorten the first delay.
+const PRESENTATION_UPLINK_RETRY_BASE_MS = Number(window.__falloutTerminalUplinkRetryBaseMs) > 0
+  ? Number(window.__falloutTerminalUplinkRetryBaseMs)
+  : RECONNECT_DELAY_MS;
+const PRESENTATION_UPLINK_RETRY_MAX_MS = 60000;
+let presentationUplinkRetryDelayMs = PRESENTATION_UPLINK_RETRY_BASE_MS;
+// No uplink attempt starts before this time, whatever asks for it.
+let presentationUplinkRetryAt = 0;
 function createPageLifetimeID() {
   return (window.crypto && typeof window.crypto.randomUUID === 'function')
     ? window.crypto.randomUUID()
@@ -183,7 +189,6 @@ function createPageLifetimeID() {
 const sessionInitOwner = createPageLifetimeID();
 const recognitionWaiters = new Set();
 const playerClientInstanceID = createPageLifetimeID();
-const presentationRequestStreamingSupported = supportsPresentationRequestStreaming(window);
 
 function readBrowserToken() {
   try {
@@ -194,16 +199,12 @@ function readBrowserToken() {
   }
 }
 
-const connectWebTransport = createConnectTransport({
+// One standard transport: fetch for unary and server-streaming RPCs, a
+// WebSocket for the client-streaming presentation uplink.
+const playerRPC = createClient(PlayerService, createConnectTransport({
   baseUrl: window.location.origin,
   useBinaryFormat: true,
-});
-const playerTransport = createPresentationUplinkTransport({
-  baseUrl: window.location.origin,
-  fallback: connectWebTransport,
-  method: PlayerService.method.presentationUplink,
-});
-const playerRPC = createClient(PlayerService, playerTransport);
+}));
 
 function signalRecognitionChange() {
   const waiters = Array.from(recognitionWaiters);
@@ -433,7 +434,7 @@ async function establishSubscription(recognitionHandle) {
   }
   applySubscriptionMessage(first.value, true);
   void drainSubscription(iterator, controller, generation);
-  startPresentationUplink(readBrowserToken());
+  schedulePresentationUplink();
 }
 
 async function drainSubscription(iterator, controller, generation) {
@@ -477,7 +478,7 @@ function applySubscriptionMessage(message, first) {
 
 function startPresentationUplink(recognitionHandle) {
   invalidatePresentationUplink();
-  if (!recognitionHandle || !presentationRequestStreamingSupported) return;
+  if (!recognitionHandle) return;
   const generation = ++presentationUplinkGeneration;
   const abortController = new AbortController();
   const mailbox = new LatestPresentationMailbox();
@@ -519,6 +520,7 @@ function applyPresentationUplinkResult(result) {
     clearTimeout(uplink.probeTimer);
     uplink.probeTimer = null;
     uplink.ready = true;
+    presentationUplinkRetryDelayMs = PRESENTATION_UPLINK_RETRY_BASE_MS;
     return;
   }
   if (result.payload.case === 'action') {
@@ -552,14 +554,33 @@ function failPresentationUplink(generation) {
     desiredPresentationAction = desiredPresentationAction || pending;
     scheduleDesiredPresentationDispatch();
   }
-  if (sessionReady && presentationRequestStreamingSupported) {
-    presentationUplinkRetryTimer = setTimeout(() => {
-      presentationUplinkRetryTimer = null;
-      if (sessionReady && !activePresentationUplink) {
-        startPresentationUplink(readBrowserToken());
-      }
-    }, RECONNECT_DELAY_MS);
+  if (sessionReady) {
+    const retryDelayMs = presentationUplinkRetryDelayMs;
+    if (!uplink.ready) {
+      presentationUplinkRetryDelayMs = Math.min(retryDelayMs * 2, PRESENTATION_UPLINK_RETRY_MAX_MS);
+    }
+    presentationUplinkRetryAt = performance.now() + retryDelayMs;
+    schedulePresentationUplink();
   }
+}
+
+// schedulePresentationUplink starts the uplink now, or once the backoff from
+// the last failed attempt has elapsed, so a subscription reconnect cannot
+// skip it.
+function schedulePresentationUplink() {
+  clearTimeout(presentationUplinkRetryTimer);
+  presentationUplinkRetryTimer = null;
+  const waitMs = presentationUplinkRetryAt - performance.now();
+  if (waitMs <= 0) {
+    startPresentationUplink(readBrowserToken());
+    return;
+  }
+  presentationUplinkRetryTimer = setTimeout(() => {
+    presentationUplinkRetryTimer = null;
+    if (sessionReady && !activePresentationUplink) {
+      startPresentationUplink(readBrowserToken());
+    }
+  }, waitMs);
 }
 
 function invalidatePresentationUplink() {

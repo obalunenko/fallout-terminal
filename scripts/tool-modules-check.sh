@@ -244,7 +244,7 @@ check_tree() {
   check_tool_pin "$scan_root" buf github.com/bufbuild/buf/cmd/buf github.com/bufbuild/buf v1.73.0 || return
   check_tool_pin "$scan_root" golangci-lint github.com/golangci/golangci-lint/v2/cmd/golangci-lint github.com/golangci/golangci-lint/v2 v2.14.0 || return
   check_tool_pin "$scan_root" protoc-gen-go google.golang.org/protobuf/cmd/protoc-gen-go google.golang.org/protobuf v1.36.12 || return
-  check_tool_pin "$scan_root" protoc-gen-connect-go connectrpc.com/connect/v2/cmd/protoc-gen-connect-go connectrpc.com/connect/v2 v2.0.0 || return
+  check_tool_pin "$scan_root" protoc-gen-connect-go connectrpc.com/connect/v2/cmd/protoc-gen-connect-go connectrpc.com/connect/v2 v2.2.0 || return
 	check_tool_pin "$scan_root" goreleaser github.com/goreleaser/goreleaser/v2 github.com/goreleaser/goreleaser/v2 v2.18.3 || return
   check_tool_pin "$scan_root" svu github.com/caarlos0/svu/v3 github.com/caarlos0/svu/v3 v3.4.1 || return
   check_root_module "$scan_root" "$expected_root_module" || return
@@ -327,7 +327,7 @@ self_test() {
   write_fixture_module "$fixture_root" buf github.com/bufbuild/buf/cmd/buf github.com/bufbuild/buf v1.73.0
   write_fixture_module "$fixture_root" golangci-lint github.com/golangci/golangci-lint/v2/cmd/golangci-lint github.com/golangci/golangci-lint/v2 v2.14.0
   write_fixture_module "$fixture_root" protoc-gen-go google.golang.org/protobuf/cmd/protoc-gen-go google.golang.org/protobuf v1.36.12
-  write_fixture_module "$fixture_root" protoc-gen-connect-go connectrpc.com/connect/v2/cmd/protoc-gen-connect-go connectrpc.com/connect/v2 v2.0.0
+  write_fixture_module "$fixture_root" protoc-gen-connect-go connectrpc.com/connect/v2/cmd/protoc-gen-connect-go connectrpc.com/connect/v2 v2.2.0
   write_fixture_module "$fixture_root" goreleaser github.com/goreleaser/goreleaser/v2 github.com/goreleaser/goreleaser/v2 v2.18.3
   write_fixture_module "$fixture_root" svu github.com/caarlos0/svu/v3 github.com/caarlos0/svu/v3 v3.4.1
   check_fixture_tree "$fixture_root"
