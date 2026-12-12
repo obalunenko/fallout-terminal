@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { allowOnlyPresentationUplinkWebSocket } from './helpers/player-websocket-guard.mjs';
 import {
   installMovementCueDiagnostics,
   movementCueDiagnostics,
@@ -8,15 +9,9 @@ import {
 const PLAYER_SERVICE = '/fallout.terminal.player.v1.PlayerService/';
 
 async function installLocalDiagnostics(context) {
+  await allowOnlyPresentationUplinkWebSocket(context, '__fallbackLegacySockets');
   await context.addInitScript(() => {
     window.__fallbackAudioPlays = 0;
-    window.__fallbackLegacySockets = 0;
-    window.WebSocket = class ForbiddenLegacyPlayerTransport {
-      constructor() {
-        window.__fallbackLegacySockets += 1;
-        throw new Error('local fallback must keep generated Connect transport');
-      }
-    };
     HTMLMediaElement.prototype.play = () => {
       window.__fallbackAudioPlays += 1;
       return Promise.resolve();
@@ -29,77 +24,117 @@ test.beforeEach(async ({ request }) => {
   expect(response.status()).toBe(204);
 });
 
-test('direct HTTP and an HTTPS browser without request streams stay on bounded unary presentation', async ({ browser, request }) => {
+test('direct LAN HTTP streams presentation over the uplink WebSocket', async ({ browser }) => {
   const direct = await browser.newPage();
-  const directProcedures = [];
+  const uplinkSockets = [];
+  const unaryPresentations = [];
+  direct.on('websocket', socket => uplinkSockets.push(socket));
   direct.on('request', observed => {
-    if (observed.url().includes(PLAYER_SERVICE)) directProcedures.push(observed.url());
+    if (observed.url().endsWith(`${PLAYER_SERVICE}SetPresentation`)) unaryPresentations.push(observed.url());
   });
   await direct.goto('/');
   await expect(direct.locator('#connOverlay')).toBeHidden();
   await direct.locator('#characterOptions button:not([disabled])').first().click();
   await expect(direct.locator('#termList')).toBeVisible();
-  await direct.locator('.term-row:not(.sel)').first().hover();
-  await expect.poll(() => directProcedures.filter(url => url.endsWith('/SetPresentation')).length).toBe(1);
-  expect(directProcedures.some(url => url.endsWith('/PresentationUplink'))).toBe(false);
+  await expect.poll(() => uplinkSockets.length).toBe(1);
+  expect(uplinkSockets[0].url()).toMatch(/^ws:\/\/[^/]+\/fallout\.terminal\.player\.v1\.PlayerService\/PresentationUplink$/);
+  // The client streams presentation only once the uplink reported ready.
+  const target = direct.locator('.term-row').nth(1);
+  await target.hover();
+  await expect(target).toHaveClass(/sel/);
+  // An intent the server never answered over the stream would go out as
+  // unary after the client's 1.5 s result timeout.
+  await direct.waitForTimeout(2_000);
+  expect(unaryPresentations).toHaveLength(0);
   await direct.close();
-
-  expect((await request.post('/__fixture/reset')).status()).toBe(204);
-
-  const edgeStatus = await request.get('/__fixture/edge/status');
-  const protectedOrigin = (await edgeStatus.json()).publicUrl;
-  const unsupportedContext = await browser.newContext({
-    httpCredentials: { username: 'players', password: 'password-long-enough' },
-    ignoreHTTPSErrors: true,
-  });
-  await unsupportedContext.addInitScript(() => {
-    Object.defineProperty(window, 'Request', {
-      configurable: true,
-      value: class UnsupportedStreamingRequest {
-        constructor() { throw new TypeError('synthetic request-stream support missing'); }
-      },
-    });
-  });
-  const unsupported = await unsupportedContext.newPage();
-  const unsupportedProcedures = [];
-  unsupported.on('request', observed => {
-    if (observed.url().includes(PLAYER_SERVICE)) unsupportedProcedures.push(observed.url());
-  });
-  await unsupported.goto(protectedOrigin + '/');
-  await expect(unsupported.locator('#connOverlay')).toBeHidden();
-  await unsupported.locator('#characterOptions button:not([disabled])').first().click();
-  await expect(unsupported.locator('#termList')).toBeVisible();
-  await unsupported.locator('.term-row:not(.sel)').first().hover();
-  await expect.poll(() => unsupportedProcedures.filter(url => url.endsWith('/SetPresentation')).length).toBe(1);
-  expect(unsupportedProcedures.some(url => url.endsWith('/PresentationUplink'))).toBe(false);
-  await unsupportedContext.close();
 });
 
-test('failed HTTPS stream probe falls back without blocking control', async ({ browser, request }) => {
+test('refused uplink handshakes fall back to unary and back off between retries', async ({ browser, request }) => {
   const edgeStatus = await request.get('/__fixture/edge/status');
   const protectedOrigin = (await edgeStatus.json()).publicUrl;
   const context = await browser.newContext({
     httpCredentials: { username: 'players', password: 'password-long-enough' },
     ignoreHTTPSErrors: true,
   });
+  await context.addInitScript(() => { window.__falloutTerminalUplinkRetryBaseMs = 500; });
   const page = await context.newPage();
-  let uplinkAttempts = 0;
+  const uplinkAttempts = [];
   let unaryPresentations = 0;
-  await page.route(`**${PLAYER_SERVICE}PresentationUplink`, async route => {
-    uplinkAttempts += 1;
-    await route.abort('failed');
+  await page.routeWebSocket(`**${PLAYER_SERVICE}PresentationUplink`, socket => {
+    uplinkAttempts.push(Date.now());
+    socket.close();
   });
   page.on('request', observed => {
     if (observed.url().endsWith(`${PLAYER_SERVICE}SetPresentation`)) unaryPresentations += 1;
   });
   await page.goto(protectedOrigin + '/');
   await expect(page.locator('#connOverlay')).toBeHidden();
-  await expect.poll(() => uplinkAttempts).toBeGreaterThanOrEqual(1);
+  await expect.poll(() => uplinkAttempts.length, { timeout: 5_000 }).toBeGreaterThanOrEqual(3);
+  const [first, second, third] = uplinkAttempts;
+  expect(third - second, JSON.stringify(uplinkAttempts)).toBeGreaterThan((second - first) * 1.5);
+
   await page.locator('#characterOptions button:not([disabled])').first().click();
   await expect(page.locator('#termList')).toBeVisible();
   await page.locator('.term-row').nth(1).hover();
   await expect.poll(() => unaryPresentations).toBe(1);
   await expect(page.locator('.term-row').nth(1)).toHaveClass(/sel/);
+  await context.close();
+});
+
+test('a subscription reconnect waits out the uplink backoff', async ({ browser, request }) => {
+  const context = await browser.newContext();
+  await context.addInitScript(() => { window.__falloutTerminalUplinkRetryBaseMs = 6000; });
+  const page = await context.newPage();
+  const uplinkAttempts = [];
+  await page.routeWebSocket(`**${PLAYER_SERVICE}PresentationUplink`, socket => {
+    uplinkAttempts.push(Date.now());
+    socket.close();
+  });
+  await page.goto('/');
+  await expect(page.locator('#connOverlay')).toBeHidden();
+  await expect.poll(() => uplinkAttempts.length).toBe(1);
+
+  // The subscription comes back after 3 s, inside the 6 s backoff.
+  expect((await request.post('/__fixture/local/disconnect')).status()).toBe(204);
+  await expect(page.locator('#connOverlay')).toBeVisible();
+  await expect(page.locator('#connOverlay')).toBeHidden({ timeout: 10_000 });
+  await expect.poll(() => uplinkAttempts.length, { timeout: 10_000 }).toBe(2);
+  expect(uplinkAttempts[1] - uplinkAttempts[0], JSON.stringify(uplinkAttempts)).toBeGreaterThanOrEqual(5_500);
+  await context.close();
+});
+
+test('an uplink that reached ready resets the backoff', async ({ browser }) => {
+  const context = await browser.newContext();
+  await context.addInitScript(() => {
+    window.__falloutTerminalUplinkRetryBaseMs = 300;
+    window.__uplinkFailures = 0;
+    window.__falloutTerminalPresentationObserver = event => {
+      if (event.stage === 'uplink-failed') window.__uplinkFailures += 1;
+    };
+  });
+  const page = await context.newPage();
+  const uplinkAttempts = [];
+  let readyUplink = null;
+  await page.routeWebSocket(`**${PLAYER_SERVICE}PresentationUplink`, socket => {
+    uplinkAttempts.push(Date.now());
+    if (uplinkAttempts.length === 4) {
+      socket.connectToServer();
+      readyUplink = socket;
+    } else {
+      socket.close();
+    }
+  });
+  await page.goto('/');
+  await expect.poll(() => uplinkAttempts.length, { timeout: 5_000 }).toBe(4);
+  // The 2 s readiness probe fails an uplink that never reaches ready.
+  await page.waitForTimeout(2_500);
+  expect(await page.evaluate(() => window.__uplinkFailures)).toBe(3);
+
+  // Three refusals grew the delay to 2.4 s; ready must reset it to 300 ms.
+  const closedAt = Date.now();
+  readyUplink.close();
+  await expect.poll(() => uplinkAttempts.length, { timeout: 5_000 }).toBe(5);
+  expect(uplinkAttempts[4] - closedAt, JSON.stringify(uplinkAttempts)).toBeLessThan(1_200);
   await context.close();
 });
 
@@ -114,8 +149,10 @@ test('stream cancellation preserves the surviving cue and later fresh-generation
   const page = await context.newPage();
   let uplinkRequests = 0;
   let unaryPresentations = 0;
+  page.on('websocket', socket => {
+    if (socket.url().endsWith(`${PLAYER_SERVICE}PresentationUplink`)) uplinkRequests += 1;
+  });
   page.on('request', observed => {
-    if (observed.url().endsWith(`${PLAYER_SERVICE}PresentationUplink`)) uplinkRequests += 1;
     if (observed.url().endsWith(`${PLAYER_SERVICE}SetPresentation`)) unaryPresentations += 1;
   });
   await page.goto(protectedOrigin + '/');

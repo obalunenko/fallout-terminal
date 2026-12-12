@@ -12,13 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"connectrpc.com/connect/v2"
-	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/go-cmp/cmp"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/control"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/domain"
 	playerv1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/player/v1"
-	"github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/player/v1/playerv1connect"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/tunnel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -398,7 +395,7 @@ func TestPublicIngressProtectsStaticUnaryAndStreamingBeforeUnchangedPlayerBounda
 	service, err = NewConnectService(ConnectServiceConfig{Coordinator: coordinator, Assets: playerAssets()})
 	require.NoError(t, err)
 	rpcPath, rpcHandler := NewConnectHandler(service)
-	application := NewApplicationHandler(playerAssets(), rpcPath, rpcHandler)
+	application := NewApplicationHandler(playerAssets(), rpcPath, rpcHandler, nil)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
 	protocols := new(http.Protocols)
@@ -457,7 +454,7 @@ func TestPublicIngressProtectsStaticUnaryAndStreamingBeforeUnchangedPlayerBounda
 	assert.Equal(t, http.StatusOK, staticResponse.StatusCode)
 	assert.Empty(t, staticResponse.Header.Get("WWW-Authenticate"))
 
-	client := playerv1connect.NewPlayerServiceClient(connect.NewClient(connecthttp.NewTransport(authenticatedClient, "http://public.example", connecthttp.WithReadMaxBytes(0))))
+	client := newBrowserLikePlayerClient(authenticatedClient, "https://public.example")
 	manifest, err := client.SoundManifest(t.Context(), &playerv1.SoundManifestRequest{
 		Category: playerv1.SoundCategory_SOUND_CATEGORY_AMBIENT,
 	})
@@ -512,7 +509,7 @@ func TestPublicIngressProtectsStaticUnaryAndStreamingBeforeUnchangedPlayerBounda
 	require.NotNil(t, onAir)
 	assert.Equal(t, onAirRevision, onAir.GetRevision())
 	assert.Equal(t, "terminal-1", onAir.GetTerminalPresentation().GetLiveTerminal().GetTerminalId())
-	assert.Equal(t, int64(2), upstreamProtocol.Load(), "ingress-to-player requests must use h2c")
+	assert.Equal(t, int64(1), upstreamProtocol.Load(), "ingress-to-player requests must use HTTP/1.1")
 }
 
 func TestAuthenticatedForwardingStillAppliesOriginAndBodyLimitsInsidePlayer(t *testing.T) {
@@ -520,7 +517,7 @@ func TestAuthenticatedForwardingStillAppliesOriginAndBodyLimitsInsidePlayer(t *t
 	application := NewApplicationHandler(playerAssets(), "/fallout.terminal.player.v1.PlayerService/", http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
 		calls++
 		response.WriteHeader(http.StatusNoContent)
-	}))
+	}), nil)
 	handler := endpointAuthSeam(application)
 
 	for _, test := range []struct {

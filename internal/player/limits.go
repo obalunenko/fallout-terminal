@@ -30,6 +30,9 @@ const (
 	PresentationUplinkMaximumLifetime = 5 * time.Minute
 	// MaximumConcurrentPresentationUplinks bounds process-wide stream workers.
 	MaximumConcurrentPresentationUplinks = 32
+	// MaximumPresentationUplinksPerAddress bounds the uplinks one non-loopback
+	// peer holds, so one LAN device cannot take every slot.
+	MaximumPresentationUplinksPerAddress = 4
 )
 
 // ErrResourceExhausted identifies a transport/message bound violation without

@@ -3,13 +3,16 @@ package player
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -31,31 +34,35 @@ type countingConnectCoordinator struct {
 	mutations atomic.Int64
 }
 
-func TestPresentationUplinkBypassesWholeBodyBufferingOnlyForExactProcedure(t *testing.T) {
+func TestPresentationUplinkRefusesHTTPCarriageBeforeReadingTheBody(t *testing.T) {
 	started := make(chan struct{}, 1)
 	rpc := http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
 		started <- struct{}{}
 		response.WriteHeader(http.StatusOK)
 	})
-	handler := NewApplicationHandler(nil, "/fallout.terminal.player.v1.PlayerService/", rpc)
+	handler := NewApplicationHandler(nil, "/fallout.terminal.player.v1.PlayerService/", rpc, nil)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
 
+	// A stale tab's Fetch request stream keeps its body open over HTTP/1.1;
+	// the refusal must not wait for it.
 	reader, writer := io.Pipe()
-	request := httptest.NewRequest(http.MethodPost, playerv1connect.PlayerServicePresentationUplinkProcedure, reader)
-	request.Host = "player.test"
-	request.Header.Set("Origin", "http://player.test")
-	response := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		handler.ServeHTTP(response, request)
-		close(done)
-	}()
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		assert.FailNow(t, "stream handler waited for request EOF")
-	}
-	require.NoError(t, writer.Close())
-	<-done
+	t.Cleanup(func() { _ = writer.Close() })
+	go func() { _, _ = writer.Write([]byte{0, 0, 0, 0, 0}) }()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+playerv1connect.PlayerServicePresentationUplinkProcedure, reader)
+	require.NoError(t, err)
+	request.Header.Set("Origin", server.URL)
+	request.Header.Set("Content-Type", "application/connect+proto")
+	client := server.Client()
+	client.Timeout = time.Second
+	response, err := client.Do(request)
+	require.NoError(t, err, "the uplink refusal waited for the request body")
+	t.Cleanup(func() { _ = response.Body.Close() })
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.Equal(t, 1, response.ProtoMajor)
+	require.Empty(t, started, "a non-WebSocket uplink must not reach connect-go")
+	require.Contains(t, string(body), "unimplemented")
 
 	blockedReader, blockedWriter := io.Pipe()
 	ordinary := httptest.NewRequest(http.MethodPost, playerv1connect.PlayerServiceSetPresentationProcedure, blockedReader)
@@ -70,6 +77,126 @@ func TestPresentationUplinkBypassesWholeBodyBufferingOnlyForExactProcedure(t *te
 	require.Never(t, func() bool { return len(started) != 0 }, 20*time.Millisecond, time.Millisecond)
 	require.NoError(t, blockedWriter.Close())
 	<-ordinaryDone
+	require.Len(t, started, 1, "an ordinary procedure reaches connect-go after its body is buffered")
+}
+
+func TestPresentationUplinkBoundaryRefusesAndAuditsBeforeConnectGo(t *testing.T) {
+	audits := &boundaryAuditRecorder{}
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	var rpcCalls atomic.Int64
+	held := make(chan struct{})
+	rpc := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		rpcCalls.Add(1)
+		close(held)
+		<-release
+	})
+	handler := newApplicationHandler(nil, "/fallout.terminal.player.v1.PlayerService/", rpc, audits.record,
+		presentationUplinkLimits{idle: time.Minute, maximum: time.Minute, slots: 1, perAddress: 2})
+	serve := func(request *http.Request) int {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response.Code
+	}
+	uplink := playerv1connect.PlayerServicePresentationUplinkProcedure
+
+	assert.Equal(t, http.StatusForbidden, serve(webSocketHandshake(uplink, "player.test", "http://evil.example")), "cross origin")
+	assert.Equal(t, http.StatusForbidden, serve(webSocketHandshake(uplink, "player test", "http://player.test")), "wrong host")
+	assert.Equal(t, http.StatusBadRequest, serve(webSocketHandshake(playerv1connect.PlayerServiceNavigateProcedure, "player.test", "http://player.test")), "upgrade to a unary procedure")
+	post := httptest.NewRequest(http.MethodPost, uplink, strings.NewReader("synthetic-body"))
+	post.Host = "player.test"
+	post.Header.Set("Content-Type", "application/connect+proto")
+	postResponse := httptest.NewRecorder()
+	handler.ServeHTTP(postResponse, post)
+	assert.Contains(t, postResponse.Body.String(), "unimplemented", "Fetch request stream")
+
+	heldDone := make(chan int, 1)
+	go func() { heldDone <- serve(webSocketHandshake(uplink, "player.test", "http://player.test")) }()
+	<-held
+	assert.Equal(t, http.StatusServiceUnavailable, serve(webSocketHandshake(uplink, "player.test", "http://player.test")), "no free slot")
+	assert.Equal(t, int64(1), rpcCalls.Load(), "only the admitted handshake may reach connect-go")
+
+	refusal := func(outcome string) BoundaryAuditEvent {
+		return BoundaryAuditEvent{Name: "player.boundary.presentation_uplink", Outcome: outcome, Mode: "presentation_uplink"}
+	}
+	// Whole-event equality also proves no session, role or request value leaked into an event.
+	assert.Equal(t, []BoundaryAuditEvent{refusal("origin"), refusal("host"), refusal("not_websocket"), refusal("limit")}, audits.events())
+}
+
+func TestPresentationUplinkBoundaryLimitsEachLANAddress(t *testing.T) {
+	audits := &boundaryAuditRecorder{}
+	entered := make(chan struct{})
+	rpc := http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+		entered <- struct{}{}
+		<-request.Context().Done()
+	})
+	handler := newApplicationHandler(nil, "/fallout.terminal.player.v1.PlayerService/", rpc, audits.record,
+		presentationUplinkLimits{idle: time.Minute, maximum: time.Minute, slots: 3, perAddress: 1})
+	// open sends an uplink handshake from remote. It reports whether the call
+	// was admitted and returns a func that ends an admitted call.
+	open := func(remote string) (bool, func()) {
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		request := webSocketHandshake(playerv1connect.PlayerServicePresentationUplinkProcedure, "player.test", "http://player.test").WithContext(ctx)
+		request.RemoteAddr = remote
+		done := make(chan struct{})
+		go func() {
+			handler.ServeHTTP(httptest.NewRecorder(), request)
+			close(done)
+		}()
+		select {
+		case <-entered:
+			return true, func() { cancel(); <-done }
+		case <-done:
+			return false, cancel
+		}
+	}
+
+	admitted, endLAN := open("192.0.2.1:1000")
+	require.True(t, admitted, "first uplink from a LAN address")
+	admitted, _ = open("192.0.2.1:1001")
+	assert.False(t, admitted, "second uplink from the same LAN address")
+	for _, remote := range []string{"127.0.0.1:1002", "127.0.0.1:1003"} {
+		admitted, _ = open(remote)
+		assert.True(t, admitted, "loopback %s counts only toward the total", remote)
+	}
+	admitted, _ = open("[::1]:1004")
+	assert.False(t, admitted, "loopback past the total")
+	endLAN()
+	admitted, _ = open("192.0.2.1:1005")
+	assert.True(t, admitted, "an ended call frees its address's slot")
+	limit := BoundaryAuditEvent{Name: "player.boundary.presentation_uplink", Outcome: "limit", Mode: "presentation_uplink"}
+	assert.Equal(t, []BoundaryAuditEvent{limit, limit}, audits.events())
+}
+
+type boundaryAuditRecorder struct {
+	mu       sync.Mutex
+	recorded []BoundaryAuditEvent
+}
+
+func (recorder *boundaryAuditRecorder) record(event BoundaryAuditEvent) {
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	recorder.recorded = append(recorder.recorded, event)
+}
+
+func (recorder *boundaryAuditRecorder) events() []BoundaryAuditEvent {
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	return slices.Clone(recorder.recorded)
+}
+
+// webSocketHandshake carries credentials and a cookie that must never reach an audit event.
+func webSocketHandshake(procedure, host, origin string) *http.Request {
+	request := httptest.NewRequest(http.MethodGet, procedure, nil)
+	request.Host = host
+	request.Header.Set("Origin", origin)
+	request.Header.Set("Connection", "Upgrade")
+	request.Header.Set("Upgrade", "websocket")
+	request.Header.Set("Sec-WebSocket-Protocol", "connectrpc.1+proto")
+	request.Header.Set("Authorization", "Basic c3ludGhldGljOmlucHV0")
+	request.Header.Set("Cookie", "recognition=synthetic-handle")
+	return request
 }
 
 func (coordinator *countingConnectCoordinator) DispatchPlayerActionForRecognition(handle domain.RecognitionHandle, command domain.RuntimeCommand) domain.ActionResult {
@@ -87,7 +214,7 @@ func TestConnectHTTPRejectsDecodedCompressedUnknownAndMalformedBodiesBeforeCanon
 		require.NoError(t, err)
 	}
 	rpcPath, rpcHandler := NewConnectHandler(service)
-	handler := NewApplicationHandler(playerAssets(), rpcPath, rpcHandler)
+	handler := NewApplicationHandler(playerAssets(), rpcPath, rpcHandler, nil)
 	request := &playerv1.NavigateRequest{
 		RecognitionHandle: "recognition-1", RequestId: "request-1", BroadcastId: "broadcast-1", TerminalId: "terminal-1",
 		Action: &playerv1.NavigateRequest_Back{Back: &playerv1.NavigateBack{}},
@@ -159,7 +286,7 @@ func TestApplicationHandlerRejectsCrossOriginMalformedHostAndOversizedBodiesBefo
 		calls++
 		response.WriteHeader(http.StatusNoContent)
 	})
-	handler := NewApplicationHandler(playerAssets(), "/fallout.terminal.player.v1.PlayerService/", rpc)
+	handler := NewApplicationHandler(playerAssets(), "/fallout.terminal.player.v1.PlayerService/", rpc, nil)
 
 	tests := []struct {
 		name    string
@@ -432,12 +559,13 @@ func TestBrowserRecognitionNeverUsesHTTPURLsOrWeakensOriginAndHeaders(t *testing
 		require.NoError(t, err)
 	}
 	js := string(clientScript)
-	start := strings.Index(js, "const connectWebTransport = createConnectTransport(")
-	end := strings.Index(js, "const playerRPC = createClient(")
-	require.False(t, start < 0 || end <= start,
-		"player script is missing the same-origin Connect transport boundary")
+	start := strings.Index(js, "const playerRPC = createClient(PlayerService, createConnectTransport(")
+	require.GreaterOrEqual(t, start, 0, "player script is missing the same-origin Connect transport boundary")
+	length := strings.Index(js[start:], "}));")
+	require.Positive(t, length, "player script is missing the same-origin Connect transport boundary")
 
-	urlBoundary := js[start:end]
+	urlBoundary := js[start : start+length]
+	assert.Contains(t, urlBoundary, "baseUrl: window.location.origin")
 	for _, forbidden := range []string{"browserToken", "PLAYER_TOKEN_KEY", "searchParams", "?token", "?session"} {
 		assert.Falsef(t, strings.Contains(urlBoundary, forbidden),
 			"Connect base URL construction exposes recognition material through %q", forbidden)

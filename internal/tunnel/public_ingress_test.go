@@ -119,7 +119,7 @@ func TestPublicIngressStartsDeniedAndProtectsStaticUnaryAndStreaming(t *testing.
 	_ = staticResponse.Body.Close()
 	assert.Equal(t, http.StatusOK, staticResponse.StatusCode)
 	assert.Equal(t, "player", string(staticBody))
-	assert.Equal(t, int64(2), upstreamProtocol.Load(), "ingress-to-player hop must use h2c")
+	assert.Equal(t, int64(1), upstreamProtocol.Load(), "ingress-to-player hop must use HTTP/1.1, which WebSocket handshakes need")
 
 	unaryResponse, err := client.Do(publicIngressRequest(t, ingress.URL().String(), http.MethodPost, "/unary", publicIngressHost, publicIngressUsername, publicIngressPassword))
 	require.NoError(t, err)
@@ -159,7 +159,7 @@ func TestPublicIngressStartsDeniedAndProtectsStaticUnaryAndStreaming(t *testing.
 	require.NoError(t, err)
 	require.NoError(t, http2Response.Body.Close())
 	assert.Equal(t, 2, http2Response.ProtoMajor, "public-to-ingress hop must independently negotiate h2c")
-	assert.Equal(t, int64(2), upstreamProtocol.Load(), "ingress-to-player hop must remain h2c")
+	assert.Equal(t, int64(1), upstreamProtocol.Load(), "ingress-to-player hop must stay HTTP/1.1 whatever the inbound protocol")
 
 	ingress.Deny()
 	stale, err := client.Do(publicIngressRequest(t, ingress.URL().String(), http.MethodGet, "/", publicIngressHost, publicIngressUsername, publicIngressPassword))
@@ -172,6 +172,144 @@ func TestPublicIngressStartsDeniedAndProtectsStaticUnaryAndStreaming(t *testing.
 	_ = local.Body.Close()
 	assert.Equal(t, http.StatusOK, local.StatusCode)
 	assert.Empty(t, local.Header.Get("WWW-Authenticate"))
+}
+
+func TestPublicIngressForwardsAuthenticatedWebSocketUpgradeWithoutCredentials(t *testing.T) {
+	var authorizationForwarded atomic.Bool
+	ingress := startUpgradeIngress(t, &authorizationForwarded)
+
+	response, conn := openPublicUpgrade(t, ingress, publicIngressUsername, publicIngressPassword)
+	require.Equal(t, http.StatusSwitchingProtocols, response.StatusCode)
+	require.NotNil(t, conn)
+	_, err := conn.Write([]byte("ping"))
+	require.NoError(t, err)
+	echo := make([]byte, 4)
+	_, err = io.ReadFull(conn, echo)
+	require.NoError(t, err)
+	assert.Equal(t, "ping", string(echo), "bytes must flow both ways through the upgraded connection")
+	assert.False(t, authorizationForwarded.Load(), "Authorization must not reach the player server on an upgrade")
+}
+
+func TestPublicIngressRefusesUnauthenticatedWebSocketUpgrade(t *testing.T) {
+	var authorizationForwarded atomic.Bool
+	ingress := startUpgradeIngress(t, &authorizationForwarded)
+
+	response, conn := openPublicUpgrade(t, ingress, "", "")
+	assert.Equal(t, http.StatusUnauthorized, response.StatusCode)
+	assert.Contains(t, response.Header.Get("WWW-Authenticate"), "Fallout Terminal Players")
+	assert.Nil(t, conn)
+}
+
+func TestPublicIngressClosesUpgradedConnectionsWhenItsPolicyEnds(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		end  func(tunnel.PublicIngress) error
+	}{
+		{name: "deny", end: func(ingress tunnel.PublicIngress) error { ingress.Deny(); return nil }},
+		{name: "close", end: func(ingress tunnel.PublicIngress) error { return closeIngress(t, ingress) }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var authorizationForwarded atomic.Bool
+			ingress := startUpgradeIngress(t, &authorizationForwarded)
+			response, conn := openPublicUpgrade(t, ingress, publicIngressUsername, publicIngressPassword)
+			require.Equal(t, http.StatusSwitchingProtocols, response.StatusCode)
+			readEnded := make(chan struct{})
+			go func() {
+				_, _ = io.Copy(io.Discard, conn)
+				close(readEnded)
+			}()
+
+			require.NoError(t, test.end(ingress))
+			require.Eventually(t, func() bool {
+				select {
+				case <-readEnded:
+					return true
+				default:
+					return false
+				}
+			}, 5*time.Second, 10*time.Millisecond, "the upgraded connection must not outlive its policy")
+		})
+	}
+}
+
+func TestPublicIngressForwardsARefusalBeforeTheRequestBodyEnds(t *testing.T) {
+	upstreamURL := startProtocolAwareUpstream(t, http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		// Like the player server, refuse a stale request stream unread.
+		_ = http.NewResponseController(response).EnableFullDuplex()
+		http.Error(response, http.StatusText(http.StatusNotImplemented), http.StatusNotImplemented)
+	}))
+	ingress, err := tunnel.NewPublicIngressFactory().Start(t.Context(), upstreamURL)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, closeIngress(t, ingress)) })
+	require.NoError(t, ingress.Activate(publicIngressHost, publicIngressUsername, []byte(publicIngressPassword)))
+
+	reader, writer := io.Pipe()
+	t.Cleanup(func() { _ = writer.Close() })
+	go func() { _, _ = writer.Write([]byte{0, 0, 0, 0, 0}) }()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+		ingress.URL().String()+"/fallout.terminal.player.v1.PlayerService/PresentationUplink", reader)
+	require.NoError(t, err)
+	request.Host = publicIngressHost
+	request.SetBasicAuth(publicIngressUsername, publicIngressPassword)
+	client := &http.Client{Timeout: time.Second}
+	response, err := client.Do(request)
+	require.NoError(t, err, "the ingress held the refusal until the request body ended")
+	t.Cleanup(func() { _ = response.Body.Close() })
+	assert.Equal(t, 1, response.ProtoMajor)
+	assert.Equal(t, http.StatusNotImplemented, response.StatusCode)
+}
+
+// startUpgradeIngress starts an active ingress in front of an upstream that
+// accepts every upgrade and echoes bytes until its connection ends.
+func startUpgradeIngress(t *testing.T, authorizationForwarded *atomic.Bool) tunnel.PublicIngress {
+	t.Helper()
+	upstreamURL := startProtocolAwareUpstream(t, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "" || request.Header.Get("Proxy-Authorization") != "" {
+			authorizationForwarded.Store(true)
+		}
+		conn, buffered, err := http.NewResponseController(response).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = buffered.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+		if buffered.Flush() != nil {
+			return
+		}
+		_, _ = io.Copy(conn, buffered)
+	}))
+	ingress, err := tunnel.NewPublicIngressFactory().Start(t.Context(), upstreamURL)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, closeIngress(t, ingress)) })
+	require.NoError(t, ingress.Activate(publicIngressHost, publicIngressUsername, []byte(publicIngressPassword)))
+	return ingress
+}
+
+// closeIngress closes ingress within a bounded time, so a shutdown that
+// blocks fails the test instead of hanging it.
+func closeIngress(t *testing.T, ingress tunnel.PublicIngress) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+	defer cancel()
+	return ingress.Close(ctx)
+}
+
+// openPublicUpgrade sends a WebSocket handshake through the ingress. The
+// connection is nil unless the ingress switched protocols.
+func openPublicUpgrade(t *testing.T, ingress tunnel.PublicIngress, username, password string) (*http.Response, io.ReadWriteCloser) {
+	t.Helper()
+	request := publicIngressRequest(t, ingress.URL().String(), http.MethodGet,
+		"/fallout.terminal.player.v1.PlayerService/PresentationUplink", publicIngressHost, username, password)
+	request.Header.Set("Connection", "Upgrade")
+	request.Header.Set("Upgrade", "websocket")
+	response, err := http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = response.Body.Close() })
+	conn, _ := response.Body.(io.ReadWriteCloser)
+	if response.StatusCode != http.StatusSwitchingProtocols {
+		conn = nil
+	}
+	return response, conn
 }
 
 func TestPublicIngressRejectsUnsafeActivationAndClosesIdempotently(t *testing.T) {

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { allowOnlyPresentationUplinkWebSocket } from './helpers/player-websocket-guard.mjs';
 
 const RECOGNITION_KEY = 'fallout-terminal.player-token';
 const PUBLIC_TEST_URL = process.env.FALLOUT_PUBLIC_TEST_URL;
@@ -15,24 +16,18 @@ async function protectedFixtureURL(request) {
 }
 
 test.beforeEach(async ({ request, page }) => {
-  await page.addInitScript(() => {
-    window.WebSocket = class ForbiddenLegacyPlayerTransport {
-      constructor() {
-        throw new Error('the player must use generated Connect exclusively');
-      }
-    };
-  });
+  await allowOnlyPresentationUplinkWebSocket(page, '__webSocketConstructions');
   const response = await request.post('/__fixture/reset');
   expect(response.status()).toBe(204);
 });
 
-test('built player contains no legacy JSON protocol or WebSocket constructor', async ({ page }) => {
+test('built player contains no legacy JSON protocol', async ({ page }) => {
   const response = await page.request.get('/assets/' + (await page.request.get('/').then(result => result.text()))
     .match(/src="\/assets\/(.+\.js)"/)?.[1]);
   expect(response.ok()).toBe(true);
   const bundle = await response.text();
   for (const forbidden of [
-    'WebSocket(', 'SESSION_HELLO', 'CHARACTER_SELECT', 'NAV_ACTION', 'HACK_GUESS', 'HACK_PATTERN', 'ACTION_RESULT',
+    'SESSION_HELLO', 'CHARACTER_SELECT', 'NAV_ACTION', 'HACK_GUESS', 'HACK_PATTERN', 'ACTION_RESULT',
     '@wailsio/runtime', 'wailsjs', 'window.desktopAPI', 'fallout/terminal/private', 'genericDispatch',
   ]) {
     expect(bundle).not.toContain(forbidden);
@@ -81,12 +76,10 @@ test('protected forwarding authenticates static, unary, and streaming capabiliti
   });
   const page = await context.newPage();
   const subscribeResponses = [];
-  const presentationUplinkRequests = [];
+  const presentationUplinkSockets = [];
   const unaryPresentationRequests = [];
+  page.on('websocket', socket => presentationUplinkSockets.push(socket));
   page.on('request', request => {
-    if (request.url().endsWith('/fallout.terminal.player.v1.PlayerService/PresentationUplink')) {
-      presentationUplinkRequests.push(request.url());
-    }
     if (request.url().endsWith('/fallout.terminal.player.v1.PlayerService/SetPresentation')) {
       unaryPresentationRequests.push(request.url());
     }
@@ -103,13 +96,19 @@ test('protected forwarding authenticates static, unary, and streaming capabiliti
   await expect(page.locator('#termList')).toBeVisible();
   await expect.poll(() => subscribeResponses.length).toBe(1);
   expect(subscribeResponses).toEqual([200]);
-  await expect.poll(() => presentationUplinkRequests.length).toBe(1);
+  await expect.poll(() => presentationUplinkSockets.length).toBe(1);
+  expect(new URL(presentationUplinkSockets[0].url()).pathname)
+    .toBe('/fallout.terminal.player.v1.PlayerService/PresentationUplink');
+  // The client streams presentation only once the uplink reported ready.
   const presentationTarget = page.locator('.term-row').nth(1);
   await presentationTarget.hover();
   await expect(presentationTarget).toHaveClass(/sel/);
-  await page.waitForTimeout(100);
+  // An intent the server never answered over the stream would go out as
+  // unary after the client's 1.5 s result timeout.
+  await page.waitForTimeout(2_000);
   expect(unaryPresentationRequests).toHaveLength(0);
-  expect(presentationUplinkRequests[0]).toContain('PlayerService/PresentationUplink');
+  expect(presentationUplinkSockets).toHaveLength(1);
+  expect(presentationUplinkSockets[0].isClosed()).toBe(false);
   await context.close();
 });
 

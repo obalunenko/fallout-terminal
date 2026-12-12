@@ -4752,7 +4752,7 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("construct fixture Connect service: %w", err)
 	}
 	rpcPath, rpcHandler := player.NewConnectHandler(connectPlayer)
-	applicationHandler := player.NewApplicationHandler(playerAssets, rpcPath, rpcHandler)
+	applicationHandler := player.NewApplicationHandler(playerAssets, rpcPath, rpcHandler, nil)
 	edge := &fixtureEdge{service: service, connect: connectPlayer, hub: presentationHub}
 
 	for _, name := range []string{"Mara", "Boone", "Arcade", "Cass", "Veronica", "Raul", "Lily"} {

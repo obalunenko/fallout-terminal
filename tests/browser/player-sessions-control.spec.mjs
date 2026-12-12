@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { allowOnlyPresentationUplinkWebSocket } from './helpers/player-websocket-guard.mjs';
 import {
   installMovementCueDiagnostics,
   movementCueDiagnostics,
@@ -14,19 +15,13 @@ test.beforeEach(async ({ request }) => {
 });
 
 async function installPlayerDiagnostics(target, storedToken = null, { audioFailure = false } = {}) {
+  await allowOnlyPresentationUplinkWebSocket(target, '__webSocketConstructions');
   await target.addInitScript(({ tokenKey, token, failAudio }) => {
-    window.__webSocketConstructions = 0;
     window.__playerWarnings = [];
     const originalWarn = console.warn.bind(console);
     console.warn = (...values) => {
       window.__playerWarnings.push(values.map(value => String(value)).join(' '));
       originalWarn(...values);
-    };
-    window.WebSocket = class ForbiddenLegacyPlayerTransport {
-      constructor() {
-        window.__webSocketConstructions += 1;
-        throw new Error('the player must not construct a WebSocket');
-      }
     };
     if (token !== null && localStorage.getItem(tokenKey) === null) {
       localStorage.setItem(tokenKey, token);
@@ -41,6 +36,13 @@ async function installPlayerDiagnostics(target, storedToken = null, { audioFailu
       HTMLMediaElement.prototype.play = () => Promise.resolve();
     }
   }, { tokenKey: TOKEN_KEY, token: storedToken, failAudio: audioFailure });
+}
+
+// Tests of the unary presentation path refuse the uplink handshake, as an
+// intermediary that strips WebSocket upgrades would.
+async function refusePresentationUplink(...targets) {
+  await Promise.all(targets.map(target =>
+    target.routeWebSocket(`**${PLAYER_SERVICE}PresentationUplink`, socket => socket.close())));
 }
 
 async function openPlayer(page, storedToken = null, options = {}) {
@@ -309,18 +311,28 @@ test('observer projection is visibly read-only and emits no typed mutation', asy
   await installPlayerDiagnostics(observerContext);
   const observer = await observerContext.newPage();
   const observerRequests = typedPlayerRequests(observer);
+  const observerUplinkFrames = [];
+  observer.on('websocket', socket => {
+    if (socket.url().endsWith(`${PLAYER_SERVICE}PresentationUplink`)) {
+      socket.on('framesent', frame => observerUplinkFrames.push(frame));
+    }
+  });
   await observer.goto('/');
   await expect(observer.locator('#connOverlay')).toBeHidden();
   await selectFirstAvailable(observer);
   await expect(observer.locator('#roleBadge')).toContainText('НАБЛЮДАТЕЛЬ');
+  // Every recognized tab opens an uplink; the observer's sends only its open frame.
+  await expect.poll(() => observerUplinkFrames.length).toBeGreaterThan(0);
   await expect(observer.locator('#screen')).toHaveAttribute('aria-readonly', 'true');
   await expect(observer.locator('.term-row').first()).toHaveCSS('cursor', 'not-allowed');
   await expect(observer.locator('.term-row:not(.sel)').first()).toHaveCSS('opacity', '0.72');
 
   const before = observerRequests.length;
+  const framesBefore = observerUplinkFrames.length;
   await observer.locator('.term-row', { hasText: 'DOCS' }).click();
   await observer.waitForTimeout(100);
   expect(observerRequests.slice(before).map(request => request.procedure)).not.toContain('Navigate');
+  expect(observerUplinkFrames).toHaveLength(framesBefore);
   await expect(observer.locator('.term-row', { hasText: 'DOCS' })).toBeVisible();
 
   await observerContext.close();
@@ -330,6 +342,7 @@ test('observer projection is visibly read-only and emits no typed mutation', asy
 test('controller selection is authoritative while observer pointer and keyboard input stay inert', async ({ browser }) => {
   const controllerContext = await browser.newContext();
   const observerContext = await browser.newContext();
+  await refusePresentationUplink(controllerContext, observerContext);
   await installPlayerDiagnostics(controllerContext);
   await installPlayerDiagnostics(observerContext);
   const controller = await controllerContext.newPage();
@@ -374,6 +387,7 @@ test('controller selection is authoritative while observer pointer and keyboard 
 });
 
 test('presentation-only latency keeps the active controller visually actionable and accepts newer movement', async ({ page, request }) => {
+  await refusePresentationUplink(page);
   const requests = typedPlayerRequests(page);
   await openPlayer(page);
   await selectFirstAvailable(page);
@@ -446,6 +460,7 @@ test('presentation-only latency keeps the active controller visually actionable 
 test('controller reassignment atomically transfers presentation and gameplay authority without resetting the shared view', async ({ browser, request }) => {
   const firstContext = await browser.newContext();
   const secondContext = await browser.newContext();
+  await refusePresentationUplink(firstContext, secondContext);
   await installPlayerDiagnostics(firstContext);
   await installPlayerDiagnostics(secondContext);
   const first = await firstContext.newPage();
@@ -509,6 +524,7 @@ test('controller reassignment atomically transfers presentation and gameplay aut
 test('controller reassignment discards a queued presentation before it can be sent', async ({ browser, request }) => {
   const controllerContext = await browser.newContext();
   const observerContext = await browser.newContext();
+  await refusePresentationUplink(controllerContext, observerContext);
   await installPlayerDiagnostics(controllerContext);
   await installPlayerDiagnostics(observerContext);
   const controller = await controllerContext.newPage();
@@ -565,6 +581,7 @@ test('controller reassignment discards a queued presentation before it can be se
 });
 
 test('navigation context replacement discards queued presentation intent', async ({ page }) => {
+  await refusePresentationUplink(page);
   await openPlayer(page);
   await selectFirstAvailable(page);
 
@@ -596,7 +613,54 @@ test('navigation context replacement discards queued presentation intent', async
   await expect(page.locator('.term-row', { hasText: 'REPORT' })).toBeVisible();
 });
 
+test('a resting controller pointer creates no presentation intent when the selection changes without it', async ({ browser }) => {
+  const context = await browser.newContext();
+  await installPlayerDiagnostics(context);
+  await context.addInitScript(() => {
+    window.__presentationDispatches = 0;
+    window.__falloutTerminalPresentationObserver = event => {
+      if (event.stage === 'presentation-dispatched') window.__presentationDispatches += 1;
+    };
+  });
+  const dispatches = page => page.evaluate(() => window.__presentationDispatches);
+  const first = await context.newPage();
+  await first.goto('/');
+  await expect(first.locator('#connOverlay')).toBeHidden();
+  await selectFirstAvailable(first);
+  await expect(first.locator('#roleBadge')).toHaveAttribute('data-role', 'active');
+  const firstRows = first.locator('.term-row');
+  await expect(firstRows.nth(0)).toHaveClass(/\bsel\b/);
+
+  // The pointer rests on the selected row while the keyboard moves on.
+  await firstRows.nth(0).hover();
+  await first.keyboard.press('ArrowDown');
+  await expect(firstRows.nth(1)).toHaveClass(/\bsel\b/);
+  await first.waitForTimeout(500);
+  await expect(firstRows.nth(1)).toHaveClass(/\bsel\b/);
+  expect(await dispatches(first)).toBe(1);
+
+  // A second tab of the same session is also the controller. Its pointer
+  // ends on row 1 while the first tab's pointer still rests on row 0.
+  const second = await context.newPage();
+  await second.goto('/');
+  await expect(second.locator('#connOverlay')).toBeHidden();
+  await expect(second.locator('#roleBadge')).toHaveAttribute('data-role', 'active');
+  const secondRows = second.locator('.term-row');
+  await secondRows.nth(0).hover();
+  await expect(firstRows.nth(0)).toHaveClass(/\bsel\b/);
+  await secondRows.nth(1).hover();
+  await expect(firstRows.nth(1)).toHaveClass(/\bsel\b/);
+  const settled = [await dispatches(first), await dispatches(second)];
+  await first.waitForTimeout(3000);
+  expect([await dispatches(first), await dispatches(second)]).toEqual(settled);
+  await expect(firstRows.nth(1)).toHaveClass(/\bsel\b/);
+  await expect(secondRows.nth(1)).toHaveClass(/\bsel\b/);
+
+  await context.close();
+});
+
 test('latest presentation drains after an in-flight transport failure', async ({ page, request }) => {
+  await refusePresentationUplink(page);
   await openPlayer(page);
   await selectFirstAvailable(page);
   await page.mouse.move(0, 0);
@@ -622,15 +686,9 @@ test('latest presentation drains after an in-flight transport failure', async ({
   const firstTargetIndex = (initialIndex + 1) % rowCount;
   const latestTargetIndex = (initialIndex + 2) % rowCount;
   const latestText = (await rows.nth(latestTargetIndex).innerText()).trim();
-  await page.evaluate(targetIndex => {
-    document.querySelectorAll('.term-row')[targetIndex]
-      ?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-  }, firstTargetIndex);
+  await rows.nth(firstTargetIndex).hover();
   await expect.poll(() => presentationRequests).toBe(1);
-  await page.evaluate(targetIndex => {
-    document.querySelectorAll('.term-row')[targetIndex]
-      ?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-  }, latestTargetIndex);
+  await rows.nth(latestTargetIndex).hover();
   releaseFailure();
 
   await expect.poll(() => presentationRequests).toBeGreaterThanOrEqual(2);
@@ -694,11 +752,13 @@ test('controller paging and hacking preview are authoritative while observer con
 });
 
 test('rapid hacking hover keeps one presentation in flight and follows with only the latest target', async ({ browser, page, request }) => {
+  await refusePresentationUplink(page);
   await installMovementCueDiagnostics(page);
 
   await openPlayer(page);
   await selectFirstAvailable(page);
   const observerContext = await browser.newContext();
+  await refusePresentationUplink(observerContext);
   await installPlayerDiagnostics(observerContext);
   const observer = await observerContext.newPage();
   await observer.goto('/');
@@ -792,7 +852,7 @@ test('rapid hacking hover keeps one presentation in flight and follows with only
 test('late unary hacking presentation rejection cannot outlive trusted success', async ({ browser, request }) => {
   const controllerContext = await browser.newContext();
   const observerContext = await browser.newContext();
-  await controllerContext.route(`**${PLAYER_SERVICE}PresentationUplink`, route => route.abort());
+  await refusePresentationUplink(controllerContext);
   await installPlayerDiagnostics(controllerContext);
   await installPlayerDiagnostics(observerContext);
   const controller = await controllerContext.newPage();
@@ -846,8 +906,8 @@ test('late streamed hacking presentation rejection cannot outlive trusted succes
   const controller = await controllerContext.newPage();
   const observer = await observerContext.newPage();
   let presentationUplinks = 0;
-  controller.on('request', observed => {
-    if (observed.url().endsWith(`${PLAYER_SERVICE}PresentationUplink`)) presentationUplinks += 1;
+  controller.on('websocket', socket => {
+    if (socket.url().endsWith(`${PLAYER_SERVICE}PresentationUplink`)) presentationUplinks += 1;
   });
   await Promise.all([controller.goto(`${protectedOrigin}/`), observer.goto(`${protectedOrigin}/`)]);
   await Promise.all([controller, observer].map(page => expect(page.locator('#connOverlay')).toBeHidden()));
@@ -891,8 +951,8 @@ test('public stream rotation preserves one final authoritative menu and hacking 
     context.newPage(), context.newPage(), context.newPage(),
   ]);
   let controllerUplinks = 0;
-  controller.on('request', observed => {
-    if (observed.url().endsWith(`${PLAYER_SERVICE}PresentationUplink`)) controllerUplinks += 1;
+  controller.on('websocket', socket => {
+    if (socket.url().endsWith(`${PLAYER_SERVICE}PresentationUplink`)) controllerUplinks += 1;
   });
 
   await Promise.all([controller, observerOne, observerTwo].map(page => page.goto(protectedOrigin + '/')));

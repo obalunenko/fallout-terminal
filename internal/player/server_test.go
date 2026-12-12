@@ -1,25 +1,24 @@
 package player
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
-	"connectrpc.com/connect/v2"
-	"connectrpc.com/connect/v2/connecthttp"
-	playerv1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/player/v1"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/player/v1/playerv1connect"
 	"github.com/obalunenko/Fallout-Terminal/v2/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
-func TestServerAdmitsHTTP1AndUnencryptedHTTP2RequestStreaming(t *testing.T) {
+func TestServerAdmitsHTTP1UnencryptedHTTP2AndWebSocketUplink(t *testing.T) {
 	coordinator := newConnectTestCoordinator(t)
 	service, err := NewConnectService(ConnectServiceConfig{Coordinator: coordinator})
 	require.NoError(t, err)
@@ -56,28 +55,98 @@ func TestServerAdmitsHTTP1AndUnencryptedHTTP2RequestStreaming(t *testing.T) {
 	require.NoError(t, http2Response.Body.Close())
 	require.Equal(t, 2, http2Response.ProtoMajor)
 
-	clientID := "server-http2-tab"
-	client := playerv1connect.NewPlayerServiceClient(connect.NewClient(connecthttp.NewTransport(http2Client, server.Info().LocalURL, connecthttp.WithReadMaxBytes(0))))
-	subscriptionContext, cancelSubscription := context.WithCancel(t.Context())
-	t.Cleanup(cancelSubscription)
-	subscription, err := client.Subscribe(subscriptionContext, &playerv1.SubscribeRequest{
-		ClientInstanceId: &clientID,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = subscription.Close() })
-	snapshot := receiveSubscriptionMessage(t, subscription).GetSnapshot()
-	require.NotNil(t, snapshot)
-
-	uplink, err := client.PresentationUplink(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, uplink.Send(&playerv1.PresentationUplinkRequest{
-		Payload: &playerv1.PresentationUplinkRequest_Open{Open: &playerv1.PresentationUplinkOpen{
-			RecognitionHandle: snapshot.GetRecognitionHandle(), ClientInstanceId: clientID, UplinkGeneration: 1,
-		}},
-	}))
-	require.Equal(t, uint64(1), receiveSubscriptionMessage(t, subscription).GetPresentationUplinkResult().GetUplinkGeneration())
+	const clientID = "server-websocket-tab"
+	client := newBrowserLikePlayerClient(http.DefaultClient, server.Info().LocalURL)
+	subscription, handle := subscribePlayerTab(t, client, clientID)
+	uplink := openPresentationUplink(t, client, clientID, handle)
+	require.NotNil(t, receiveSubscriptionMessage(t, subscription).GetPresentationUplinkResult().GetReady())
 	_, err = uplink.CloseAndReceive()
 	require.NoError(t, err)
+}
+
+func TestServerStopClosesOpenWebSocketUplink(t *testing.T) {
+	service, err := NewConnectService(ConnectServiceConfig{Coordinator: newConnectTestCoordinator(t)})
+	require.NoError(t, err)
+	server, err := NewServer(t.Context(), Config{Address: "127.0.0.1:0", Assets: fstest.MapFS{}, Connect: service})
+	require.NoError(t, err)
+	_, err = server.Start(t.Context())
+	require.NoError(t, err)
+	stopContext, cancelStop := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+	t.Cleanup(cancelStop)
+	t.Cleanup(func() { require.NoError(t, server.Stop(stopContext)) })
+
+	const clientID = "server-stop-tab"
+	client := newBrowserLikePlayerClient(http.DefaultClient, server.Info().LocalURL)
+	subscription, handle := subscribePlayerTab(t, client, clientID)
+	uplink := openPresentationUplink(t, client, clientID, handle)
+	require.NotNil(t, receiveSubscriptionMessage(t, subscription).GetPresentationUplinkResult().GetReady())
+
+	// http.Server.Shutdown ignores hijacked connections, so Stop must end the uplink itself.
+	require.NoError(t, server.Stop(stopContext))
+	_, err = uplink.CloseAndReceive()
+	require.Error(t, err, "a live uplink would have completed normally")
+	require.NoError(t, stopContext.Err(), "stop and uplink closure must finish within 5 seconds")
+}
+
+func TestServerStopClosesUnansweringWebSocketUplinkWithinFiveSeconds(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		budget  time.Duration
+		wantErr error
+	}{
+		{name: "budget longer than the close grace", budget: 10 * time.Second},
+		{name: "budget shorter than the close grace", budget: 200 * time.Millisecond, wantErr: context.DeadlineExceeded},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			service, err := NewConnectService(ConnectServiceConfig{Coordinator: newConnectTestCoordinator(t)})
+			require.NoError(t, err)
+			server, err := NewServer(t.Context(), Config{Address: "127.0.0.1:0", Assets: fstest.MapFS{}, Connect: service})
+			require.NoError(t, err)
+			_, err = server.Start(t.Context())
+			require.NoError(t, err)
+			stopContext, cancelStop := context.WithTimeout(context.WithoutCancel(t.Context()), test.budget)
+			t.Cleanup(cancelStop)
+			t.Cleanup(func() { _ = server.Stop(stopContext) })
+
+			// The peer completes the handshake and then never answers a close
+			// frame, so connect-go's own close handshake cannot finish.
+			address := strings.TrimPrefix(server.Info().LocalURL, "http://")
+			conn, err := net.Dial("tcp", address)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close() })
+			_, err = fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nOrigin: http://%s\r\n"+
+				"Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"+
+				"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: connectrpc.1+proto\r\n\r\n",
+				playerv1connect.PlayerServicePresentationUplinkProcedure, address, address)
+			require.NoError(t, err)
+			reader := bufio.NewReader(conn)
+			response, err := http.ReadResponse(reader, nil)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusSwitchingProtocols, response.StatusCode)
+			closed := make(chan struct{})
+			go func() {
+				_, _ = io.Copy(io.Discard, reader)
+				close(closed)
+			}()
+
+			stopStarted := time.Now()
+			err = server.Stop(stopContext)
+			if test.wantErr != nil {
+				require.ErrorIs(t, err, test.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Eventually(t, func() bool {
+				select {
+				case <-closed:
+					return true
+				default:
+					return false
+				}
+			}, time.Second, 10*time.Millisecond, "Stop must close the upgraded connection itself")
+			require.Less(t, time.Since(stopStarted), 5*time.Second)
+		})
+	}
 }
 
 func TestServerRecordsOnlyUnexpectedServeExit(t *testing.T) {

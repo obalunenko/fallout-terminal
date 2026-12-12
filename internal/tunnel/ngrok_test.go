@@ -37,7 +37,7 @@ func (agent *recordingNgrokAgent) Forward(
 	return nil, errors.New("synthetic capture complete")
 }
 
-func TestSDKAgentForwardsWithExactHTTP2UpstreamOption(t *testing.T) {
+func TestSDKAgentForwardsWithoutUpstreamProtocol(t *testing.T) {
 	recorder := &recordingNgrokAgent{}
 	agent := &sdkAgent{agent: recorder}
 	_, err := agent.Forward(t.Context(), ngrokForwardRequest{
@@ -47,7 +47,7 @@ func TestSDKAgentForwardsWithExactHTTP2UpstreamOption(t *testing.T) {
 	require.NotNil(t, recorder.upstream)
 	upstream := reflect.ValueOf(recorder.upstream).Elem()
 	assert.Equal(t, "http://127.0.0.1:41000", upstream.FieldByName("addr").String())
-	assert.Equal(t, "http2", upstream.FieldByName("protocol").String())
+	assert.Empty(t, upstream.FieldByName("protocol").String(), "an http2 upstream would make the edge reject WebSocket")
 	assert.Equal(t, 1, recorder.endpointOptions, "reserved domain remains the sole endpoint option")
 }
 

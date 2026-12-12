@@ -2,7 +2,6 @@ package player
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +11,6 @@ import (
 	"net/url"
 	"path"
 	"strings"
-	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -41,23 +39,91 @@ func NewHTTPHandler(assets fs.FS) http.Handler {
 
 // NewApplicationHandler mounts generated Connect procedures before the static
 // player application. RPC paths never fall through to the SPA index, and all
-// page, generated client, sound, and RPC traffic remains same-origin.
-func NewApplicationHandler(assets fs.FS, rpcPath string, rpcHandler http.Handler) http.Handler {
+// page, generated client, sound, and RPC traffic remains same-origin. Audit
+// records uplink refusals and lifetime closures; it may be nil.
+func NewApplicationHandler(assets fs.FS, rpcPath string, rpcHandler http.Handler, audit BoundaryAudit) http.Handler {
+	return newApplicationHandler(assets, rpcPath, rpcHandler, audit, presentationUplinkLimits{
+		idle:       PresentationUplinkIdleLifetime,
+		maximum:    PresentationUplinkMaximumLifetime,
+		slots:      MaximumConcurrentPresentationUplinks,
+		perAddress: MaximumPresentationUplinksPerAddress,
+	})
+}
+
+// presentationUplinkLimits are the boundary limits for uplink calls. Tests
+// shorten them; production uses the exported defaults.
+type presentationUplinkLimits struct {
+	idle       time.Duration
+	maximum    time.Duration
+	slots      int
+	perAddress int
+}
+
+func newApplicationHandler(assets fs.FS, rpcPath string, rpcHandler http.Handler, audit BoundaryAudit, limits presentationUplinkLimits) http.Handler {
 	staticHandler := NewHTTPHandler(assets)
 	errorWriter := connecthttp.NewErrorWriter()
+	// Admission bounds hijacked uplink connections from handshake to call end,
+	// before the hub bind limit can see them.
+	admission := &uplinkAdmission{slots: limits.slots, perAddress: limits.perAddress, byPeer: map[string]int{}}
+	auditUplink := func(outcome string) {
+		invokeBoundaryAudit(audit, BoundaryAuditEvent{
+			Name: "player.boundary.presentation_uplink", Outcome: outcome, Mode: "presentation_uplink",
+		})
+	}
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		if supportedRPCRequestPath(request.URL.Path, rpcPath) {
 			response.Header().Set("X-Content-Type-Options", "nosniff")
 			response.Header().Set("Content-Security-Policy", playerContentSecurityPolicy)
+			uplink := request.URL.Path == playerv1connect.PlayerServicePresentationUplinkProcedure
 			if !validRequestHost(request.Host) {
+				if uplink {
+					auditUplink("host")
+				}
 				http.Error(response, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 				return
 			}
 			if !sameHostOrigin(request) {
+				if uplink {
+					auditUplink("origin")
+				}
 				http.Error(response, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 				return
 			}
-			if request.URL.Path != playerv1connect.PlayerServicePresentationUplinkProcedure {
+			upgrade := webSocketUpgrade(request)
+			var handshake *handshakeStatus
+			switch {
+			case uplink:
+				if !upgrade {
+					auditUplink("not_websocket")
+					// A stale tab's request stream keeps its body open, and HTTP/1
+					// would drain it before answering. Answer at once instead.
+					_ = http.NewResponseController(response).EnableFullDuplex()
+					writeConnectBoundaryError(errorWriter, response, request, connect.CodeUnimplemented, "presentation uplink requires WebSocket")
+					return
+				}
+				peer := uplinkPeer(request.RemoteAddr)
+				if !admission.acquire(peer) {
+					auditUplink("limit")
+					http.Error(response, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+					return
+				}
+				defer admission.release(peer)
+				lifetime := newPresentationUplinkLifetime(request.Context(), limits.idle, limits.maximum)
+				defer func() {
+					switch cause := lifetime.Stop(); {
+					case errors.Is(cause, errPresentationUplinkIdleTimeout):
+						auditUplink("idle")
+					case errors.Is(cause, errPresentationUplinkMaxLifetime):
+						auditUplink("lifetime")
+					}
+				}()
+				request = request.WithContext(lifetime.Context())
+				handshake = &handshakeStatus{ResponseWriter: response}
+				response = handshake
+			case upgrade:
+				http.Error(response, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+				return
+			default:
 				if request.ContentLength > MaxEncodedBodyBytes {
 					writeConnectBoundaryError(errorWriter, response, request, connect.CodeResourceExhausted, "public player request exceeds the encoded-body limit")
 					return
@@ -66,23 +132,15 @@ func NewApplicationHandler(assets fs.FS, rpcPath string, rpcHandler http.Handler
 					writeConnectBoundaryError(errorWriter, response, request, connect.CodeResourceExhausted, "public player request exceeds the encoded-body limit")
 					return
 				}
-			} else {
-				streamContext, cancelStream := context.WithCancelCause(request.Context())
-				timedBody := newPresentationUplinkBody(
-					request.Body,
-					cancelStream,
-					PresentationUplinkIdleLifetime,
-					PresentationUplinkMaximumLifetime,
-				)
-				defer timedBody.Stop()
-				request = request.Clone(streamContext)
-				request.Body = timedBody
 			}
 			if rpcHandler == nil {
 				writeConnectBoundaryError(errorWriter, response, request, connect.CodeUnimplemented, "public player procedure is not implemented")
 				return
 			}
 			rpcHandler.ServeHTTP(response, request)
+			if handshake != nil && handshake.code >= http.StatusBadRequest {
+				auditUplink("handshake")
+			}
 			return
 		}
 		if publicRPCRequestPath(request.URL.Path, rpcPath) {
@@ -95,81 +153,23 @@ func NewApplicationHandler(assets fs.FS, rpcPath string, rpcHandler http.Handler
 	})
 }
 
-var (
-	errPresentationUplinkIdleTimeout = errors.New("presentation uplink idle timeout")
-	errPresentationUplinkMaxLifetime = errors.New("presentation uplink maximum lifetime reached")
-)
-
-type presentationUplinkBody struct {
-	body       io.ReadCloser
-	cancel     context.CancelCauseFunc
-	idle       time.Duration
-	idleTimer  *time.Timer
-	maxTimer   *time.Timer
-	mu         sync.Mutex
-	terminated bool
+// webSocketUpgrade matches the handshakes connect-go would hijack, so the
+// boundary routes exactly the requests that can take over a connection.
+func webSocketUpgrade(request *http.Request) bool {
+	return request.Method == http.MethodGet &&
+		headerHasToken(request.Header, "Connection", "upgrade") &&
+		headerHasToken(request.Header, "Upgrade", "websocket")
 }
 
-func newPresentationUplinkBody(
-	body io.ReadCloser,
-	cancel context.CancelCauseFunc,
-	idle time.Duration,
-	maximum time.Duration,
-) *presentationUplinkBody {
-	if body == nil {
-		body = http.NoBody
-	}
-	stream := &presentationUplinkBody{body: body, cancel: cancel, idle: idle}
-	// A timeout may fire before AfterFunc returns, so publish both timers under the lock.
-	stream.mu.Lock()
-	stream.idleTimer = time.AfterFunc(idle, func() { stream.terminate(errPresentationUplinkIdleTimeout) })
-	stream.maxTimer = time.AfterFunc(maximum, func() { stream.terminate(errPresentationUplinkMaxLifetime) })
-	stream.mu.Unlock()
-	return stream
-}
-
-func (stream *presentationUplinkBody) Read(target []byte) (int, error) {
-	n, err := stream.body.Read(target)
-	if n > 0 {
-		stream.mu.Lock()
-		if !stream.terminated {
-			stream.idleTimer.Reset(stream.idle)
+func headerHasToken(header http.Header, key, token string) bool {
+	for _, value := range header.Values(key) {
+		for field := range strings.SplitSeq(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(field), token) {
+				return true
+			}
 		}
-		stream.mu.Unlock()
 	}
-	return n, err
-}
-
-func (stream *presentationUplinkBody) Close() error {
-	stream.Stop()
-	return stream.body.Close()
-}
-
-func (stream *presentationUplinkBody) Stop() {
-	if stream == nil {
-		return
-	}
-	stream.mu.Lock()
-	if !stream.terminated {
-		stream.terminated = true
-		stream.idleTimer.Stop()
-		stream.maxTimer.Stop()
-	}
-	stream.mu.Unlock()
-}
-
-func (stream *presentationUplinkBody) terminate(cause error) {
-	stream.mu.Lock()
-	if stream.terminated {
-		stream.mu.Unlock()
-		return
-	}
-	stream.terminated = true
-	stream.idleTimer.Stop()
-	stream.maxTimer.Stop()
-	stream.cancel(cause)
-	stream.mu.Unlock()
-	_ = stream.body.Close()
+	return false
 }
 
 func supportedRPCRequestPath(requestPath, servicePath string) bool {
