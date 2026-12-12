@@ -178,7 +178,7 @@ func TestPublicIngressForwardsAuthenticatedWebSocketUpgradeWithoutCredentials(t 
 	var authorizationForwarded atomic.Bool
 	ingress := startUpgradeIngress(t, &authorizationForwarded)
 
-	response, conn := openPublicUpgrade(t, ingress, publicIngressUsername, publicIngressPassword)
+	response, conn := openPublicUpgrade(t, ingress.URL().String(), publicIngressUsername, publicIngressPassword)
 	require.Equal(t, http.StatusSwitchingProtocols, response.StatusCode)
 	require.NotNil(t, conn)
 	_, err := conn.Write([]byte("ping"))
@@ -194,7 +194,7 @@ func TestPublicIngressRefusesUnauthenticatedWebSocketUpgrade(t *testing.T) {
 	var authorizationForwarded atomic.Bool
 	ingress := startUpgradeIngress(t, &authorizationForwarded)
 
-	response, conn := openPublicUpgrade(t, ingress, "", "")
+	response, conn := openPublicUpgrade(t, ingress.URL().String(), "", "")
 	assert.Equal(t, http.StatusUnauthorized, response.StatusCode)
 	assert.Contains(t, response.Header.Get("WWW-Authenticate"), "Fallout Terminal Players")
 	assert.Nil(t, conn)
@@ -211,7 +211,7 @@ func TestPublicIngressClosesUpgradedConnectionsWhenItsPolicyEnds(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			var authorizationForwarded atomic.Bool
 			ingress := startUpgradeIngress(t, &authorizationForwarded)
-			response, conn := openPublicUpgrade(t, ingress, publicIngressUsername, publicIngressPassword)
+			response, conn := openPublicUpgrade(t, ingress.URL().String(), publicIngressUsername, publicIngressPassword)
 			require.Equal(t, http.StatusSwitchingProtocols, response.StatusCode)
 			readEnded := make(chan struct{})
 			go func() {
@@ -263,7 +263,18 @@ func TestPublicIngressForwardsARefusalBeforeTheRequestBodyEnds(t *testing.T) {
 // accepts every upgrade and echoes bytes until its connection ends.
 func startUpgradeIngress(t *testing.T, authorizationForwarded *atomic.Bool) tunnel.PublicIngress {
 	t.Helper()
-	upstreamURL := startProtocolAwareUpstream(t, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+	ingress, err := tunnel.NewPublicIngressFactory().Start(t.Context(), startUpgradeUpstream(t, authorizationForwarded))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, closeIngress(t, ingress)) })
+	require.NoError(t, ingress.Activate(publicIngressHost, publicIngressUsername, []byte(publicIngressPassword)))
+	return ingress
+}
+
+// startUpgradeUpstream serves a player server that switches every request to
+// an echoing upgraded connection. It records any forwarded credentials.
+func startUpgradeUpstream(t *testing.T, authorizationForwarded *atomic.Bool) string {
+	t.Helper()
+	return startProtocolAwareUpstream(t, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("Authorization") != "" || request.Header.Get("Proxy-Authorization") != "" {
 			authorizationForwarded.Store(true)
 		}
@@ -278,11 +289,6 @@ func startUpgradeIngress(t *testing.T, authorizationForwarded *atomic.Bool) tunn
 		}
 		_, _ = io.Copy(conn, buffered)
 	}))
-	ingress, err := tunnel.NewPublicIngressFactory().Start(t.Context(), upstreamURL)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, closeIngress(t, ingress)) })
-	require.NoError(t, ingress.Activate(publicIngressHost, publicIngressUsername, []byte(publicIngressPassword)))
-	return ingress
 }
 
 // closeIngress closes ingress within a bounded time, so a shutdown that
@@ -296,9 +302,9 @@ func closeIngress(t *testing.T, ingress tunnel.PublicIngress) error {
 
 // openPublicUpgrade sends a WebSocket handshake through the ingress. The
 // connection is nil unless the ingress switched protocols.
-func openPublicUpgrade(t *testing.T, ingress tunnel.PublicIngress, username, password string) (*http.Response, io.ReadWriteCloser) {
+func openPublicUpgrade(t *testing.T, ingressURL, username, password string) (*http.Response, io.ReadWriteCloser) {
 	t.Helper()
-	request := publicIngressRequest(t, ingress.URL().String(), http.MethodGet,
+	request := publicIngressRequest(t, ingressURL, http.MethodGet,
 		"/fallout.terminal.player.v1.PlayerService/PresentationUplink", publicIngressHost, username, password)
 	request.Header.Set("Connection", "Upgrade")
 	request.Header.Set("Upgrade", "websocket")

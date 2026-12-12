@@ -323,6 +323,9 @@ test('observer projection is visibly read-only and emits no typed mutation', asy
   await expect(observer.locator('#roleBadge')).toContainText('НАБЛЮДАТЕЛЬ');
   // Every recognized tab opens an uplink; the observer's sends only its open frame.
   await expect.poll(() => observerUplinkFrames.length).toBeGreaterThan(0);
+  // The uplink keeps the binary protobuf codec (044 FR-015).
+  expect(new Set(await observer.evaluate(() => window.__presentationUplinkProtocols)))
+    .toEqual(new Set(['connectrpc.1+proto']));
   await expect(observer.locator('#screen')).toHaveAttribute('aria-readonly', 'true');
   await expect(observer.locator('.term-row').first()).toHaveCSS('cursor', 'not-allowed');
   await expect(observer.locator('.term-row:not(.sel)').first()).toHaveCSS('opacity', '0.72');

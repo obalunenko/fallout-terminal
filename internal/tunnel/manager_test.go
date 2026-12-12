@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -929,4 +932,97 @@ func indexOfEvent(events []string, target string) int {
 		}
 	}
 	return -1
+}
+
+// The application's password change is this Reconfigure. An uplink opened
+// with the old password must not outlive it (044 FR-013).
+func TestPublicAccessManagerPasswordChangeClosesUplinksOpenedWithTheOldPassword(t *testing.T) {
+	const rotatedPassword = "synthetic-rotated-player-input"
+	var authorizationForwarded atomic.Bool
+	preferences := tunnel.DefaultPublicAccessPreferences()
+	preferences.Username = publicIngressUsername
+	preferences.Revision = 7
+	secrets := testutil.NewFakeSecretStore()
+	require.NoError(t, secrets.Replace(t.Context(), tunnel.ProviderAccountToken, []byte("synthetic-account-input")))
+	require.NoError(t, secrets.Replace(t.Context(), tunnel.PlayerBasicAuthPassword, []byte(publicIngressPassword)))
+	service := &freshEndpointService{publicURL: "https://" + publicIngressHost}
+	manager, err := tunnel.NewPublicAccessManager(tunnel.ManagerConfig{
+		Settings: &memorySettings{preferences: preferences}, Secrets: secrets,
+		Tunnel:  service,
+		Ingress: redirectedIngressFactory{upstream: startUpgradeUpstream(t, &authorizationForwarded)},
+		// The manager accepts only the player server's address; the ingress
+		// factory forwards to the test's player server instead.
+		UpstreamURL: "http://" + tunnel.PlayerUpstreamAddress,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+		defer cancel()
+		require.NoError(t, manager.Shutdown(ctx))
+	})
+	manager.Initialize(t.Context())
+	require.True(t, manager.Start(t.Context(), preferences.Revision).OK)
+
+	response, conn := openPublicUpgrade(t, service.lastUpstreamURL(), publicIngressUsername, publicIngressPassword)
+	require.Equal(t, http.StatusSwitchingProtocols, response.StatusCode)
+	readEnded := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, conn)
+		close(readEnded)
+	}()
+
+	changed := manager.Reconfigure(t.Context(), tunnel.PublicAccessMutation{
+		ExpectedRevision: preferences.Revision,
+		Preferences:      manager.Snapshot().Preferences,
+		PlayerPassword:   tunnel.SecretMutation{Replacement: []byte(rotatedPassword)},
+	})
+	require.True(t, changed.OK, changed.Error)
+	require.Eventually(t, func() bool {
+		select {
+		case <-readEnded:
+			return true
+		default:
+			return false
+		}
+	}, 5*time.Second, 10*time.Millisecond, "an uplink opened with the old password outlived the password change")
+
+	require.Eventually(t, func() bool {
+		return manager.Snapshot().Status.State == tunnel.LifecycleReady
+	}, 5*time.Second, 10*time.Millisecond)
+	ingressURL := service.lastUpstreamURL()
+	response, _ = openPublicUpgrade(t, ingressURL, publicIngressUsername, publicIngressPassword)
+	assert.Equal(t, http.StatusUnauthorized, response.StatusCode, "the old password must be refused")
+	response, _ = openPublicUpgrade(t, ingressURL, publicIngressUsername, rotatedPassword)
+	assert.Equal(t, http.StatusSwitchingProtocols, response.StatusCode, "the new password must open an uplink")
+	assert.False(t, authorizationForwarded.Load(), "Authorization must not reach the player server")
+}
+
+// redirectedIngressFactory starts the real ingress in front of upstream,
+// whatever upstream the manager asks for.
+type redirectedIngressFactory struct{ upstream string }
+
+func (factory redirectedIngressFactory) Start(ctx context.Context, _ string) (tunnel.PublicIngress, error) {
+	return tunnel.NewPublicIngressFactory().Start(ctx, factory.upstream)
+}
+
+// freshEndpointService starts a new endpoint for each start, as ngrok does,
+// and remembers the ingress it forwards to.
+type freshEndpointService struct {
+	publicURL string
+	mu        sync.Mutex
+	upstream  string
+}
+
+func (service *freshEndpointService) Start(_ context.Context, request tunnel.TunnelStartRequest) (tunnel.TunnelEndpoint, error) {
+	service.mu.Lock()
+	service.upstream = request.UpstreamURL
+	service.mu.Unlock()
+	request.Clear()
+	return testutil.NewFakeTunnelEndpoint(service.publicURL), nil
+}
+
+func (service *freshEndpointService) lastUpstreamURL() string {
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	return service.upstream
 }
