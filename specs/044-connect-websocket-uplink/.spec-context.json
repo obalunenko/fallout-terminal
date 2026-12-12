@@ -1235,6 +1235,10 @@
     {
       "what": "Independent review of the limitation fixes (FR-008 and FR-020 text plus the changed code only)",
       "result": "4 confirmed findings, all fixed: total cap untested, loopback exemption untested, shutdown audit unreachable in a real Stop, an exported signing identity would break the reproducible-build check. No defect in admission release, the hijack through handshakeStatus or the audit shape."
+    },
+    {
+      "what": "Independent QA run 3 on the real packaged app (Chromium, LAN and loopback) plus the real tunnel.PublicIngress code on loopback with generated test credentials",
+      "result": "All 6 checks passed. Per-address cap: 4 LAN uplinks ready, the 5th got 503 with one limit audit each retry (3/6/12/24 s) and played via unary, then got ready once a slot freed. Loopback: 7 tabs all ready. Handshake audit: unsupported subprotocol and bad version got 400 with one handshake line each, none for valid uplinks. Ingress: 401 without valid credentials, 6 tabs ready, 24-move sweep fully over the stream. Credential rotation: all uplinks closed in 13 ms, subscriptions in 25 ms, old credentials 401, tabs recovered with the new ones. LAN controller sweep 24/24 over the stream; observer sent no frames after open."
     }
   ],
   "concerns": [
@@ -1312,6 +1316,10 @@
     },
     {
       "note": "coverage.FR-020 still lists TestUpgradedConnectionsRefuseHandshakesOnceStopBegins, removed with the shutdown cause; the writer only merges coverage. The FR-020 handshake test is TestPresentationUplinkAuditsAHandshakeConnectGoRefuses.",
+      "step": "implement"
+    },
+    {
+      "note": "Not from 044: two tabs of the same controller whose resting cursors sit on different rows re-trigger each other through mouseover after each re-render, about 60 intents/s each, until a cursor moves (seen in headless Chromium; one physical pointer per device makes it unlikely). At 4 INFO log lines per accepted intent this rotated the app log within a minute.",
       "step": "implement"
     }
   ],
@@ -1455,7 +1463,7 @@
       "summary": "T042: uplink audits report only the cause that ended the call, fixed after the response send and before connect-go's close handshake"
     }
   },
-  "last_action": "Fixed the four review findings on the limitation fixes",
+  "last_action": "QA run 3 on the real app passed; app stopped, test session removed",
   "risk": {
     "tier": "high",
     "computed": "high",
