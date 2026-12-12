@@ -2,9 +2,9 @@
   "schema_version": "1.0",
   "extensions": {
     "companion": {
-      "version": "0.29.0",
+      "version": "0.30.0",
       "source": "local",
-      "manifest_hash": "sha256:e8413574d977bf57552870bf74983b0f2c5a1038b1a6896406a8539ad75c7f09",
+      "manifest_hash": "sha256:5c1c9beb01523d2613a8e4f779ba4fd50a1dc733025f43687a68a3afb26c4117",
       "enabled": true,
       "priority": 10,
       "registered_commands": {
@@ -34,7 +34,7 @@
         ]
       },
       "registered_skills": [],
-      "installed_at": "2026-11-29T22:45:54.490223+00:00"
+      "installed_at": "2026-12-12T14:41:56.338141+00:00"
     },
     "brownfield": {
       "version": "1.0.0",
@@ -51,7 +51,7 @@
         ]
       },
       "registered_skills": [],
-      "installed_at": "2026-11-29T22:45:55.705566+00:00"
+      "installed_at": "2026-12-12T14:41:57.458465+00:00"
     },
     "bugfix": {
       "version": "1.1.0",
@@ -68,7 +68,7 @@
         ]
       },
       "registered_skills": [],
-      "installed_at": "2026-11-29T22:45:56.995463+00:00"
+      "installed_at": "2026-12-12T14:41:58.579183+00:00"
     },
     "feature-numbering": {
       "version": "1.0.0",
@@ -82,7 +82,7 @@
         ]
       },
       "registered_skills": [],
-      "installed_at": "2026-11-29T22:45:57.223998+00:00"
+      "installed_at": "2026-12-12T14:41:58.799161+00:00"
     }
   }
 }
