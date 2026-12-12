@@ -1282,6 +1282,10 @@
     {
       "what": "Dev signing with a stable identity, checked in a temporary keychain with a throwaway self-signed code-signing certificate (login keychain and search list untouched, keychain deleted)",
       "result": "Two differing bundles signed with the identity got the same designated requirement (identifier plus certificate leaf). Ad hoc signing gave each bundle its own cdhash requirement. Both verified with codesign --verify --deep --strict."
+    },
+    {
+      "what": "Independent QA run 4 on the real packaged app at be25f11 (Chromium, LAN and loopback) plus the real tunnel.PublicIngress on loopback with generated test credentials, focused on the 8da9095 boundary refactor and BUG-011",
+      "result": "All 8 check groups passed, no defects. Per-address cap: 4 LAN uplinks, the 5th refused with 503 on each retry (3/6/12/24 s) with one limit line each, then ready after a slot freed. Loopback: 7 tabs ready. Boundary refusals each wrote one line: handshake (400 twice), origin (403), host (403), not_websocket (unimplemented within 3 ms). Idle closed at 30.05 s with one idle line; lifetime closed at 300.00 s with one lifetime line; both reopened. Ingress: 401 without valid credentials, 6 tabs ready, a 32-intent sweep fully over the stream. Rotation closed uplinks in 20 ms and Deny() in 5 ms; old credentials got 401. BUG-011: ArrowDown held under a resting pointer with 1 intent; two resting controller tabs sent 0 frames, 0 unary calls and 0 log bytes in 10 s."
     }
   ],
   "concerns": [
@@ -1517,7 +1521,7 @@
       "summary": "T042: uplink audits report only the cause that ended the call, fixed after the response send and before connect-go's close handshake"
     }
   },
-  "last_action": "Closed the remaining limitation checks and the SonarCloud findings for PR 71",
+  "last_action": "Recorded QA run 4 on the real packaged app",
   "risk": {
     "tier": "high",
     "computed": "high",
