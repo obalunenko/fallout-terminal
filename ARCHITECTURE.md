@@ -287,6 +287,10 @@ The public URL is published only after its authentication policy is active and i
 the endpoint stops or fails. The provider forwards to the existing player server and never becomes
 an independent state owner.
 
+The ingress forwards to the player server over HTTP/1.1, which WebSocket handshakes need. Every
+forwarded request ends with the admission policy that authenticated it, so stop, reconfiguration
+and credential change also close the upgraded connections that policy admitted.
+
 ## Frontend Boundaries
 
 ### Overseer
@@ -429,6 +433,12 @@ request sizes are bounded by runtime configuration.
 
 Static HTML, CSS, fonts, sounds, and images use ordinary HTTP delivery. Structured application
 messages use protobuf and ConnectRPC.
+
+The optional client-streaming presentation uplink rides a WebSocket through the standard ConnectRPC
+browser transport, on LAN and public paths alike. It is an optimization with a unary fallback:
+unary mutations and server streams stay on fetch, and any refused or failed uplink sends
+presentation through unary `SetPresentation`. Graceful HTTP shutdown ignores upgraded
+connections, so the player server tracks them and closes any still open one second into stop.
 
 ## Public Access
 

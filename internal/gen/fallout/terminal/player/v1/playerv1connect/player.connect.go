@@ -7,6 +7,7 @@ package playerv1connect
 import (
 	connect "connectrpc.com/connect/v2"
 	context "context"
+	errors "errors"
 	v1 "github.com/obalunenko/Fallout-Terminal/v2/internal/gen/fallout/terminal/player/v1"
 	sync "sync"
 )
@@ -162,16 +163,21 @@ func (s PlayerServicePresentationUplinkClientStream) Send(req *v1.PresentationUp
 }
 
 // CloseAndReceive closes the request side of the stream and returns the single response message. It
-// reads the stream to completion to release its resources.
-func (s PlayerServicePresentationUplinkClientStream) CloseAndReceive() (*v1.PresentationUplinkResponse, error) {
+// closes the stream before returning.
+func (s PlayerServicePresentationUplinkClientStream) CloseAndReceive() (res *v1.PresentationUplinkResponse, err error) {
+	defer func() {
+		if closeErr := s.stream.Close(); closeErr != nil && !errors.Is(err, closeErr) {
+			res, err = nil, errors.Join(err, closeErr)
+		}
+	}()
 	if err := s.stream.CloseSend(); err != nil {
 		return nil, err
 	}
-	var res v1.PresentationUplinkResponse
-	if err := s.stream.Receive(&res); err != nil {
+	var msg v1.PresentationUplinkResponse
+	if err := s.stream.Receive(&msg); err != nil {
 		return nil, err
 	}
-	return &res, nil
+	return &msg, nil
 }
 
 // PlayerServiceHandler is an implementation of the fallout.terminal.player.v1.PlayerService

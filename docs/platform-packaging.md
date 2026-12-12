@@ -26,6 +26,15 @@ task browser:test
 task check
 ```
 
+`task package` signs the macOS bundle ad hoc. macOS then knows each build only by its code hash,
+so Keychain asks for access again after every rebuild. To keep one Keychain approval across
+rebuilds, create a self-signed code-signing certificate once (Keychain Access → Certificate
+Assistant → Create a Certificate, type Code Signing) and name it when packaging:
+
+```bash
+FALLOUT_TERMINAL_CODESIGN_IDENTITY="Fallout Terminal Dev" task package
+```
+
 Manual macOS signing remains separate: `task release:macos:preflight` checks credentials and
 `task release:macos:signed` creates a Developer ID/notarized package. Automated portable release
 publication uses `task release:publish` and does not require signing credentials.

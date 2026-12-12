@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { allowOnlyPresentationUplinkWebSocket } from './helpers/player-websocket-guard.mjs';
 
 const TOKEN_KEY = 'fallout-terminal.player-token';
 const FIXTURE = '/__fixture/state-changing-command-approval';
@@ -31,14 +32,8 @@ async function resetApprovalFixture(request) {
 }
 
 async function installPlayerDiagnostics(context) {
+  await allowOnlyPresentationUplinkWebSocket(context, '__webSocketConstructions');
   await context.addInitScript((tokenKey) => {
-    window.__webSocketConstructions = 0;
-    window.WebSocket = class ForbiddenLegacyPlayerTransport {
-      constructor() {
-        window.__webSocketConstructions += 1;
-        throw new Error('the player must use generated ConnectRPC');
-      }
-    };
     HTMLMediaElement.prototype.play = () => Promise.resolve();
     localStorage.removeItem(tokenKey);
   }, TOKEN_KEY);

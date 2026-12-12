@@ -23,39 +23,183 @@ import (
 	"google.golang.org/protobuf/testing/protocmp"
 )
 
-func TestPresentationUplinkOpenPublishesReadyToMatchingSubscription(t *testing.T) {
+func TestPresentationUplinkOverWebSocketPublishesReadyAndDispatchesIntents(t *testing.T) {
 	coordinator := newConnectTestCoordinator(t)
 	service, err := NewConnectService(ConnectServiceConfig{Coordinator: coordinator, QueueSize: 2})
 	require.NoError(t, err)
-	server := httptest.NewServer(func() http.Handler {
-		_, handler := NewConnectHandler(service)
-		return handler
-	}())
+	rpcPath, rpcHandler := NewConnectHandler(service)
+	server := httptest.NewServer(NewApplicationHandler(nil, rpcPath, rpcHandler, nil))
+	t.Cleanup(server.Close)
+	client := newBrowserLikePlayerClient(server.Client(), server.URL)
+
+	const clientID = "tab-ready"
+	subscription, handle := subscribePlayerTab(t, client, clientID)
+	uplink := openPresentationUplink(t, client, clientID, handle)
+	ready := receiveSubscriptionMessage(t, subscription).GetPresentationUplinkResult()
+	require.Equal(t, clientID, ready.GetClientInstanceId())
+	require.Equal(t, uint64(1), ready.GetUplinkGeneration())
+	require.NotNil(t, ready.GetReady())
+
+	require.NoError(t, uplink.Send(&playerv1.PresentationUplinkRequest{Payload: &playerv1.PresentationUplinkRequest_Intent{
+		Intent: menuPresentationIntent(handle, "presentation-1"),
+	}}))
+	action := receiveSubscriptionMessage(t, subscription).GetPresentationUplinkResult().GetAction()
+	require.Equal(t, "presentation-1", action.GetRequestId(), "the intent must reach the coordinator")
+	require.Equal(t, playerv1.ActionReason_ACTION_REASON_UNASSIGNED, action.GetReason())
+	_, err = uplink.CloseAndReceive()
+	require.NoError(t, err)
+}
+
+func TestPresentationUplinkOverWebSocketClosesOnlyTheOversizedUplink(t *testing.T) {
+	coordinator := newConnectTestCoordinator(t)
+	service, err := NewConnectService(ConnectServiceConfig{Coordinator: coordinator, QueueSize: 2})
+	require.NoError(t, err)
+	rpcPath, rpcHandler := NewConnectHandler(service)
+	server := httptest.NewServer(NewApplicationHandler(nil, rpcPath, rpcHandler, nil))
+	t.Cleanup(server.Close)
+	client := newBrowserLikePlayerClient(server.Client(), server.URL)
+
+	offending, offendingHandle := subscribePlayerTab(t, client, "tab-oversized")
+	offendingUplink := openPresentationUplink(t, client, "tab-oversized", offendingHandle)
+	require.NotNil(t, receiveSubscriptionMessage(t, offending).GetPresentationUplinkResult().GetReady())
+	// A second tab of the same player: its own client instance and uplink.
+	survivorID := "tab-survivor"
+	survivorContext, cancelSurvivor := context.WithCancelCause(t.Context())
+	t.Cleanup(func() { cancelSurvivor(errors.New("test subscription closed")) })
+	survivor, err := client.Subscribe(survivorContext, &playerv1.SubscribeRequest{ClientInstanceId: &survivorID, RecognitionHandle: &offendingHandle})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = survivor.Close() })
+	survivorHandle := receiveSubscriptionMessage(t, survivor).GetSnapshot().GetRecognitionHandle()
+	survivorUplink := openPresentationUplink(t, client, survivorID, survivorHandle)
+	require.NotNil(t, receiveSubscriptionMessage(t, survivor).GetPresentationUplinkResult().GetReady())
+
+	_ = offendingUplink.Send(&playerv1.PresentationUplinkRequest{Payload: &playerv1.PresentationUplinkRequest_Intent{
+		Intent: menuPresentationIntent(offendingHandle, strings.Repeat("x", MaxUncompressedMessageBytes)),
+	}})
+	_, err = offendingUplink.CloseAndReceive()
+	require.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err), "an oversized frame must close its uplink: %v", err)
+
+	require.NoError(t, survivorUplink.Send(&playerv1.PresentationUplinkRequest{Payload: &playerv1.PresentationUplinkRequest_Intent{
+		Intent: menuPresentationIntent(survivorHandle, "survivor-1"),
+	}}))
+	require.Equal(t, "survivor-1", receiveSubscriptionMessage(t, survivor).GetPresentationUplinkResult().GetAction().GetRequestId())
+	_, err = survivorUplink.CloseAndReceive()
+	require.NoError(t, err)
+}
+
+func TestPresentationUplinkOverWebSocketEndsAtIdleAndMaximumLifetime(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		limits  presentationUplinkLimits
+		outcome string
+	}{
+		{name: "idle", limits: presentationUplinkLimits{idle: 200 * time.Millisecond, maximum: time.Minute, slots: 1}, outcome: "idle"},
+		{name: "maximum", limits: presentationUplinkLimits{idle: time.Minute, maximum: 300 * time.Millisecond, slots: 1}, outcome: "lifetime"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			service, err := NewConnectService(ConnectServiceConfig{Coordinator: newConnectTestCoordinator(t), QueueSize: 2})
+			require.NoError(t, err)
+			audits := &boundaryAuditRecorder{}
+			rpcPath, rpcHandler := NewConnectHandler(service)
+			server := httptest.NewServer(newApplicationHandler(nil, rpcPath, rpcHandler, audits.record, test.limits))
+			t.Cleanup(server.Close)
+			client := newBrowserLikePlayerClient(server.Client(), server.URL)
+
+			subscription, handle := subscribePlayerTab(t, client, "tab-"+test.name)
+			uplink := openPresentationUplink(t, client, "tab-"+test.name, handle)
+			require.NotNil(t, receiveSubscriptionMessage(t, subscription).GetPresentationUplinkResult().GetReady())
+			// Past the limit, a live uplink would complete normally; an ended one reports an error.
+			time.Sleep(time.Second)
+			_, err = uplink.CloseAndReceive()
+			require.Error(t, err, "the server must have ended the uplink")
+			want := []BoundaryAuditEvent{{Name: "player.boundary.presentation_uplink", Outcome: test.outcome, Mode: "presentation_uplink"}}
+			require.Eventually(t, func() bool { return cmp.Equal(want, audits.events()) }, 5*time.Second, 10*time.Millisecond)
+		})
+	}
+}
+
+func TestPresentationUplinkAuditsAHandshakeConnectGoRefuses(t *testing.T) {
+	service, err := NewConnectService(ConnectServiceConfig{Coordinator: newConnectTestCoordinator(t), QueueSize: 2})
+	require.NoError(t, err)
+	audits := &boundaryAuditRecorder{}
+	rpcPath, rpcHandler := NewConnectHandler(service)
+	server := httptest.NewServer(newApplicationHandler(nil, rpcPath, rpcHandler, audits.record,
+		presentationUplinkLimits{idle: time.Minute, maximum: time.Minute, slots: 1, perAddress: 1}))
 	t.Cleanup(server.Close)
 
-	client := playerv1connect.NewPlayerServiceClient(connect.NewClient(connecthttp.NewTransport(server.Client(), server.URL, connecthttp.WithReadMaxBytes(0))))
-	clientID := "tab-ready"
-	subscriptionContext, cancelSubscription := context.WithCancelCause(t.Context())
-	t.Cleanup(func() { cancelSubscription(errors.New("test subscription closed")) })
-	subscription, err := client.Subscribe(subscriptionContext, &playerv1.SubscribeRequest{ClientInstanceId: &clientID})
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+playerv1connect.PlayerServicePresentationUplinkProcedure, nil)
+	require.NoError(t, err)
+	request.Header.Set("Origin", server.URL)
+	request.Header.Set("Connection", "Upgrade")
+	request.Header.Set("Upgrade", "websocket")
+	request.Header.Set("Sec-WebSocket-Version", "13")
+	request.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	// connect-go has no codec for this subprotocol, so it refuses before the hijack.
+	request.Header.Set("Sec-WebSocket-Protocol", "unsupported")
+	response, err := server.Client().Do(request)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = response.Body.Close() })
+
+	assert.Equal(t, http.StatusBadRequest, response.StatusCode)
+	assert.Equal(t, []BoundaryAuditEvent{{Name: "player.boundary.presentation_uplink", Outcome: "handshake", Mode: "presentation_uplink"}}, audits.events())
+}
+
+// newBrowserLikePlayerClient calls the player service the way the browser
+// does: unary and server-streaming RPCs over HTTP, the uplink over a
+// WebSocket, and a same-host Origin on every request.
+func newBrowserLikePlayerClient(httpClient *http.Client, baseURL string) playerv1connect.PlayerServiceClient {
+	browser := &http.Client{Transport: originTransport{base: httpClient.Transport, origin: baseURL}}
+	return playerv1connect.NewPlayerServiceClient(connect.NewClient(connecthttp.NewTransport(
+		browser, baseURL, connecthttp.WithReadMaxBytes(0), connecthttp.WithWebSocket(),
+	)))
+}
+
+type originTransport struct {
+	base   http.RoundTripper
+	origin string
+}
+
+func (transport originTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	request = request.Clone(request.Context())
+	request.Header.Set("Origin", transport.origin)
+	base := transport.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(request)
+}
+
+func subscribePlayerTab(t *testing.T, client playerv1connect.PlayerServiceClient, clientID string) (playerv1connect.PlayerServiceSubscribeClientStream, string) {
+	t.Helper()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	t.Cleanup(func() { cancel(errors.New("test subscription closed")) })
+	subscription, err := client.Subscribe(ctx, &playerv1.SubscribeRequest{ClientInstanceId: &clientID})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = subscription.Close() })
-	handle := receiveSubscriptionMessage(t, subscription).GetSnapshot().GetRecognitionHandle()
+	return subscription, receiveSubscriptionMessage(t, subscription).GetSnapshot().GetRecognitionHandle()
+}
 
-	uplinkContext, cancelUplink := context.WithCancelCause(t.Context())
-	t.Cleanup(func() { cancelUplink(errors.New("test uplink closed")) })
-	uplink, err := client.PresentationUplink(uplinkContext)
+func openPresentationUplink(t *testing.T, client playerv1connect.PlayerServiceClient, clientID, handle string) playerv1connect.PlayerServicePresentationUplinkClientStream {
+	t.Helper()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	t.Cleanup(func() { cancel(errors.New("test uplink closed")) })
+	uplink, err := client.PresentationUplink(ctx)
 	require.NoError(t, err)
 	require.NoError(t, uplink.Send(&playerv1.PresentationUplinkRequest{Payload: &playerv1.PresentationUplinkRequest_Open{
 		Open: &playerv1.PresentationUplinkOpen{ClientInstanceId: clientID, UplinkGeneration: 1, RecognitionHandle: handle},
 	}}))
-	ready := receiveSubscriptionMessage(t, subscription).GetPresentationUplinkResult()
-	require.NotNil(t, ready)
-	require.Equal(t, clientID, ready.GetClientInstanceId())
-	require.Equal(t, uint64(1), ready.GetUplinkGeneration())
-	require.NotNil(t, ready.GetReady())
-	_, err = uplink.CloseAndReceive()
-	require.NoError(t, err)
+	return uplink
+}
+
+func menuPresentationIntent(handle, requestID string) *playerv1.PresentationIntent {
+	return &playerv1.PresentationIntent{
+		RecognitionHandle: handle, RequestId: requestID,
+		BroadcastId: "broadcast-1", TerminalId: "terminal-1", ContextKey: "menu:root",
+		Presentation: &playerv1.ControllerTerminalPresentation{
+			ContextKey:   "menu:root",
+			Presentation: &playerv1.ControllerTerminalPresentation_Menu{Menu: &playerv1.MenuSelection{TargetId: "docs"}},
+		},
+	}
 }
 
 func TestBoundaryAuditRegistrationReplacesOwnedSinkAndIsolatesPanics(t *testing.T) {

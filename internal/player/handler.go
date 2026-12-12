@@ -162,12 +162,14 @@ func boundaryRequestEvent(
 
 // NewConnectHandler builds the sole generated public handler with the common
 // decoded protobuf limit applied to every procedure, including unknown fields
-// and decompressed messages.
+// and decompressed messages. WebSocket carries the client-streaming uplink;
+// it accepts no request headers, because the recognition handle travels in
+// the open message, and only same-host origins.
 func NewConnectHandler(service *ConnectService) (string, http.Handler) {
-	server := connect.NewServer()
+	server := connect.NewServer(endPresentationUplinkAfterResponse)
 	playerv1connect.RegisterPlayerServiceHandler(server, service)
 	mux := http.NewServeMux()
-	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(MaxUncompressedMessageBytes))
+	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(MaxUncompressedMessageBytes), connecthttp.WithWebSocket())
 	return "/" + playerv1connect.PlayerServiceName + "/", mux
 }
 
@@ -290,10 +292,12 @@ func (service *ConnectService) PresentationUplink(ctx context.Context, stream pl
 	if service == nil || ctx == nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "presentation uplink is required")
 	}
+	lifetime := presentationUplinkLifetimeFrom(ctx)
 	first, err := stream.Receive()
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "presentation uplink open frame is required")
 	}
+	lifetime.Touch()
 	if first == nil || first.GetOpen() == nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "presentation uplink must begin with an open frame")
 	}
@@ -332,6 +336,7 @@ func (service *ConnectService) PresentationUplink(ctx context.Context, stream pl
 			uplink.Close(err)
 			return nil, mapStreamError(err)
 		}
+		lifetime.Touch()
 		if frame == nil || frame.GetIntent() == nil || frame.GetOpen() != nil {
 			uplink.Close(errors.New("presentation uplink frame is invalid"))
 			return nil, connect.NewError(connect.CodeInvalidArgument, "presentation uplink intent frame is invalid")

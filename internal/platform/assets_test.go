@@ -3008,8 +3008,8 @@ func TestOneProtocolCutoverHasNoActiveLegacyPlayerSurface(t *testing.T) {
 	assert.False(t, regexp.MustCompile(`(?m)^\s*github\.com/coder/websocket\s+v\S+\s*$`).MatchString(module),
 		"the application must not directly depend on the removed public WebSocket transport")
 	if strings.Contains(module, "github.com/coder/websocket") {
-		assert.Contains(t, module, "github.com/coder/websocket v1.8.14 // indirect",
-			"only Wails v3's pinned private runtime transitive dependency may retain coder/websocket")
+		assert.Contains(t, module, "github.com/coder/websocket v1.8.15 // indirect",
+			"only connect-go's WebSocket carriage and Wails v3's runtime may retain coder/websocket, indirectly")
 	}
 	{
 

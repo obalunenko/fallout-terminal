@@ -27,6 +27,8 @@
 
 **Bugfix**: 2026-08-21 — BUG-010 Updated from bugfix patch
 
+**Bugfix**: 2026-12-12 — BUG-011 Updated from bugfix patch
+
 **Tests**: Required by the specification and constitution. Each user-story phase writes its focused tests before implementation; the final phase owns the complete Success Criteria suite run.
 
 **Task format**: `T### [P?] [US#] Description · exact/file/path`
@@ -670,6 +672,7 @@ Finalize operational documentation, enforce security/presentation contracts acro
 23. **Phase 22: BUG-008** depends on the generated ConnectRPC cutover, the completed US2 authority path, US5 reassignment, assigned-session reconnect convergence, and Phase 21. T158–T160 establish independent failing coordinator, contract, and browser coverage; T161 defines the additive generated model/contract; T162 implements canonical presentation ownership after T161; T163 and T164 integrate transport and browser behavior after T162; T165 completes all reopened task scopes and focused regressions; T166 runs only after T158–T165 pass.
 24. **Phase 23: BUG-009** depends on BUG-008's generated authoritative presentation and latest-wins browser correlation. T167 first reproduces the delayed-`SetPresentation` visual lock; T168 separates presentation correlation from blocking styling; T169 completes all reopened scopes and regression review after T168; T170 runs only after T167–T169 pass.
 25. **Phase 24: BUG-010** depends on BUG-009's non-blocking authoritative presentation path. T171 first reproduces hacking-hover request buildup and stale replay; T172 implements one-in-flight/one-latest bounded dispatch; T173 completes reopened T164/T165/T168/T169 and focused T160 review after T172; T174 completes reopened T170 and full verification only after T171–T173 pass.
+26. **Phase 25: BUG-011** depends on BUG-010's bounded dispatch. T175 adds the resting-pointer regression; T176 makes menu hover send presentation only after real pointer movement; T177 completes reopened T164 and runs the frontend build and the browser suite after T175–T176.
 
 ### Wave restatement
 
@@ -698,6 +701,7 @@ Finalize operational documentation, enforce security/presentation contracts acro
 - **BUG-008**: independent failing coordinator/contract/browser coverage → additive semantic-presentation model and generated ConnectRPC contract → coordinator ownership/revalidation → parallel transport and browser integration → reopened role/presentation regressions → full suites, reassignment/reconnect matrix, native smoke, and SC-034–SC-036 evidence.
 - **BUG-009**: delayed-`SetPresentation` browser/style reproduction → client-only pending-state/style separation → reopened browser/asset/CSS/BUG-008 integration regressions → full suites, output-visible packaged latency journey, and SC-037 evidence.
 - **BUG-010**: delayed first `SetPresentation` plus rapid hacking-grid sweep → one-in-flight/one-latest client coalescing → reopened presentation/audio/rapid-supersession regressions and role/context invalidation review → full suites, output-visible packaged rapid-hover journey, and SC-038 evidence.
+- **BUG-011**: resting-pointer browser regression → menu hover sends presentation only after real pointer movement → reopened T164 and the frontend build and browser suite.
 
 Tasks tagged `[P]` are parallel only inside their declared wave. Same-file work in later phases remains sequential even when conceptually independent, preserving one writer and the story checkpoint order.
 
@@ -927,7 +931,7 @@ Tasks tagged `[P]` are parallel only inside their declared wave. Same-file work 
 **Wave 4 — independent boundary and player-client work:**
 
 - [x] **T163** [P] [US2] Implement strict generated request adaptation, Connect handler dispatch, bounded replay fingerprinting, correlated results, and revisioned stream fanout for controller presentation; reject observer/former-controller/stale/invalid requests without revision and preserve slow-stream isolation and complete snapshot recovery · `internal/player/adapter.go`, `internal/player/handler.go`, `internal/player/limits.go`, `internal/player/server.go`, `internal/player/stream.go`
-- [x] **T164** [P] [US2] ⚠️ Reopened (reopened — BUG-009; reopened — BUG-010): Replace local `selIndex`, paging, and hacking-preview ownership with authoritative semantic presentation application; send pointer/keyboard presentation requests only while active/controlling, keep presentation request correlation/latest-wins handling visually non-blocking for the controller, bound high-frequency dispatch to one in-flight request plus one replaceable latest desired target, make observer handlers inert before DOM highlight/audio changes, transfer authority on role revisions without reset or stale queued intent, render snapshots before default selection, and derive applicable menu/preview cues only from accepted authoritative changes while preserving local audio eligibility and responsive layout · `frontend/client/client.js`, `frontend/client/client.css`
+- [x] **T164** [P] [US2] ⚠️ Reopened (reopened — BUG-009; reopened — BUG-010; reopened — BUG-011): Replace local `selIndex`, paging, and hacking-preview ownership with authoritative semantic presentation application; send pointer/keyboard presentation requests only while active/controlling, keep presentation request correlation/latest-wins handling visually non-blocking for the controller, bound high-frequency dispatch to one in-flight request plus one replaceable latest desired target, make observer handlers inert before DOM highlight/audio changes, transfer authority on role revisions without reset or stale queued intent, render snapshots before default selection, and derive applicable menu/preview cues only from accepted authoritative changes while preserving local audio eligibility and responsive layout · `frontend/client/client.js`, `frontend/client/client.css`
 
 **⟶ Wait for Wave 4 to finish, then:**
 
@@ -1026,3 +1030,35 @@ Tasks tagged `[P]` are parallel only inside their declared wave. Same-file work 
 - [x] **T174** [US2] Complete reopened T170 by running formatting, vet, full and race Go suites, frontend build, complete browser suite, protocol/binding drift gates, clean Wails package, and an output-visible packaged controller/observer rapid hacking-hover journey; append BUG-010 and SC-038 evidence including one-in-flight/one-final-follow-up counts and zero stale highlight/reveal/audio replay without weakening BUG-008/BUG-009, gameplay pending, observer styling, audio, responsive layout, persistence, or private-operation gates · `specs/004-player-sessions-control/validation.md`
 
 **Checkpoint**: BUG-010 is complete only when rapid hacking hover keeps at most one presentation request in flight and one replaceable latest target, superseded unsent targets create no revision/render/reveal/audio effect, the final still-applicable target converges authoritatively on active and observer views, stale queued intent cannot survive authority/context changes, and all reopened and full verification gates pass.
+
+## Phase 25: BUG-011 — Send Presentation Only From User Input (User Stories 2 and 3)
+
+**Goal**: A pointer that has not moved never creates a presentation intent, so keyboard navigation holds while the pointer rests over the menu and controller tabs of one session with still pointers send nothing.
+
+**Independent Test**: In a production-composed browser, rest one controller pointer on a menu row and press ArrowDown; verify the selection stays on the next row after one presentation request. Rest the pointers of two controller tabs of one session on different rows; verify zero presentation requests during 3 s.
+
+**Task disposition**: T164 is reopened because its menu hover path sends presentation for a `mouseover` fired by a re-render under a still pointer. T168 and T172 remain complete: they bound the loop as specified. No protobuf, coordinator, runtime, persistence, CSS, or private-operation task is reopened.
+
+### Regression
+
+**Wave 1 — cover the resting pointer:**
+
+- [x] **T175** [US2] Add a production-composed Playwright regression for SC-039: one controller tab with its pointer resting on a menu row keeps the ArrowDown selection after exactly one presentation request, and two controller tabs of one session with pointers resting on different rows send zero presentation requests during 3 s · `tests/browser/player-sessions-control.spec.mjs`
+
+**⟶ Wait for T175, then:**
+
+### Client correction
+
+**Wave 2 — send presentation only after real pointer movement:**
+
+- [x] **T176** [US2] Make the menu `mouseover` handler send presentation only when the pointer has moved since the previous pointer event, so a row re-rendered under a still pointer sends nothing, without changing BUG-010 dispatch bounds, authoritative-only rendering, BUG-009 styling, or observer inertness · `frontend/client/client.js`
+
+**⟶ Wait for T176 and T175 to pass, then:**
+
+### Complete BUG-011 verification
+
+**Wave 3 — reopened scope and gates:**
+
+- [x] **T177** [US2] Complete reopened T164 and run the frontend build and the complete browser suite · `frontend/client/client.js`, `tests/browser/player-sessions-control.spec.mjs`
+
+**Checkpoint**: BUG-011 is complete only when a resting pointer cannot undo keyboard navigation, still controller tabs send no presentation intents, and the frontend build and browser suite pass.

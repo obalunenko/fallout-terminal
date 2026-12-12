@@ -4,6 +4,7 @@
 package buildtool
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -171,15 +172,21 @@ func developmentExecutable() string {
 	return filepath.Join(developmentBundle(), "Contents", "MacOS", applicationName)
 }
 
+// packageSigningIdentityEnvironment names the code-signing identity for the
+// local macOS package. Unset, the bundle is signed ad hoc: macOS then knows it
+// only by its code hash, so Keychain asks again after every rebuild.
+const packageSigningIdentityEnvironment = "FALLOUT_TERMINAL_CODESIGN_IDENTITY"
+
 func implicitPackagePlan() ([]Step, error) {
 	version, err := ResolveBuildVersion(os.Getenv(packageVersionEnvironmentCanonical))
 	if err != nil {
 		return nil, fmt.Errorf("resolve package VERSION: %w", err)
 	}
-	return append(preparePlan(), packageSteps(version)...), nil
+	identity := cmp.Or(os.Getenv(packageSigningIdentityEnvironment), "-")
+	return append(preparePlan(), packageSteps(version, identity)...), nil
 }
 
-func packageSteps(version ReleaseVersion) []Step {
+func packageSteps(version ReleaseVersion, identity string) []Step {
 	app := filepath.Join("build", "bin", applicationName+".app")
 	contents := filepath.Join(app, "Contents")
 	macOS := filepath.Join(contents, "MacOS")
@@ -203,7 +210,7 @@ func packageSteps(version ReleaseVersion) []Step {
 		{Name: "install third-party notices", Operation: copyFile, Source: "THIRD_PARTY_NOTICES.md", Destination: filepath.Join(resources, "THIRD_PARTY_NOTICES.md"), Mode: 0o444},
 		versionedCompileStep(DefaultTarget(), executable, version),
 		{Name: "make application executable", Operation: changeMode, Path: executable, Mode: 0o755},
-		commandStep("sign completed application bundle", "/usr/bin/codesign", "--force", "--deep", "--options", "runtime", "--entitlements", filepath.Join("build", "darwin", "entitlements.plist"), "--sign", "-", app),
+		commandStep("sign completed application bundle", "/usr/bin/codesign", "--force", "--deep", "--options", "runtime", "--entitlements", filepath.Join("build", "darwin", "entitlements.plist"), "--sign", identity, app),
 	}
 }
 

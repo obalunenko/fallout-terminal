@@ -238,6 +238,7 @@ func TestDevelopmentPlansAssembleAndLaunchOwnedApplicationIdentity(t *testing.T)
 }
 
 func TestPackagePlanCompletesResourcesBeforeFinalSignature(t *testing.T) {
+	t.Setenv(packageSigningIdentityEnvironment, "")
 	steps, err := Plan("package", nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{
@@ -280,6 +281,26 @@ func TestPackagePlanCompletesResourcesBeforeFinalSignature(t *testing.T) {
 		filepath.Join("build", "darwin", "entitlements.plist"),
 		"--sign",
 		"-",
+		filepath.Join("build", "bin", applicationName+".app"),
+	}, signature.Arguments)
+}
+
+func TestPackagePlanSignsWithTheConfiguredIdentity(t *testing.T) {
+	t.Setenv(packageSigningIdentityEnvironment, "Fallout Terminal Dev")
+	steps, err := Plan("package", nil)
+	require.NoError(t, err)
+
+	signature := steps[len(steps)-1]
+	require.Equal(t, "sign completed application bundle", signature.Name)
+	assert.Equal(t, []string{
+		"--force",
+		"--deep",
+		"--options",
+		"runtime",
+		"--entitlements",
+		filepath.Join("build", "darwin", "entitlements.plist"),
+		"--sign",
+		"Fallout Terminal Dev",
 		filepath.Join("build", "bin", applicationName+".app"),
 	}, signature.Arguments)
 }

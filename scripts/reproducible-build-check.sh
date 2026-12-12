@@ -40,7 +40,8 @@ tracked_state() {
 run_once() {
   local run="$1"
 
-  go tool -modfile=tools/task/go.mod task package
+  # A certificate signature records its signing time, so compare ad hoc builds.
+  env -u FALLOUT_TERMINAL_CODESIGN_IDENTITY go tool -modfile=tools/task/go.mod task package
   tree_digest internal/gen >"${temporary}/${run}.internal-gen"
   tree_digest frontend/client/gen >"${temporary}/${run}.client-gen"
   tree_digest frontend/overseer/bindings >"${temporary}/${run}.bindings"

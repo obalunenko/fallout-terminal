@@ -28,6 +28,8 @@
 
 **Bugfix**: 2026-08-21 — BUG-010 bounds rapid controller presentation dispatch so superseded hacking-hover targets cannot build a stale highlight, animation, or preview-audio backlog.
 
+**Bugfix**: 2026-12-12 — BUG-011 clarifies that only a user's pointer movement or key press creates controller presentation intent, so a resting pointer cannot undo keyboard navigation or loop intents between tabs of one session.
+
 ## User Scenarios & Testing
 
 ### User Story 1 - Join as a Character (Priority: P1)
@@ -222,6 +224,7 @@ As the game master, I can end one live broadcast and start another with clean ch
 - A stale selection from an earlier broadcast cannot claim a character in the current broadcast.
 - A stale action from a former controller cannot mutate state after reassignment.
 - Pointer, keyboard, focus, paging, or preview input in an observer document cannot move either its displayed terminal selection or the authoritative controller-owned presentation.
+- A controller pointer resting over the menu while the selection changes by keyboard or from another tab of the same session sends no presentation intent until it moves.
 - A presentation action racing controller reassignment follows the same coordinator order as other player actions: only the session that is controller at its processing point may change the shared presentation.
 - Closing one of several tabs cannot mark the shared logical session disconnected.
 - Refreshing the active browser cannot trigger observer promotion.
@@ -431,6 +434,10 @@ As the game master, I can end one live broadcast and start another with clean ch
 - **FR-142**: After the in-flight presentation is authoritatively completed or rejected, the client MUST dispatch at most the latest queued presentation that is still eligible for the current controller, broadcast, terminal, and semantic context. Loss of control, broadcast or terminal replacement, context change, navigation revalidation, disconnect, or teardown MUST discard or revalidate queued intent so it cannot mutate a stale surface.
 - **FR-143**: Superseded unsent presentation targets MUST produce no canonical revision, highlight change, selected-target/reveal animation restart, or preview cue. Accepted in-flight and final follow-up projections MUST remain authoritative, ordered, and visible to every assigned player without optimistic local selection, observer divergence, or weakening BUG-009's non-blocking controller styling.
 
+#### Presentation intent comes only from user input — BUG-011
+
+- **FR-144**: Only a user's pointer movement or key press in an active-controller document MAY create a presentation intent. Re-rendering terminal content under a pointer that has not moved MUST NOT create one, so a keyboard move holds while the pointer rests over another row, and controller documents whose pointers are all still send no presentation intents.
+
 ## Key Entities
 
 - **Logical Connection Session**: A temporary identity for one recognized device and browser profile during one server process. It has an opaque identity, unique fallback name, aggregate connected presence, optional current-broadcast character assignment, and controller-or-observer status. It is not an account or campaign profile.
@@ -489,6 +496,7 @@ As the game master, I can end one live broadcast and start another with clean ch
 - **SC-036**: Late-join, new-tab, and reconnect tests render the current controller-owned menu selection, page, or hacking preview from the first complete snapshot in every trial, with no default-selection flash or observer-local reset after the snapshot is applied.
 - **SC-037**: With `SetPresentation` responses deliberately delayed, at least 100 active-controller pointer and keyboard movements produce zero `shared-input-pending`/read-only styling, zero `not-allowed` cursor, zero opacity or saturation drop, and zero visible locked-state flash; ~~newer eligible movements remain dispatchable~~ under BUG-010 newer eligible movements remain accepted as replaceable latest intent for bounded follow-up dispatch, the selected semantic target changes only from authoritative revisions, and observer plus gameplay-pending regressions remain unchanged.
 - **SC-038**: With the first generated `SetPresentation` request held in flight, a rapid sweep across at least 100 distinct filler, password, and unused-pattern hover transitions sends exactly one request before release and at most one follow-up carrying the final still-applicable target after release. No skipped intermediate target produces a revision, selected-target/reveal animation restart, or `single`/`multiple` cue; active and observer views converge on the final target, and role/context changes discard stale queued intent in every tested case.
+- **SC-039**: In a production-composed browser test, one controller tab whose pointer rests on a menu row moves the selection to the next row with ArrowDown after exactly one presentation request, and two controller tabs of one session whose pointers rest on different menu rows send zero presentation requests during 3 s after their last pointer move.
 
 ## Assumptions
 

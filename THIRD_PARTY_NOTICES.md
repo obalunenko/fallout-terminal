@@ -8,9 +8,10 @@ this reviewed file unchanged in its resources directory.
 
 ## Reviewed shipped runtime module inventory
 
-- connectrpc.com/connect/v2@v2.0.0 — Apache-2.0; Copyright 2021-2026 The Connect Authors
+- connectrpc.com/connect/v2@v2.2.0 — Apache-2.0; Copyright 2021-2026 The Connect Authors
 - git.sr.ht/~jackmordaunt/go-toast/v2@v2.0.3 — MIT; Copyright (c) 2023 Jack Mordaunt
 - github.com/adrg/xdg@v0.5.3 — MIT; Copyright (c) 2014 Adrian-George Bostan
+- github.com/coder/websocket@v1.8.15 — ISC; Copyright (c) 2025 Coder
 - github.com/danieljoos/wincred@v1.2.3 — MIT; Copyright (c) 2014 Daniel Joos
 - github.com/go-ole/go-ole@v1.3.0 — MIT; Copyright (c) 2013-2017 Yasuhiro Matsumoto
 - github.com/godbus/dbus/v5@v5.2.3 — BSD-2-Clause; Copyright (c) 2013 Georg Reinke and Google
@@ -324,3 +325,16 @@ DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVI
 DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER
 IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
 OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## ISC License terms
+
+Permission to use, copy, modify, and distribute this software for any purpose with or without fee
+is hereby granted, provided that the above copyright notice and this permission notice appear in
+all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.

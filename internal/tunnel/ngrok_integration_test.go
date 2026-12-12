@@ -174,7 +174,7 @@ func TestEmbeddedNgrokSDKOptInAuthenticatedGeneratedSubscribe(t *testing.T) {
 	rpcServer := connect.NewServer()
 	playerv1connect.RegisterPlayerServiceHandler(rpcServer, probe)
 	rpcHandler := http.NewServeMux()
-	connecthttp.Mount(rpcHandler, rpcServer)
+	connecthttp.Mount(rpcHandler, rpcServer, connecthttp.WithWebSocket())
 	rpcPath := "/" + playerv1connect.PlayerServiceName + "/"
 	mux := http.NewServeMux()
 	mux.Handle(rpcPath, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
@@ -265,7 +265,9 @@ func TestEmbeddedNgrokSDKOptInAuthenticatedGeneratedSubscribe(t *testing.T) {
 	authenticatedClient := &http.Client{Transport: &publicAuthTransport{
 		base: http.DefaultTransport, username: username, password: password, headers: headers,
 	}}
-	generated := playerv1connect.NewPlayerServiceClient(connect.NewClient(connecthttp.NewTransport(authenticatedClient, publicURL.String(), connecthttp.WithReadMaxBytes(0))))
+	generated := playerv1connect.NewPlayerServiceClient(connect.NewClient(connecthttp.NewTransport(
+		authenticatedClient, publicURL.String(), connecthttp.WithReadMaxBytes(0), connecthttp.WithWebSocket(),
+	)))
 	streamDeadline, stopStreamDeadline := context.WithTimeoutCause(t.Context(), 5*time.Second, errors.New("test ngrok stream timed out"))
 	streamContext, cancelStream := context.WithCancelCause(streamDeadline)
 	t.Cleanup(func() {
@@ -332,7 +334,7 @@ func TestEmbeddedNgrokSDKOptInAuthenticatedGeneratedSubscribe(t *testing.T) {
 		}
 	}
 	for range 2 {
-		assert.Equal(t, "HTTP/2.0", receiveProtocol())
+		assert.Equal(t, "HTTP/1.1", receiveProtocol())
 	}
 
 	var headerEvidence subscribeHeaderEvidence

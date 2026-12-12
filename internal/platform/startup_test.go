@@ -63,7 +63,7 @@ func TestWailsV3GoToolsAreIsolatedFromApplicationModule(t *testing.T) {
 			name:          "protoc-gen-connect-go",
 			directory:     "protoc-gen-connect-go",
 			tool:          "connectrpc.com/connect/v2/cmd/protoc-gen-connect-go",
-			parentRequire: "connectrpc.com/connect/v2 v2.0.0",
+			parentRequire: "connectrpc.com/connect/v2 v2.2.0",
 			goVersion:     "1.27.0",
 		},
 		{
@@ -386,7 +386,7 @@ func TestGoPackageOutputDeploymentTargetAndFinalSignOrderAreExplicit(t *testing.
 	assert.Contains(t, metadata, "<string>{{VERSION}}</string>")
 	assert.Contains(t, metadata, "<string>{{NUMERIC_CORE}}</string>")
 
-	packageStart := strings.Index(buildSource, "func packageSteps(version ReleaseVersion) []Step {")
+	packageStart := strings.Index(buildSource, "func packageSteps(version ReleaseVersion, identity string) []Step {")
 	require.NotEqual(t, -1, packageStart)
 	packageEnd := strings.Index(buildSource[packageStart:], "\nfunc compileStep(")
 	require.NotEqual(t, -1, packageEnd)

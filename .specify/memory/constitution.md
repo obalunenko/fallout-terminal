@@ -1,43 +1,45 @@
 <!--
 Sync Impact Report
-- Version change: 8.4.0 -> 8.5.0
-- Bump rationale: MINOR. This amendment adds a section and materially expands guidance for a new
-  private capability. It redefines and removes no principle, and every existing obligation stays
-  in force.
+- Version change: 8.5.0 -> 9.0.0
+- Bump rationale: MAJOR. Principle III redefines the only permitted carriage for the optional
+  browser client-stream. It was HTTP/2 Fetch request-body streaming proven end to end, with direct
+  LAN access always on unary. It is now the standard generated ConnectRPC browser transport over
+  WebSocket, and LAN is eligible. The previously compliant handwritten Fetch transport becomes
+  prohibited. The accepted Connect pins also rise.
 - Modified principles (titles unchanged):
   - I. Govern the Accepted Desktop Runtime
-  - II. Make Protobuf the Application Contract Source of Truth
   - III. Use ConnectRPC and Keep State Server-Authoritative
-  - IV. Separate Public and Private Capabilities
 - Added principles: None
-- Added sections: Local Agent Access
+- Added sections: None
 - Removed sections: None
 - Modified guidance:
-  - Project Identity: name the optional loopback-only local agent endpoint.
-  - Principle I: assign the agent service and its protocol adapter to `internal/agent/` and make
-    root composition own the listener, secure-store wiring, and desktop events. The Overseer
-    frontend keeps its single narrow desktop service.
-  - Principle II: agent tool arguments and results are protobuf-defined application contracts,
-    exposed as ProtoJSON with descriptor-derived JSON Schemas. The structures of the Model Context
-    Protocol itself are third-party schemas that MUST NOT be duplicated in protobuf.
-  - Principle III: the local agent endpoint is the only permitted non-ConnectRPC network RPC. It
-    speaks the pinned Model Context Protocol revision through a narrow adapter and never carries
-    player or Overseer UI traffic.
-  - Principle IV: the agent endpoint is private, loopback-only, and limited to the Overseer's own
-    capabilities.
-  - Secret and Credential Governance: the agent access key lives only in the OS secure store and
-    may be shown once, inside the connection command. The disclosed client-side copy lies outside
-    the application.
-  - Dependency Rules: boundaries for `internal/agent/`. No third-party agent-protocol SDK is
-    required.
-  - Testing and Quality Gates: verification gates for local agent access, including protocol
-    conformance against the pinned revision.
-  - Development Workflow and Governance: planning obligations and review rejections for agent
-    access.
-  - Migration impact: none. Existing Overseer, player, persistence, and public-access behavior is
-    unchanged, and the endpoint is off by default.
-- Updated templates: None. The plan, spec, and tasks templates read the constitution at command
-  time.
+  - Principle I: closing, reconfiguring, or rotating credentials of a public endpoint MUST also
+    close the upgraded stream connections that it authenticated. No connection outlives the
+    policy that admitted it.
+  - Principle III: the optional client-stream uses only the standard ConnectRPC browser transport
+    (WebSocket for client-streaming). Handwritten stream transports, Fetch request-body streaming,
+    and ConnectRPC internal protocol modules are prohibited. The server enables WebSocket only on
+    the player mount, with an empty header allowlist by default. Every handshake passes the host
+    and same-host Origin checks. Readiness is proven end to end on LAN and public access alike.
+    The unary fallback covers refused handshakes and intermediaries that do not carry the stream.
+    Limits cover size, rate, idle time, lifetime, and concurrency, and upgraded connections are
+    tracked and closed on shutdown. Bidirectional browser RPCs still need a separate contract
+    change and a constitution amendment.
+  - Dependency Rules: `connectrpc.com/connect/v2` and the Go Connect generator module pinned at
+    `v2.2.0`. `@connectrpc/connect` and `@connectrpc/connect-web` pinned exactly at `2.4.0`.
+    `frontend/client/` uses the standard ConnectRPC browser transport and MUST NOT use handwritten
+    stream transports or internal protocol modules.
+  - Testing and Quality Gates: client-stream gates (handshake host/Origin enforcement, limits,
+    unary fallback, closing upgraded connections), and public-access gates for authenticated
+    WebSocket upgrades and their closure on stop and credential rotation.
+- Migration impact: resolved by feature 044 (`specs/044-connect-websocket-uplink/`).
+  `frontend/client/presentation-uplink.js` no longer carries the handwritten Fetch request-stream
+  transport; only `LatestPresentationMailbox` remains. The pins are `connectrpc.com/connect/v2`
+  v2.2.0 in the root and generator modules and `@connectrpc/connect` /
+  `@connectrpc/connect-web` 2.4.0, and `internal/platform/startup_test.go` checks v2.2.0. No
+  session, player-configuration, or protobuf change.
+- Updated templates: `.specify/templates/plan-template.md` Primary Dependencies now lists
+  `connectrpc.com/connect/v2` v2.2.0 and connect-es 2.4.0 (feature 044).
 - Follow-up TODOs: None
 -->
 # Fallout Terminal Constitution
@@ -131,6 +133,9 @@ dependencies, compatibility, acceptance, rollback, or release decisions.
   headers, or Host. Stop, reconfiguration, and failure paths MUST withdraw the reusable URL and
   close the owned endpoint before publishing a replacement. A separate application deny mutation
   before close is not required when that endpoint is the sole public acceptance boundary.
+- Closing or reconfiguring a public endpoint, and rotating its credentials, MUST also close every
+  upgraded stream connection that the endpoint authenticated under the previous policy, within the
+  same bound. No connection MAY outlive the authentication policy that admitted it.
 - Shutdown MUST release embedded endpoints, any owned external processes separately authorized by
   a feature plan, goroutines, listeners, and temporary secret material within the application's
   current shutdown budget.
@@ -208,23 +213,35 @@ decoded-message limits unless a separately specified contract change explicitly 
 
 Browser-originated canonical mutations MUST retain unary RPCs as the portable default.
 Authoritative live updates MUST use server-streaming RPCs. An optional client-streaming browser
-transport MAY carry high-frequency, ephemeral presentation intents only when all of the following
+call MAY carry high-frequency, ephemeral presentation intents only when all of the following
 conditions hold:
 
-- The selected deployment proves end-to-end HTTP/2 request-stream support before enabling the
-  optimization.
-- The RPC and every message remain protobuf-defined and generated.
-- A functionally equivalent unary fallback remains available for unsupported browsers, direct LAN
-  access, failed capability probes, and interrupted or failed streams.
+- The browser carries the call through the standard generated ConnectRPC browser transport, which
+  uses WebSocket for client-streaming calls. Handwritten browser stream transports, Fetch
+  request-body streaming, and imports of ConnectRPC internal protocol modules are prohibited.
+- The player server enables WebSocket streaming only on the player service mount. Its request-header
+  allowlist stays empty unless a plan records why a header is required.
+- Every WebSocket handshake passes the same host validation and same-host `Origin` check as every
+  other player RPC before any message is read. CORS does not protect WebSocket.
+- The client enables the optimization only after an end-to-end readiness signal proves that the
+  stream reaches the server through the deployment in use. Direct LAN access and public access
+  are both eligible.
+- The RPC and every message remain protobuf-defined and generated, with the same binary encoding
+  as the other player RPCs.
+- A functionally equivalent unary fallback remains available for refused or failed handshakes,
+  failed readiness probes, intermediaries that do not carry the stream, and interrupted or failed
+  streams.
 - Go retains ownership of authoritative state, revisions, validation, authorization, rejection,
   and ordered publication through the server subscription stream.
-- Client-stream input is bounded, rate-limited, latest-wins, cancellable, and invalidated when the
-  controller, broadcast, terminal, presentation context, or stream generation changes.
+- Client-stream input is bounded in message size, rate, idle time, lifetime, and concurrent
+  streams. It is latest-wins and cancellable, and it is invalidated when the controller,
+  broadcast, terminal, presentation context, or stream generation changes.
+- The owner of every upgraded stream connection tracks it and closes it on shutdown. Ordinary
+  graceful HTTP shutdown does not close upgraded connections.
 - Client-streaming remains an optimization and MUST NOT be required for basic player operation.
 
-Bidirectional-streaming browser request bodies MUST NOT be used until the accepted browser
-transport can consume responses while its request body remains open and the deployment proves that
-support end to end.
+Bidirectional-streaming browser RPCs MUST NOT be used until a separately specified contract change
+and a constitution amendment adopt them.
 
 Player navigation, character selection, controller actions, and hacking actions are requests, not
 local state changes. Go services MUST validate requests, mutate canonical process state, and publish
@@ -418,12 +435,13 @@ multi-file demo set is permitted only when every part and its starting path are 
 - Protobuf schema modules are upstream contract dependencies. Generated Go and ECMAScript outputs
   MUST depend only on pinned generators and runtimes and MUST be consumed through explicit boundary
   adapters.
-- The root application module MUST pin `connectrpc.com/connect/v2` at `v2.0.0` as the accepted Go
-  RPC runtime. The Go Connect generator MUST be declared as
-  `connectrpc.com/connect/v2/cmd/protoc-gen-connect-go` in the independent
-  `tools/protoc-gen-connect-go/` module, with its parent module pinned at `v2.0.0`. Future upgrades
-  MUST update the owning modules, version checks, generated contracts, and compatibility evidence
-  together. Transitive dependencies of other isolated development tools remain owned by those
+- The root application module MUST pin `connectrpc.com/connect/v2` at `v2.2.0` as the accepted Go
+  RPC runtime. This is the first version with browser WebSocket streaming. The Go Connect generator
+  MUST be declared as `connectrpc.com/connect/v2/cmd/protoc-gen-connect-go` in the independent
+  `tools/protoc-gen-connect-go/` module, with its parent module pinned at `v2.2.0`.
+  `frontend/client/` MUST pin `@connectrpc/connect` and `@connectrpc/connect-web` exactly at
+  `2.4.0`, the first browser release with WebSocket streaming. Future upgrades MUST update the
+  owning modules, version checks, generated contracts, and compatibility evidence together. Transitive dependencies of other isolated development tools remain owned by those
   tool modules and do not select the application's RPC API version.
 - `internal/domain/`, `internal/nav/`, `internal/hack/`, `internal/live/`, `internal/control/`,
   `internal/session/`, `internal/playerconfig/`, and `internal/player/` MUST remain independent of
@@ -459,10 +477,11 @@ multi-file demo set is permitted only when every part and its starting path are 
   and consume named events through `@wailsio/runtime`. Every structured bridge payload MUST
   originate from a protobuf schema and pass through an explicit adapter; a generic dispatch surface
   is prohibited.
-- `frontend/client/` MAY use browser APIs, generated ECMAScript Connect clients, server-streaming
-  responses, constitution-authorized optional client-streaming presentation intents, and static
-  HTTP assets. It MUST NOT depend on Wails, filesystem APIs, private services, or handwritten RPC
-  envelopes.
+- `frontend/client/` MAY use browser APIs, generated ECMAScript Connect clients over the standard
+  ConnectRPC browser transport, server-streaming responses, constitution-authorized optional
+  client-streaming presentation intents, and static HTTP assets. It MUST NOT depend on Wails,
+  filesystem APIs, private services, handwritten RPC envelopes, handwritten stream transports, or
+  ConnectRPC internal protocol modules.
 - Repository Go build orchestration, package manifests, plist files, framework-generated binding
   metadata, other third-party tool configuration, and non-serializable injected dependencies MUST
   remain native to their owning tools or language and MUST NOT acquire parallel protobuf
@@ -784,6 +803,9 @@ Schema and RPC changes MUST additionally verify:
 - protobuf-aware Go comparisons and applicable message conformance checks;
 - unary mutation validation and rejection behavior;
 - server-stream ordering, revision handling, cancellation, disconnection, and reconnection;
+- for browser client-streams: host and `Origin` enforcement on the WebSocket handshake; message
+  size, rate, idle, lifetime, and concurrency limits; unary fallback; and closing upgraded
+  connections on shutdown;
 - public/private service separation and the absence of privileged or secret fields from public
   descriptors and payloads; and
 - version-1 JSON round trips, established field names, defaults, and preservation of compatible
@@ -797,9 +819,10 @@ Public-access and secret-handling changes MUST additionally verify:
 - concurrent start, stop, and reconfiguration races; cancellation and time bounds; idempotence;
   stale-completion rejection; and cleanup of endpoints, owned processes, goroutines, listeners, and
   temporary secret material;
-- ConnectRPC server-stream compatibility through public access, protected-endpoint-before-URL
-  publication, URL withdrawal plus bounded endpoint close, direct local/LAN continuity, and
-  preservation of a single authoritative player server;
+- ConnectRPC server-stream and client-stream compatibility through public access, including
+  authenticated WebSocket upgrades. Also protected-endpoint-before-URL publication, URL withdrawal
+  plus bounded endpoint close, closing upgraded connections on stop and credential rotation,
+  direct local/LAN continuity, and preservation of a single authoritative player server;
 - a packaged double-click smoke test that requires neither a Terminal nor an external provider
   binary; and
 - real external-service tests only as explicit opt-in checks using user-supplied credentials. When
@@ -941,4 +964,4 @@ compatibility requirement. Reviewers MUST also reject:
 - agent endpoints reachable beyond loopback; and
 - agent payloads that bypass the protobuf contracts.
 
-**Version**: 8.5.0 | **Ratified**: 2026-08-09 | **Last Amended**: 2026-11-30
+**Version**: 9.0.0 | **Ratified**: 2026-08-09 | **Last Amended**: 2026-12-11
