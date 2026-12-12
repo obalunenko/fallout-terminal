@@ -1866,11 +1866,18 @@ pageNext.addEventListener('click', () => changePage(1));
 // MENU HOVER: highlight the entry under the cursor + focus sound
 // ════════════════════════════════════════════════════
 let lastMenuHoverIdx = null;
+// The browser also fires mouseover when a re-rendered row appears under a
+// pointer that has not moved; that is no user input (FR-144).
+let lastPointerPosition = null;
+document.addEventListener('mousemove', (e) => {
+  lastPointerPosition = { x: e.clientX, y: e.clientY };
+}, { passive: true });
 termList.addEventListener('mouseover', (e) => {
   const row = e.target.closest('.term-row');
   if (!row || row.dataset.idx == null) return;
   if (!canControlTerminalPresentation()) return;
   if (row.dataset.idx === lastMenuHoverIdx) return;
+  if (lastPointerPosition?.x === e.clientX && lastPointerPosition?.y === e.clientY) return;
   lastMenuHoverIdx = row.dataset.idx;
   beginControllerPresentation({ kind: 'menu', targetId: row.dataset.nodeId });
 });

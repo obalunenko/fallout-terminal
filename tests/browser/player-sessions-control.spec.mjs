@@ -613,6 +613,52 @@ test('navigation context replacement discards queued presentation intent', async
   await expect(page.locator('.term-row', { hasText: 'REPORT' })).toBeVisible();
 });
 
+test('a resting controller pointer creates no presentation intent when the selection changes without it', async ({ browser }) => {
+  const context = await browser.newContext();
+  await installPlayerDiagnostics(context);
+  await context.addInitScript(() => {
+    window.__presentationDispatches = 0;
+    window.__falloutTerminalPresentationObserver = event => {
+      if (event.stage === 'presentation-dispatched') window.__presentationDispatches += 1;
+    };
+  });
+  const dispatches = page => page.evaluate(() => window.__presentationDispatches);
+  const first = await context.newPage();
+  await first.goto('/');
+  await expect(first.locator('#connOverlay')).toBeHidden();
+  await selectFirstAvailable(first);
+  await expect(first.locator('#roleBadge')).toHaveAttribute('data-role', 'active');
+  const firstRows = first.locator('.term-row');
+  await expect(firstRows.nth(0)).toHaveClass(/\bsel\b/);
+
+  // The pointer rests on the selected row while the keyboard moves on.
+  await firstRows.nth(0).hover();
+  await first.keyboard.press('ArrowDown');
+  await expect(firstRows.nth(1)).toHaveClass(/\bsel\b/);
+  await first.waitForTimeout(500);
+  await expect(firstRows.nth(1)).toHaveClass(/\bsel\b/);
+  expect(await dispatches(first)).toBe(1);
+
+  // A second tab of the same session is also the controller. Its pointer
+  // ends on row 1 while the first tab's pointer still rests on row 0.
+  const second = await context.newPage();
+  await second.goto('/');
+  await expect(second.locator('#connOverlay')).toBeHidden();
+  await expect(second.locator('#roleBadge')).toHaveAttribute('data-role', 'active');
+  const secondRows = second.locator('.term-row');
+  await secondRows.nth(0).hover();
+  await expect(firstRows.nth(0)).toHaveClass(/\bsel\b/);
+  await secondRows.nth(1).hover();
+  await expect(firstRows.nth(1)).toHaveClass(/\bsel\b/);
+  const settled = [await dispatches(first), await dispatches(second)];
+  await first.waitForTimeout(3000);
+  expect([await dispatches(first), await dispatches(second)]).toEqual(settled);
+  await expect(firstRows.nth(1)).toHaveClass(/\bsel\b/);
+  await expect(secondRows.nth(1)).toHaveClass(/\bsel\b/);
+
+  await context.close();
+});
+
 test('latest presentation drains after an in-flight transport failure', async ({ page, request }) => {
   await refusePresentationUplink(page);
   await openPlayer(page);
@@ -640,15 +686,9 @@ test('latest presentation drains after an in-flight transport failure', async ({
   const firstTargetIndex = (initialIndex + 1) % rowCount;
   const latestTargetIndex = (initialIndex + 2) % rowCount;
   const latestText = (await rows.nth(latestTargetIndex).innerText()).trim();
-  await page.evaluate(targetIndex => {
-    document.querySelectorAll('.term-row')[targetIndex]
-      ?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-  }, firstTargetIndex);
+  await rows.nth(firstTargetIndex).hover();
   await expect.poll(() => presentationRequests).toBe(1);
-  await page.evaluate(targetIndex => {
-    document.querySelectorAll('.term-row')[targetIndex]
-      ?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-  }, latestTargetIndex);
+  await rows.nth(latestTargetIndex).hover();
   releaseFailure();
 
   await expect.poll(() => presentationRequests).toBeGreaterThanOrEqual(2);

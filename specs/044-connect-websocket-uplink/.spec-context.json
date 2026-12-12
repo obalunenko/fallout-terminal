@@ -1069,6 +1069,20 @@
       "why": "A certificate signature records its signing time, so two signed builds differ",
       "by": "ai",
       "at": "2026-12-12T09:28:27.599Z"
+    },
+    {
+      "decision": "Fix 004 BUG-011 (a resting pointer re-selects its menu row after every re-render) in this PR",
+      "why": "The user chose to fix it now; the fix is client-only and touches client.js, which this PR also changes",
+      "rejected": "A separate branch after merging this PR",
+      "by": "you",
+      "at": "2026-12-12T11:20:25.025Z"
+    },
+    {
+      "decision": "Ignore a menu mouseover whose coordinates equal the last mousemove",
+      "why": "A re-render under a still pointer fires mouseover at the last pointer position; a real move into another row always changes the coordinates",
+      "rejected": "Keeping lastMenuHoverIdx across re-renders, which still sends one intent for the row under a still pointer after each navigation",
+      "by": "ai",
+      "at": "2026-12-12T11:20:25.025Z"
     }
   ],
   "verified": [
@@ -1091,48 +1105,48 @@
       "exitCode": 0,
       "durationSeconds": 0.1,
       "result": "  printf 'Go files need formatting:\\n%s\\n' \"$unformatted\" >&2 ·   exit 1 · fi",
-      "commit": "c2c41ff",
-      "tree": "79e9c4a056a96d530fdcfaa7b6e999aaf1ba386b"
+      "commit": "de823e6",
+      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
     },
     {
       "what": "go vet",
       "command": "task vet",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 0.4,
+      "durationSeconds": 0.5,
       "result": "task: [vet] env MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go vet ./...",
-      "commit": "c2c41ff",
-      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+      "commit": "de823e6",
+      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
     },
     {
       "what": "go lint",
       "command": "task lint",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 1.1,
+      "durationSeconds": 2.0,
       "result": "0 issues. · task: [lint] go tool -modfile=tools/golangci-lint/go.mod golangci-lint run",
-      "commit": "c2c41ff",
-      "tree": "79e9c4a056a96d530fdcfaa7b6e999aaf1ba386b"
+      "commit": "de823e6",
+      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
     },
     {
       "what": "go tests",
       "command": "task test",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 7.5,
+      "durationSeconds": 2.4,
       "result": "ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/agent-conformance/fixture\t(cached) · ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/browser/fixture-server\t(cached) · task: [test] env MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go test ./...",
-      "commit": "c2c41ff",
-      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+      "commit": "de823e6",
+      "tree": "e550d65e76300d561276072e3db1e08d35217ccb"
     },
     {
       "what": "go race tests",
       "command": "task test:race",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 12.7,
+      "durationSeconds": 2.6,
       "result": "ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/agent-conformance/fixture\t(cached) · ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/tests/browser/fixture-server\t(cached) · task: [test:race] env MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go test -race ./...",
-      "commit": "c2c41ff",
-      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+      "commit": "de823e6",
+      "tree": "e550d65e76300d561276072e3db1e08d35217ccb"
     },
     {
       "what": "secret leak",
@@ -1141,38 +1155,38 @@
       "exitCode": 0,
       "durationSeconds": 2.7,
       "result": "Secret-bearing fields remain confined to narrow private inputs/results; no forbidden leak was detected. · task: [secret-leak:check] scripts/secret-leak-check.sh --self-test · task: [secret-leak:check] scripts/secret-leak-check.sh",
-      "commit": "c2c41ff",
-      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+      "commit": "de823e6",
+      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
     },
     {
       "what": "frontend build",
       "command": "task frontend:build",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 2.4,
+      "durationSeconds": 2.0,
       "result": "task: [deps:frontend] npm ci --prefix frontend · task: [frontend:build] npm run build:overseer --prefix frontend · task: [frontend:build] npm run build:client --prefix frontend",
-      "commit": "c2c41ff",
-      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+      "commit": "de823e6",
+      "tree": "90cc2e249ae106a3a4f598e6504466a43d9d12c7"
     },
     {
       "what": "browser suite (Chromium)",
       "command": "task browser:test",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 426.6,
-      "result": "[WebServer] 2026/12/12 13:33:02 http: TLS handshake error from 127.0.0.1:59683: remote error: tls: unknown certificate · [WebServer] 2026/12/12 13:33:02 http: TLS handshake error from 127.0.0.1:59685: remote error: tls: unknown certificate · [WebServer] 2026/12/12 13:33:07 http: TLS handshake error from 127.0.0.1:59691: remote error: tls: unknown certificate",
-      "commit": "c2c41ff",
-      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+      "durationSeconds": 432.6,
+      "result": "[WebServer] 2026/12/12 15:15:40 http: TLS handshake error from 127.0.0.1:53578: remote error: tls: unknown certificate · [WebServer] 2026/12/12 15:15:40 http: TLS handshake error from 127.0.0.1:53580: remote error: tls: unknown certificate · [WebServer] 2026/12/12 15:15:47 http: TLS handshake error from 127.0.0.1:53587: remote error: tls: unknown certificate",
+      "commit": "de823e6",
+      "tree": "90cc2e249ae106a3a4f598e6504466a43d9d12c7"
     },
     {
       "what": "macOS package",
       "command": "task package",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 12.9,
+      "durationSeconds": 11.2,
       "result": "  go run ./cmd/build package · fi · build/bin/Fallout Terminal.app: replacing existing signature",
-      "commit": "c2c41ff",
-      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+      "commit": "de823e6",
+      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
     },
     {
       "what": "Independent requirements check of the T042 diff (FR text plus this run's diff only)",
@@ -1187,10 +1201,10 @@
       "command": "MACOSX_DEPLOYMENT_TARGET=13.0 CGO_CFLAGS=-mmacosx-version-min=13.0 CGO_LDFLAGS=\"-mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries\" go test -count=1 -v -run TestEmbeddedNgrokSDKOptInAuthenticatedGeneratedSubscribe ./internal/tunnel",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 3.3,
-      "result": "    --- PASS: TestEmbeddedNgrokSDKOptInAuthenticatedGeneratedSubscribe/correct (0.13s) · PASS · ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/internal/tunnel\t2.676s",
-      "commit": "c2c41ff",
-      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+      "durationSeconds": 2.8,
+      "result": "    --- PASS: TestEmbeddedNgrokSDKOptInAuthenticatedGeneratedSubscribe/correct (0.13s) · PASS · ok  \tgithub.com/obalunenko/Fallout-Terminal/v2/internal/tunnel\t2.559s",
+      "commit": "de823e6",
+      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
     },
     {
       "what": "Independent QA agent rerun (Chromium, fixture server plus the real PublicIngress)",
@@ -1219,18 +1233,18 @@
       "exitCode": 0,
       "durationSeconds": 0.1,
       "result": "  printf 'Go files need formatting:\\n%s\\n' \"$unformatted\" >&2 ·   exit 1 · fi",
-      "commit": "c2c41ff",
-      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+      "commit": "de823e6",
+      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
     },
     {
       "what": "lint",
       "command": "task lint",
       "source": "derived",
       "exitCode": 0,
-      "durationSeconds": 2.8,
+      "durationSeconds": 0.7,
       "result": "0 issues. · task: [lint] go tool -modfile=tools/golangci-lint/go.mod golangci-lint run",
-      "commit": "c2c41ff",
-      "tree": "4e9d3e0f88a8920a219dd91397df12c49aa69f6a"
+      "commit": "de823e6",
+      "tree": "62d76e72f48ce38bf74942560cfd1bf30fedb4b0"
     },
     {
       "what": "Independent review of the limitation fixes (FR-008 and FR-020 text plus the changed code only)",
@@ -1320,6 +1334,14 @@
     },
     {
       "note": "Not from 044: two tabs of the same controller whose resting cursors sit on different rows re-trigger each other through mouseover after each re-render, about 60 intents/s each, until a cursor moves (seen in headless Chromium; one physical pointer per device makes it unlikely). At 4 INFO log lines per accepted intent this rotated the app log within a minute.",
+      "step": "implement"
+    },
+    {
+      "note": "Spec 004 is shipped, so write-context.py refuses to close T175 and T176 there. T164 (reopened for BUG-011) and T175-T177 stay unchecked in specs/004-player-sessions-control/tasks.md although the work and its gates are done. Reopen 004 with Set status in VS Code to record them.",
+      "step": "implement"
+    },
+    {
+      "note": "No independent review of the BUG-011 fix: the change is 7 lines in client.js plus one browser test, and the project keeps verification lean.",
       "step": "implement"
     }
   ],
@@ -1463,7 +1485,7 @@
       "summary": "T042: uplink audits report only the cause that ended the call, fixed after the response send and before connect-go's close handshake"
     }
   },
-  "last_action": "QA run 3 on the real app passed; app stopped, test session removed",
+  "last_action": "Fixed 004 BUG-011 in client.js with a resting-pointer browser regression; all recorded checks rerun",
   "risk": {
     "tier": "high",
     "computed": "high",
