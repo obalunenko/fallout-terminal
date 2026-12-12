@@ -931,7 +931,7 @@ Tasks tagged `[P]` are parallel only inside their declared wave. Same-file work 
 **Wave 4 — independent boundary and player-client work:**
 
 - [x] **T163** [P] [US2] Implement strict generated request adaptation, Connect handler dispatch, bounded replay fingerprinting, correlated results, and revisioned stream fanout for controller presentation; reject observer/former-controller/stale/invalid requests without revision and preserve slow-stream isolation and complete snapshot recovery · `internal/player/adapter.go`, `internal/player/handler.go`, `internal/player/limits.go`, `internal/player/server.go`, `internal/player/stream.go`
-- [ ] **T164** [P] [US2] ⚠️ Reopened (reopened — BUG-009; reopened — BUG-010; reopened — BUG-011): Replace local `selIndex`, paging, and hacking-preview ownership with authoritative semantic presentation application; send pointer/keyboard presentation requests only while active/controlling, keep presentation request correlation/latest-wins handling visually non-blocking for the controller, bound high-frequency dispatch to one in-flight request plus one replaceable latest desired target, make observer handlers inert before DOM highlight/audio changes, transfer authority on role revisions without reset or stale queued intent, render snapshots before default selection, and derive applicable menu/preview cues only from accepted authoritative changes while preserving local audio eligibility and responsive layout · `frontend/client/client.js`, `frontend/client/client.css`
+- [x] **T164** [P] [US2] ⚠️ Reopened (reopened — BUG-009; reopened — BUG-010; reopened — BUG-011): Replace local `selIndex`, paging, and hacking-preview ownership with authoritative semantic presentation application; send pointer/keyboard presentation requests only while active/controlling, keep presentation request correlation/latest-wins handling visually non-blocking for the controller, bound high-frequency dispatch to one in-flight request plus one replaceable latest desired target, make observer handlers inert before DOM highlight/audio changes, transfer authority on role revisions without reset or stale queued intent, render snapshots before default selection, and derive applicable menu/preview cues only from accepted authoritative changes while preserving local audio eligibility and responsive layout · `frontend/client/client.js`, `frontend/client/client.css`
 
 **⟶ Wait for Wave 4 to finish, then:**
 
@@ -1043,7 +1043,7 @@ Tasks tagged `[P]` are parallel only inside their declared wave. Same-file work 
 
 **Wave 1 — cover the resting pointer:**
 
-- [ ] **T175** [US2] Add a production-composed Playwright regression for SC-039: one controller tab with its pointer resting on a menu row keeps the ArrowDown selection after exactly one presentation request, and two controller tabs of one session with pointers resting on different rows send zero presentation requests during 3 s · `tests/browser/player-sessions-control.spec.mjs`
+- [x] **T175** [US2] Add a production-composed Playwright regression for SC-039: one controller tab with its pointer resting on a menu row keeps the ArrowDown selection after exactly one presentation request, and two controller tabs of one session with pointers resting on different rows send zero presentation requests during 3 s · `tests/browser/player-sessions-control.spec.mjs`
 
 **⟶ Wait for T175, then:**
 
@@ -1051,7 +1051,7 @@ Tasks tagged `[P]` are parallel only inside their declared wave. Same-file work 
 
 **Wave 2 — send presentation only after real pointer movement:**
 
-- [ ] **T176** [US2] Make the menu `mouseover` handler send presentation only when the pointer has moved since the previous pointer event, so a row re-rendered under a still pointer sends nothing, without changing BUG-010 dispatch bounds, authoritative-only rendering, BUG-009 styling, or observer inertness · `frontend/client/client.js`
+- [x] **T176** [US2] Make the menu `mouseover` handler send presentation only when the pointer has moved since the previous pointer event, so a row re-rendered under a still pointer sends nothing, without changing BUG-010 dispatch bounds, authoritative-only rendering, BUG-009 styling, or observer inertness · `frontend/client/client.js`
 
 **⟶ Wait for T176 and T175 to pass, then:**
 
@@ -1059,6 +1059,6 @@ Tasks tagged `[P]` are parallel only inside their declared wave. Same-file work 
 
 **Wave 3 — reopened scope and gates:**
 
-- [ ] **T177** [US2] Complete reopened T164 and run the frontend build and the complete browser suite · `frontend/client/client.js`, `tests/browser/player-sessions-control.spec.mjs`
+- [x] **T177** [US2] Complete reopened T164 and run the frontend build and the complete browser suite · `frontend/client/client.js`, `tests/browser/player-sessions-control.spec.mjs`
 
 **Checkpoint**: BUG-011 is complete only when a resting pointer cannot undo keyboard navigation, still controller tabs send no presentation intents, and the frontend build and browser suite pass.

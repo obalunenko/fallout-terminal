@@ -1,6 +1,6 @@
 {
   "workflow": "companion",
-  "specName": "player sessions control",
+  "specName": "Player Sessions, Character Assignment, and Shared Terminal Control",
   "branch": "develop",
   "currentStep": "implement",
   "status": "completed",
@@ -2017,9 +2017,40 @@
       "kind": "complete",
       "by": "ai",
       "at": "2026-08-21T05:32:32.655Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "kind": "start",
+      "by": "user",
+      "at": "2026-12-12T11:28:15.764Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T175",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-12T11:28:15.821Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T176",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-12T11:28:20.943Z"
+    },
+    {
+      "step": "implement",
+      "substep": null,
+      "task": "T177",
+      "kind": "complete",
+      "by": "ai",
+      "at": "2026-12-12T11:28:21.026Z"
     }
   ],
-  "last_action": "BUG-010 complete: 174/174 tasks, full automated validation, signed package, and native rapid hacking-hover smoke pass",
+  "last_action": "BUG-011 fixed and verified; spec reopened at the user's request to record T164 and T175-T177",
   "coverage": {
     "FR-001": {
       "title": "The system MUST resolve every player connection to exactly one server-recognized logical session.",
@@ -3295,6 +3326,16 @@
         "tests/browser/player-sessions-control.spec.mjs",
         "specs/004-player-sessions-control/validation.md"
       ]
+    },
+    "FR-144": {
+      "tests": [
+        "tests/browser/player-sessions-control.spec.mjs::a resting controller pointer creates no presentation intent when the selection changes without it"
+      ]
+    },
+    "SC-039": {
+      "tests": [
+        "tests/browser/player-sessions-control.spec.mjs::a resting controller pointer creates no presentation intent when the selection changes without it"
+      ]
     }
   },
   "size": "oversized",
@@ -3496,7 +3537,7 @@
       "risks": "Connect transport may retry failed HTTP attempts internally; client-level presentation mutations remain serialized and stale queued intent is revalidated."
     }
   },
-  "currentTask": "T174",
+  "currentTask": null,
   "task_summaries": {
     "T001": {
       "status": "DONE",
@@ -4757,10 +4798,12 @@
     },
     "T164": {
       "status": "DONE",
-      "did": "Completed authoritative browser presentation integration with one in-flight request and one replaceable latest target.",
+      "did": "Reopened T164 complete for BUG-011; frontend build and complete browser suite pass",
       "files": [
-        "frontend/client/client.js"
-      ]
+        "frontend/client/client.js",
+        "tests/browser/player-sessions-control.spec.mjs"
+      ],
+      "wave": "T164-T177"
     },
     "T165": {
       "status": "DONE",
@@ -4837,6 +4880,30 @@
       "files": [
         "specs/004-player-sessions-control/validation.md"
       ]
+    },
+    "T175": {
+      "status": "DONE",
+      "did": "Resting-pointer regression for SC-039: keyboard move holds, two still controller tabs send nothing for 3 s",
+      "files": [
+        "tests/browser/player-sessions-control.spec.mjs"
+      ]
+    },
+    "T176": {
+      "status": "DONE",
+      "did": "Menu mouseover sends presentation only when the pointer moved since the last mousemove",
+      "files": [
+        "frontend/client/client.js",
+        "tests/browser/player-sessions-control.spec.mjs"
+      ]
+    },
+    "T177": {
+      "status": "DONE",
+      "did": "Reopened T164 complete for BUG-011; frontend build and complete browser suite pass",
+      "files": [
+        "frontend/client/client.js",
+        "tests/browser/player-sessions-control.spec.mjs"
+      ],
+      "wave": "T164-T177"
     }
   },
   "verified": [
@@ -5385,6 +5452,10 @@
       "what": "Canonical package and native BUG-010 smoke",
       "result": "PASS: signed app; one in-flight plus one final follow-up; controller/observer convergence; no stale preview audio",
       "command": "make package; bash /private/tmp/fallout_bug010_native.sh"
+    },
+    {
+      "what": "BUG-011 gates on branch 044-connect-websocket-uplink at cb10ddc (recorded as verify runs in specs/044-connect-websocket-uplink)",
+      "result": "task frontend:build and task browser:test passed in Chromium; the new resting-pointer test failed before the fix and passes after"
     }
   ],
   "concerns": [
