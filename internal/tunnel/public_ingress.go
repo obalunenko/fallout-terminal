@@ -40,13 +40,15 @@ type PublicIngressFactory interface {
 type loopbackPublicIngressFactory struct{}
 
 // ingressAuthorization is one admission policy. Every request it admits
-// ends with its context, so no upgraded connection outlives the policy.
+// ends when the policy ends, so no upgraded connection outlives the policy.
 type ingressAuthorization struct {
 	host           string
 	usernameDigest [sha256.Size]byte
 	passwordDigest [sha256.Size]byte
-	ctx            context.Context
-	cancel         context.CancelCauseFunc
+	// onEnd calls end with the cause once the policy ends. The returned
+	// function stops that call if it has not run.
+	onEnd  func(end context.CancelCauseFunc) (stop func() bool)
+	cancel context.CancelCauseFunc
 }
 
 type loopbackPublicIngress struct {
@@ -151,7 +153,10 @@ func (ingress *loopbackPublicIngress) Activate(host, username string, password [
 	policyContext, cancel := context.WithCancelCause(ingress.context)
 	policy := &ingressAuthorization{
 		host: normalizedHost, usernameDigest: sha256.Sum256([]byte(username)),
-		passwordDigest: sha256.Sum256(password), ctx: policyContext, cancel: cancel,
+		passwordDigest: sha256.Sum256(password), cancel: cancel,
+		onEnd: func(end context.CancelCauseFunc) func() bool {
+			return context.AfterFunc(policyContext, func() { end(context.Cause(policyContext)) })
+		},
 	}
 	// The manager activates each ingress once; ending a replaced policy is defensive.
 	if previous := ingress.policy.Swap(policy); previous != nil {
@@ -241,7 +246,7 @@ func (ingress *loopbackPublicIngress) serve(proxy *httputil.ReverseProxy, respon
 	// httputil.ReverseProxy closes an upgraded backend connection when the
 	// forwarded request context ends, and that ends the client side too.
 	forwardContext, cancelForward := context.WithCancelCause(request.Context())
-	stopPolicyWatch := context.AfterFunc(policy.ctx, func() { cancelForward(context.Cause(policy.ctx)) })
+	stopPolicyWatch := policy.onEnd(cancelForward)
 	defer func() {
 		stopPolicyWatch()
 		cancelForward(nil)

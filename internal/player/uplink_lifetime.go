@@ -24,7 +24,6 @@ type presentationUplinkLifetimeKey struct{}
 // context. A WebSocket uplink has no request body to time, and connect-go
 // interrupts a blocked Receive only when the request context ends.
 type presentationUplinkLifetime struct {
-	ctx          context.Context
 	cancel       context.CancelCauseFunc
 	stopDeadline context.CancelFunc
 	idle         time.Duration
@@ -34,19 +33,14 @@ type presentationUplinkLifetime struct {
 }
 
 // newPresentationUplinkLifetime derives a context that ends idle after the
-// last touch, or maximum after now, whichever comes first.
-func newPresentationUplinkLifetime(parent context.Context, idle, maximum time.Duration) *presentationUplinkLifetime {
+// last touch, or maximum after now, whichever comes first. The context
+// carries the lifetime, so the call can touch it.
+func newPresentationUplinkLifetime(parent context.Context, idle, maximum time.Duration) (context.Context, *presentationUplinkLifetime) {
 	ctx, cancel := context.WithCancelCause(parent)
 	ctx, stopDeadline := context.WithTimeoutCause(ctx, maximum, errPresentationUplinkMaxLifetime)
 	lifetime := &presentationUplinkLifetime{cancel: cancel, stopDeadline: stopDeadline, idle: idle}
-	lifetime.ctx = context.WithValue(ctx, presentationUplinkLifetimeKey{}, lifetime)
 	lifetime.idleTimer = time.AfterFunc(idle, func() { cancel(errPresentationUplinkIdleTimeout) })
-	return lifetime
-}
-
-// Context returns the bounded context, which carries the touch hook.
-func (lifetime *presentationUplinkLifetime) Context() context.Context {
-	return lifetime.ctx
+	return context.WithValue(ctx, presentationUplinkLifetimeKey{}, lifetime), lifetime
 }
 
 // Touch postpones the idle expiry. It never extends the maximum lifetime.
@@ -57,23 +51,23 @@ func (lifetime *presentationUplinkLifetime) Touch() {
 	}
 }
 
-// End fixes the cause that ended the call. A timer that fires later, during
-// connect-go's close handshake, is then never taken for that cause. It does
-// nothing on a nil lifetime.
-func (lifetime *presentationUplinkLifetime) End() {
+// End fixes the cause that ended the call whose context is ctx. A timer that
+// fires later, during connect-go's close handshake, is then never taken for
+// that cause. It does nothing on a nil lifetime.
+func (lifetime *presentationUplinkLifetime) End(ctx context.Context) {
 	if lifetime == nil {
 		return
 	}
 	lifetime.endOnce.Do(func() {
 		lifetime.idleTimer.Stop()
-		lifetime.endCause = context.Cause(lifetime.ctx)
+		lifetime.endCause = context.Cause(ctx)
 	})
 }
 
 // Stop releases the timers and reports the lifetime limit that ended the
-// call, or nil when the call ended for any other reason.
-func (lifetime *presentationUplinkLifetime) Stop() error {
-	lifetime.End()
+// call whose context is ctx, or nil when it ended for any other reason.
+func (lifetime *presentationUplinkLifetime) Stop(ctx context.Context) error {
+	lifetime.End(ctx)
 	lifetime.stopDeadline()
 	lifetime.cancel(nil)
 	if errors.Is(lifetime.endCause, errPresentationUplinkIdleTimeout) || errors.Is(lifetime.endCause, errPresentationUplinkMaxLifetime) {
@@ -87,7 +81,7 @@ func (lifetime *presentationUplinkLifetime) Stop() error {
 // handshake. A limit reached while the response is sent still ends the call.
 func endPresentationUplinkAfterResponse(next connect.ServerFunc) connect.ServerFunc {
 	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
-		defer presentationUplinkLifetimeFrom(ctx).End()
+		defer presentationUplinkLifetimeFrom(ctx).End(ctx)
 		return next(ctx, spec, stream)
 	}
 }

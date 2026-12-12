@@ -28,23 +28,23 @@ func TestPresentationUplinkLifetimeEndsAtIdleOrMaximum(t *testing.T) {
 		{name: "maximum", idle: time.Second, maximum: 10 * time.Millisecond, want: errPresentationUplinkMaxLifetime},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			lifetime := newPresentationUplinkLifetime(t.Context(), test.idle, test.maximum)
-			t.Cleanup(func() { _ = lifetime.Stop() })
-			require.Eventually(t, func() bool { return lifetime.Context().Err() != nil }, time.Second, time.Millisecond)
-			require.ErrorIs(t, context.Cause(lifetime.Context()), test.want)
-			require.ErrorIs(t, lifetime.Stop(), test.want)
+			ctx, lifetime := newPresentationUplinkLifetime(t.Context(), test.idle, test.maximum)
+			t.Cleanup(func() { _ = lifetime.Stop(ctx) })
+			require.Eventually(t, func() bool { return ctx.Err() != nil }, time.Second, time.Millisecond)
+			require.ErrorIs(t, context.Cause(ctx), test.want)
+			require.ErrorIs(t, lifetime.Stop(ctx), test.want)
 		})
 	}
 }
 
 func TestPresentationUplinkTouchPostponesOnlyIdleExpiry(t *testing.T) {
-	lifetime := newPresentationUplinkLifetime(t.Context(), 30*time.Millisecond, 80*time.Millisecond)
-	t.Cleanup(func() { _ = lifetime.Stop() })
+	ctx, lifetime := newPresentationUplinkLifetime(t.Context(), 30*time.Millisecond, 80*time.Millisecond)
+	t.Cleanup(func() { _ = lifetime.Stop(ctx) })
 	for range 4 {
-		presentationUplinkLifetimeFrom(lifetime.Context()).Touch()
+		presentationUplinkLifetimeFrom(ctx).Touch()
 		time.Sleep(10 * time.Millisecond)
 	}
-	require.NoError(t, lifetime.Context().Err(), "touches must keep the idle expiry open")
+	require.NoError(t, ctx.Err(), "touches must keep the idle expiry open")
 	stopTouching := make(chan struct{})
 	t.Cleanup(func() { close(stopTouching) })
 	go func() {
@@ -53,43 +53,43 @@ func TestPresentationUplinkTouchPostponesOnlyIdleExpiry(t *testing.T) {
 			case <-stopTouching:
 				return
 			case <-time.After(5 * time.Millisecond):
-				presentationUplinkLifetimeFrom(lifetime.Context()).Touch()
+				presentationUplinkLifetimeFrom(ctx).Touch()
 			}
 		}
 	}()
-	require.Eventually(t, func() bool { return lifetime.Context().Err() != nil }, time.Second, time.Millisecond)
-	require.ErrorIs(t, context.Cause(lifetime.Context()), errPresentationUplinkMaxLifetime)
+	require.Eventually(t, func() bool { return ctx.Err() != nil }, time.Second, time.Millisecond)
+	require.ErrorIs(t, context.Cause(ctx), errPresentationUplinkMaxLifetime)
 }
 
 func TestPresentationUplinkLifetimeStopReportsNoLimitForOtherEndings(t *testing.T) {
 	parent, cancelParent := context.WithCancelCause(t.Context())
-	lifetime := newPresentationUplinkLifetime(parent, time.Minute, time.Minute)
+	ctx, lifetime := newPresentationUplinkLifetime(parent, time.Minute, time.Minute)
 	cancelParent(errPlayerServerStopped)
-	require.ErrorIs(t, context.Cause(lifetime.Context()), errPlayerServerStopped)
-	require.NoError(t, lifetime.Stop())
+	require.ErrorIs(t, context.Cause(ctx), errPlayerServerStopped)
+	require.NoError(t, lifetime.Stop(ctx))
 }
 
 func TestPresentationUplinkAuditReportsOnlyTheCauseThatEndedTheCall(t *testing.T) {
 	t.Run("limit reached during the close handshake", func(t *testing.T) {
-		lifetime := newPresentationUplinkLifetime(t.Context(), 100*time.Millisecond, 200*time.Millisecond)
-		t.Cleanup(func() { _ = lifetime.Stop() })
+		ctx, lifetime := newPresentationUplinkLifetime(t.Context(), 100*time.Millisecond, 200*time.Millisecond)
+		t.Cleanup(func() { _ = lifetime.Stop(ctx) })
 		err := endPresentationUplinkAfterResponse(func(context.Context, connect.Spec, connect.ServerStream) error {
 			return nil
-		})(lifetime.Context(), connect.Spec{}, nil)
+		})(ctx, connect.Spec{}, nil)
 		require.NoError(t, err)
-		require.Eventually(t, func() bool { return lifetime.Context().Err() != nil }, time.Second, time.Millisecond)
-		require.ErrorIs(t, context.Cause(lifetime.Context()), errPresentationUplinkMaxLifetime,
+		require.Eventually(t, func() bool { return ctx.Err() != nil }, time.Second, time.Millisecond)
+		require.ErrorIs(t, context.Cause(ctx), errPresentationUplinkMaxLifetime,
 			"the idle expiry must stop once the response is sent")
-		require.NoError(t, lifetime.Stop(), "a limit reached after the response did not end the call")
+		require.NoError(t, lifetime.Stop(ctx), "a limit reached after the response did not end the call")
 	})
 	t.Run("limit reached while the response is sent", func(t *testing.T) {
-		lifetime := newPresentationUplinkLifetime(t.Context(), time.Minute, 50*time.Millisecond)
-		t.Cleanup(func() { _ = lifetime.Stop() })
+		ctx, lifetime := newPresentationUplinkLifetime(t.Context(), time.Minute, 50*time.Millisecond)
+		t.Cleanup(func() { _ = lifetime.Stop(ctx) })
 		_ = endPresentationUplinkAfterResponse(func(ctx context.Context, _ connect.Spec, _ connect.ServerStream) error {
 			<-ctx.Done()
 			return context.Cause(ctx)
-		})(lifetime.Context(), connect.Spec{}, nil)
-		require.ErrorIs(t, lifetime.Stop(), errPresentationUplinkMaxLifetime)
+		})(ctx, connect.Spec{}, nil)
+		require.ErrorIs(t, lifetime.Stop(ctx), errPresentationUplinkMaxLifetime)
 	})
 }
 

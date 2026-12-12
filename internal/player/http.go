@@ -60,96 +60,137 @@ type presentationUplinkLimits struct {
 }
 
 func newApplicationHandler(assets fs.FS, rpcPath string, rpcHandler http.Handler, audit BoundaryAudit, limits presentationUplinkLimits) http.Handler {
-	staticHandler := NewHTTPHandler(assets)
-	errorWriter := connecthttp.NewErrorWriter()
-	// Admission bounds hijacked uplink connections from handshake to call end,
-	// before the hub bind limit can see them.
-	admission := &uplinkAdmission{slots: limits.slots, perAddress: limits.perAddress, byPeer: map[string]int{}}
-	auditUplink := func(outcome string) {
-		invokeBoundaryAudit(audit, BoundaryAuditEvent{
-			Name: "player.boundary.presentation_uplink", Outcome: outcome, Mode: "presentation_uplink",
-		})
+	return &applicationHandler{
+		static:      NewHTTPHandler(assets),
+		rpcPath:     rpcPath,
+		rpcHandler:  rpcHandler,
+		errorWriter: connecthttp.NewErrorWriter(),
+		audit:       audit,
+		limits:      limits,
+		// Admission bounds hijacked uplink connections from handshake to call
+		// end, before the hub bind limit can see them.
+		admission: &uplinkAdmission{slots: limits.slots, perAddress: limits.perAddress, byPeer: map[string]int{}},
 	}
-	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		if supportedRPCRequestPath(request.URL.Path, rpcPath) {
-			response.Header().Set("X-Content-Type-Options", "nosniff")
-			response.Header().Set("Content-Security-Policy", playerContentSecurityPolicy)
-			uplink := request.URL.Path == playerv1connect.PlayerServicePresentationUplinkProcedure
-			if !validRequestHost(request.Host) {
-				if uplink {
-					auditUplink("host")
-				}
-				http.Error(response, http.StatusText(http.StatusForbidden), http.StatusForbidden)
-				return
-			}
-			if !sameHostOrigin(request) {
-				if uplink {
-					auditUplink("origin")
-				}
-				http.Error(response, http.StatusText(http.StatusForbidden), http.StatusForbidden)
-				return
-			}
-			upgrade := webSocketUpgrade(request)
-			var handshake *handshakeStatus
-			switch {
-			case uplink:
-				if !upgrade {
-					auditUplink("not_websocket")
-					// A stale tab's request stream keeps its body open, and HTTP/1
-					// would drain it before answering. Answer at once instead.
-					_ = http.NewResponseController(response).EnableFullDuplex()
-					writeConnectBoundaryError(errorWriter, response, request, connect.CodeUnimplemented, "presentation uplink requires WebSocket")
-					return
-				}
-				peer := uplinkPeer(request.RemoteAddr)
-				if !admission.acquire(peer) {
-					auditUplink("limit")
-					http.Error(response, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
-					return
-				}
-				defer admission.release(peer)
-				lifetime := newPresentationUplinkLifetime(request.Context(), limits.idle, limits.maximum)
-				defer func() {
-					switch cause := lifetime.Stop(); {
-					case errors.Is(cause, errPresentationUplinkIdleTimeout):
-						auditUplink("idle")
-					case errors.Is(cause, errPresentationUplinkMaxLifetime):
-						auditUplink("lifetime")
-					}
-				}()
-				request = request.WithContext(lifetime.Context())
-				handshake = &handshakeStatus{ResponseWriter: response}
-				response = handshake
-			case upgrade:
-				http.Error(response, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
-				return
-			default:
-				if request.ContentLength > MaxEncodedBodyBytes {
-					writeConnectBoundaryError(errorWriter, response, request, connect.CodeResourceExhausted, "public player request exceeds the encoded-body limit")
-					return
-				}
-				if err := bufferBoundedRequestBody(request); err != nil {
-					writeConnectBoundaryError(errorWriter, response, request, connect.CodeResourceExhausted, "public player request exceeds the encoded-body limit")
-					return
-				}
-			}
-			if rpcHandler == nil {
-				writeConnectBoundaryError(errorWriter, response, request, connect.CodeUnimplemented, "public player procedure is not implemented")
-				return
-			}
-			rpcHandler.ServeHTTP(response, request)
-			if handshake != nil && handshake.code >= http.StatusBadRequest {
-				auditUplink("handshake")
-			}
-			return
+}
+
+// applicationHandler serves the static player application and guards the
+// generated Connect procedures mounted beside it.
+type applicationHandler struct {
+	static      http.Handler
+	rpcPath     string
+	rpcHandler  http.Handler
+	errorWriter *connecthttp.ErrorWriter
+	audit       BoundaryAudit
+	limits      presentationUplinkLimits
+	admission   *uplinkAdmission
+}
+
+func (handler *applicationHandler) ServeHTTP(response http.ResponseWriter, request *http.Request) {
+	switch {
+	case supportedRPCRequestPath(request.URL.Path, handler.rpcPath):
+		handler.serveRPC(response, request)
+	case publicRPCRequestPath(request.URL.Path, handler.rpcPath):
+		setRPCSecurityHeaders(response)
+		writeConnectBoundaryError(handler.errorWriter, response, request, connect.CodeUnimplemented, "public player procedure is not implemented")
+	default:
+		handler.static.ServeHTTP(response, request)
+	}
+}
+
+func setRPCSecurityHeaders(response http.ResponseWriter) {
+	response.Header().Set("X-Content-Type-Options", "nosniff")
+	response.Header().Set("Content-Security-Policy", playerContentSecurityPolicy)
+}
+
+// serveRPC checks the host and origin of every player procedure, then routes
+// the uplink to its WebSocket boundary and bounds every other request body.
+func (handler *applicationHandler) serveRPC(response http.ResponseWriter, request *http.Request) {
+	setRPCSecurityHeaders(response)
+	uplink := request.URL.Path == playerv1connect.PlayerServicePresentationUplinkProcedure
+	refusal := ""
+	switch {
+	case !validRequestHost(request.Host):
+		refusal = "host"
+	case !sameHostOrigin(request):
+		refusal = "origin"
+	}
+	if refusal != "" {
+		if uplink {
+			handler.auditUplink(refusal)
 		}
-		if publicRPCRequestPath(request.URL.Path, rpcPath) {
-			response.Header().Set("X-Content-Type-Options", "nosniff")
-			response.Header().Set("Content-Security-Policy", playerContentSecurityPolicy)
-			writeConnectBoundaryError(errorWriter, response, request, connect.CodeUnimplemented, "public player procedure is not implemented")
-			return
+		http.Error(response, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+		return
+	}
+	switch {
+	case uplink:
+		handler.serveUplink(response, request)
+	case webSocketUpgrade(request):
+		http.Error(response, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+	default:
+		handler.serveBounded(response, request)
+	}
+}
+
+// serveBounded buffers a unary or server-streaming request body within the
+// encoded-body limit before the procedure reads it.
+func (handler *applicationHandler) serveBounded(response http.ResponseWriter, request *http.Request) {
+	if request.ContentLength > MaxEncodedBodyBytes {
+		writeConnectBoundaryError(handler.errorWriter, response, request, connect.CodeResourceExhausted, "public player request exceeds the encoded-body limit")
+		return
+	}
+	if err := bufferBoundedRequestBody(request); err != nil {
+		writeConnectBoundaryError(handler.errorWriter, response, request, connect.CodeResourceExhausted, "public player request exceeds the encoded-body limit")
+		return
+	}
+	handler.serveProcedure(response, request)
+}
+
+// serveUplink admits a WebSocket uplink, bounds its lifetime, and audits each
+// refusal and each lifetime limit that ends it.
+func (handler *applicationHandler) serveUplink(response http.ResponseWriter, request *http.Request) {
+	if !webSocketUpgrade(request) {
+		handler.auditUplink("not_websocket")
+		// A stale tab's request stream keeps its body open, and HTTP/1
+		// would drain it before answering. Answer at once instead.
+		_ = http.NewResponseController(response).EnableFullDuplex()
+		writeConnectBoundaryError(handler.errorWriter, response, request, connect.CodeUnimplemented, "presentation uplink requires WebSocket")
+		return
+	}
+	peer := uplinkPeer(request.RemoteAddr)
+	if !handler.admission.acquire(peer) {
+		handler.auditUplink("limit")
+		http.Error(response, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+		return
+	}
+	defer handler.admission.release(peer)
+	ctx, lifetime := newPresentationUplinkLifetime(request.Context(), handler.limits.idle, handler.limits.maximum)
+	defer func() {
+		switch cause := lifetime.Stop(ctx); {
+		case errors.Is(cause, errPresentationUplinkIdleTimeout):
+			handler.auditUplink("idle")
+		case errors.Is(cause, errPresentationUplinkMaxLifetime):
+			handler.auditUplink("lifetime")
 		}
-		staticHandler.ServeHTTP(response, request)
+	}()
+	handshake := &handshakeStatus{ResponseWriter: response}
+	handler.serveProcedure(handshake, request.WithContext(ctx))
+	// Only connect-go answers a handshake with an error before taking it over.
+	if handler.rpcHandler != nil && handshake.code >= http.StatusBadRequest {
+		handler.auditUplink("handshake")
+	}
+}
+
+func (handler *applicationHandler) serveProcedure(response http.ResponseWriter, request *http.Request) {
+	if handler.rpcHandler == nil {
+		writeConnectBoundaryError(handler.errorWriter, response, request, connect.CodeUnimplemented, "public player procedure is not implemented")
+		return
+	}
+	handler.rpcHandler.ServeHTTP(response, request)
+}
+
+func (handler *applicationHandler) auditUplink(outcome string) {
+	invokeBoundaryAudit(handler.audit, BoundaryAuditEvent{
+		Name: "player.boundary.presentation_uplink", Outcome: outcome, Mode: "presentation_uplink",
 	})
 }
 
